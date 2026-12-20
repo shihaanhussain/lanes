@@ -12,7 +12,8 @@ def check(name, cond, info=""):
 
 check("admin folder is under Program Files", str(tweaks.ADMIN_DIR).lower().endswith(r"\program files\lanes admin"), tweaks.ADMIN_DIR)
 check("admin_ready answers", tweaks.admin_ready(fresh=True) in (True, False))
-check("from source the task is never 'old'", tweaks.admin_old() is False)
+check("from source an old helper counts as old until the protected copy matches",
+      tweaks.admin_old() is (tweaks.admin_ready() and not tweaks._helper_current()) or tweaks._helper_current())
 check("cleaner's Windows folder comes from Windows", str(cleaner.WIN).lower().endswith("windows") and cleaner.SYSDRIVE.endswith(":\\"), (cleaner.WIN, cleaner.SYSDRIVE))
 os.environ["SystemRoot"] = r"C:\Users\Public"
 import importlib; importlib.reload(cleaner)
@@ -63,3 +64,11 @@ except Exception:
     check("a file that isn't a database is refused", True)
 print(f"{sum(ok)}/{len(ok)} passed")
 sys.exit(0 if all(ok) else 1)
+
+# The elevated helper from source runs only protected copies, in isolated mode
+import admin_boot  # noqa: E402  (importing must not run anything)
+check("helper python is under Program Files", str(tweaks.HELPER_PY).lower().endswith(r"\program files\lanes admin\py\pythonw.exe"), tweaks.HELPER_PY)
+check("helper skips site-packages", "site-packages" in tweaks.HELPER_SKIP)
+src = Path(tweaks.__file__).read_text(encoding="utf-8")
+check("helper task runs isolated python", "'-I -B \"' + (Join-Path $d 'app" in src)
+check("helper fw command goes through the checked runner", "hardware_controls.fw_run(" in src and "system_tools.ps(str(req" not in src)

@@ -438,7 +438,7 @@
     <div class="toolrow"><button class="btn sm" id="curve-sample">Sample NVIDIA temperature</button><button class="btn sm" id="curve-save">Save design</button><button class="btn sm" id="curve-export">Export CSV</button><button class="link" id="curve-load">Reload saved</button><button class="link" id="curve-reset">Reset</button></div>
     <p id="curve-note" role="status" class="small muted" style="overflow-wrap:anywhere"></p>
   </details>
-  <details class="power-card" id="hw-v2-card"><summary>Direct hardware controls · Charge limit, Rapid charge, GPU MUX &amp; desktop GPU fans</summary>
+  <details class="power-card" id="hw-v2-card"><summary>Direct hardware controls · Charging, keyboard light, graphics, thermal mode &amp; fan levels</summary>
     <div class="toolrow"><button class="btn sm" id="hw-refresh">Read hardware controls</button><span class="small muted" id="hw-charge-status" role="status">Click Read to check supported firmware controls.</span></div>
     <div class="toolrow">
       <button class="btn sm" id="hw-charge-normal" disabled>Normal charge</button>
@@ -453,6 +453,20 @@
       <span class="small muted" id="hw-kbd-status" role="status"></span>
     </div>
     <p class="small muted" id="hw-gpu-sw-status"></p>
+    <div class="toolrow">
+      <label class="small">Graphics <select class="field" id="hw-gpu-mode" disabled>
+        <option value="h0">Hybrid</option><option value="h1">Hybrid, iGPU only</option><option value="h2">Hybrid, automatic</option><option value="d">Discrete GPU only (MUX)</option></select></label>
+      <button class="btn sm" id="hw-gpu-apply" disabled>Apply</button><button class="link" id="hw-gpu-undo" hidden>Undo</button>
+      <span class="small muted">The MUX change takes effect after a restart.</span>
+    </div>
+    <div class="toolrow">
+      <label class="small">Thermal mode <select class="field" id="hw-fan-mode" disabled><option value="1">Quiet</option><option value="2">Balanced</option><option value="3">Performance</option><option value="255">Custom</option></select></label>
+      <button class="btn sm" id="hw-fan-mode-apply" disabled>Set</button><button class="link" id="hw-fan-mode-undo" hidden>Undo</button>
+      <span class="small muted" id="hw-fan-status" role="status"></span>
+    </div>
+    <div class="toolrow" id="hw-fan-levels" aria-label="Fan level at each CPU temperature step (Custom mode)"></div>
+    <div class="toolrow"><button class="btn sm" id="hw-fan-apply" disabled>Apply fan levels</button><button class="link" id="hw-fan-undo" hidden>Undo fan levels</button>
+      <span class="small muted">Levels 1 to 10 at each firmware temperature step. Custom mode only. Read back after writing.</span></div>
     <div class="toolrow">
       <label class="small">Desktop GPU fan % <input class="field num" id="hw-gpufan-pct" type="number" min="30" max="100" value="60" style="width:76px"></label>
       <button class="btn sm" id="hw-gpufan-apply" disabled>Set desktop GPU fan</button>

@@ -8,7 +8,7 @@ import hardware_controls as hc, store
 class HardwareControlsTest(unittest.TestCase):
     def setUp(self):
         for k in ("charge_mode_undo", "gpu_switch_undo", "kbd_light_undo",
-                  "legion_fan_curve_undo", "legion_fan_curve_current", "nv_fan_override"):
+                  "legion_fan_undo", "legion_mode_undo", "nv_fan_override", "spectrum_undo"):
             store.delete(k)
 
     def test_charge_limit_and_rapid_mutual_exclusion(self):
@@ -70,6 +70,7 @@ class HardwareControlsTest(unittest.TestCase):
         with patch.object(hc, "is_legion", return_value=False):
             self.assertFalse(hc.charge_state()["supported"])
             self.assertFalse(hc.gpu_switch_state()["supported"])
+            self.assertFalse(hc.fan_curve_state()["supported"])
             with patch("spectrum.brightness", return_value=dict(supported=False)):
                 self.assertFalse(hc.keyboard_lighting()["supported"])
             self.assertEqual(hc.hardware_switches(), {})
@@ -81,29 +82,95 @@ class HardwareControlsTest(unittest.TestCase):
     def test_gpu_switch_and_undo(self):
         hw = {"igpu_sup": True, "igpu": 0, "gsync_sup": True, "gsync": 1}
 
-        def fake_ps(script, env=None):
-            if "LANES_IGPU_NEXT" in (env or {}):
-                hw["igpu"] = int(env["LANES_IGPU_NEXT"])
-            if "LANES_GSYNC_NEXT" in (env or {}):
-                hw["gsync"] = int(env["LANES_GSYNC_NEXT"])
-            if "'ok'" in script:
+        def fake_run(op, params):
+            env = hc.fw_env(op, params)
+            if op == "gpu_set":
+                if env["LANES_IGPU_NEXT"]:
+                    hw["igpu"] = int(env["LANES_IGPU_NEXT"])
+                if env["LANES_GSYNC_NEXT"]:
+                    hw["gsync"] = int(env["LANES_GSYNC_NEXT"])
                 return "ok"
             return dict(hw)
 
-        with patch.object(hc, "is_legion", return_value=True), patch.object(hc.system_tools, "ps", side_effect=fake_ps):
+        with patch.object(hc, "is_legion", return_value=True), patch.object(hc, "_elevated", return_value=True), \
+                patch.object(hc, "fw_run", side_effect=fake_run):
             st = hc.gpu_switch_state()
             self.assertTrue(st["supported"])
             self.assertEqual(st["igpu_label"], "Hybrid")
             res = hc.set_gpu_switch(igpu=1, gsync=0)
-            self.assertEqual(res["igpu"], 1)
-            self.assertEqual(res["gsync"], 0)
-            self.assertTrue(res["reboot_needed"])
-            self.assertTrue(res["undo"])
+            self.assertEqual((res["igpu"], res["gsync"]), (1, 0))
+            self.assertTrue(res["reboot_needed"] and res["undo"])
             rev = hc.set_gpu_switch(undo=True)
             self.assertEqual((rev["igpu"], rev["gsync"]), (0, 1))
             self.assertFalse(rev["undo"])
             with self.assertRaises(ValueError):
                 hc.set_gpu_switch(igpu=9)
+
+    def test_firmware_operations_refuse_anything_unexpected(self):
+        bad = [("powershell", {}), ("gpu_read", {"x": 1}), ("gpu_set", {}), ("gpu_set", {"igpu": 7, "igpu_before": 0}),
+               ("gpu_set", {"igpu": "1; rm", "igpu_before": 0}), ("gpu_set", {"gsync": True, "gsync_before": 0}),
+               ("switch_set", {"name": "GetCPUTemp", "on": True}), ("switch_set", {"name": "winkey", "on": 1}),
+               ("fan_mode_set", {"before": 2, "next": 224}), ("fan_mode_set", {"before": 2, "next": "255"}),
+               ("fan_set", {"before": [1] * 10, "levels": [0] * 10}), ("fan_set", {"before": [1] * 10, "levels": [10] * 9}),
+               ("fan_set", {"before": [1] * 10, "levels": [5, 4, 5, 5, 5, 5, 5, 5, 5, 5]}),
+               ("fan_set", {"before": [1] * 10, "levels": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]}),
+               ("fan_set", {"before": [1] * 10, "levels": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]}),
+               ("fan_set", {"before": "1,2", "levels": [1, 2, 3, 4, 5, 6, 7, 7, 7, 7]}), ("fan_read", [])]
+        for op, p in bad:
+            with self.assertRaises(ValueError, msg=(op, p)):
+                hc.fw_env(op, p)
+        env = hc.fw_env("fan_set", {"before": [1, 2, 3, 4, 5, 6, 7, 7, 7, 7], "levels": [2, 3, 4, 5, 6, 7, 8, 8, 9, 10]})
+        self.assertEqual(env["LANES_FAN_NEXT"], "2,3,4,5,6,7,8,8,9,10")
+        self.assertEqual(hc.fw_env("switch_set", {"name": "winkey", "on": True})["LANES_SW_SET"], "SetWinKeyStatus")
+
+    def test_fan_mode_levels_readback_and_undo(self):
+        fw = {"mode": 2, "levels": [1, 2, 3, 4, 5, 6, 7, 7, 7, 7], "bad": False}
+        temps = "52,55,58,61,65,72,76,80,84,86"
+
+        def fake_run(op, params):
+            env = hc.fw_env(op, params)
+            if op == "fan_read":
+                return {"mode": fw["mode"], "levels": ",".join(map(str, fw["levels"])), "temps": temps}
+            if op == "fan_mode_set":
+                self.assertEqual(int(env["LANES_MODE_BEFORE"]), fw["mode"])
+                fw["mode"] = int(env["LANES_MODE_NEXT"])
+                return fw["mode"]
+            if op == "fan_set":
+                self.assertEqual(fw["mode"], 255)
+                new = [int(v) for v in env["LANES_FAN_NEXT"].split(",")]
+                fw["levels"] = [min(v, 7) for v in new] if fw["bad"] else new
+                return ",".join(map(str, fw["levels"]))
+            raise AssertionError(op)
+
+        with patch.object(hc, "is_legion", return_value=True), patch.object(hc, "_elevated", return_value=True), \
+                patch.object(hc, "fw_run", side_effect=fake_run):
+            st = hc.fan_curve_state()
+            self.assertEqual((st["mode_label"], st["custom"], st["temps"][0]), ("Balanced", False, 52))
+            with self.assertRaisesRegex(ValueError, "Custom"):
+                hc.apply_legion_fan_curve([2, 3, 4, 5, 6, 7, 8, 8, 9, 10])
+            self.assertTrue(hc.set_fan_mode(255)["custom"])
+            out = hc.apply_legion_fan_curve([2, 3, 4, 5, 6, 7, 8, 8, 9, 10])
+            self.assertEqual(out["levels"], [2, 3, 4, 5, 6, 7, 8, 8, 9, 10])
+            self.assertTrue(out["undo"])
+            self.assertEqual(hc.apply_legion_fan_curve(undo=True)["levels"], [1, 2, 3, 4, 5, 6, 7, 7, 7, 7])
+            fw["bad"] = True  # firmware clips the table: Lanes must put the old one back and say so
+            with self.assertRaises(RuntimeError):
+                hc.apply_legion_fan_curve([2, 3, 4, 5, 6, 7, 8, 8, 9, 10])
+            self.assertEqual(fw["levels"], [1, 2, 3, 4, 5, 6, 7, 7, 7, 7])
+            self.assertEqual(hc.set_fan_mode(undo=True)["mode"], 2)
+
+    def test_firmware_needs_helper_when_not_elevated(self):
+        with patch.object(hc, "is_legion", return_value=True), patch.object(hc, "_elevated", return_value=False), \
+                patch("tweaks.admin_ready", return_value=False):
+            self.assertIn("helper", hc.gpu_switch_state()["reason"])
+            self.assertIn("helper", hc.fan_curve_state()["reason"])
+        calls = []
+        with patch.object(hc, "is_legion", return_value=True), patch.object(hc, "_elevated", return_value=False), \
+                patch("tweaks.admin_ready", return_value=True), patch("tweaks.admin_old", return_value=False), \
+                patch("tweaks.admin", side_effect=lambda cmd, **kw: calls.append((cmd, kw)) or {"ok": True, "value": {"igpu_sup": True, "igpu": 0, "gsync_sup": False}}):
+            self.assertTrue(hc.gpu_switch_state()["supported"])
+        self.assertEqual(calls[0][0], "fw")
+        self.assertEqual(calls[0][1]["op"], "gpu_read")
 
     def test_keyboard_lighting_levels(self):
         hw = {"level": 0, "state": 1}
@@ -135,13 +202,6 @@ class HardwareControlsTest(unittest.TestCase):
             self.assertEqual(hc.keyboard_lighting(6)["level"], 6)
             ps.assert_not_called()
         self.assertEqual(calls, [(None, False), (None, False), (6, False)])
-
-    def test_firmware_fan_curve_never_writes(self):
-        with patch.object(hc, "is_legion", return_value=True), patch.object(hc.system_tools, "ps") as ps:
-            for args in (dict(points=[[35, 25], [50, 40], [65, 60], [75, 80], [85, 100]]), dict(undo=True)):
-                with self.assertRaisesRegex(ValueError, "not available"):
-                    hc.apply_legion_fan_curve(**args)
-            ps.assert_not_called()
 
     def test_desktop_gpu_fan_control(self):
         nv = Mock()

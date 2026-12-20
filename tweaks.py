@@ -72,6 +72,8 @@ def _self_cmd(*args):
     if getattr(sys, "frozen", False):
         return [sys.executable, *args]
     here = Path(__file__).resolve().parent
+    if here == ADMIN_DIR / "app":  # inside the protected helper: its own isolated Python and entry point
+        return [sys.executable, "-I", "-B", str(here / "admin_boot.py"), *args]
     return [str(Path(sys.executable).with_name("pythonw.exe")), str(here / "lanes_app.pyw"), *args]
 
 
@@ -97,7 +99,26 @@ def _program_files():
 # The elevated task runs this copy of Lanes.exe and PresentMon.exe. Only an administrator can write here, so a
 # normal program can't swap the file the task runs (it could when the task ran the exe from the user's own folders).
 ADMIN_DIR = _program_files() / "Lanes Admin"
+HELPER_PY = ADMIN_DIR / "py" / "pythonw.exe"
+HELPER_APP = ADMIN_DIR / "app"
+# Parts of the Python install the helper never needs (it uses the standard library only)
+HELPER_SKIP = ("site-packages", "test", "tests", "Doc", "include", "libs", "Scripts", "tcl", "idlelib", "tkinter",
+               "turtledemo", "ensurepip", "__pycache__")
 _ready = [0.0, False, False]  # when asked, the task exists, the task needs setting up again
+
+
+def _source_dir():
+    return Path(__file__).resolve().parent
+
+
+def _helper_current():
+    """Does the protected copy match this Lanes' Python files, one for one?"""
+    src = sorted(p.name for p in _source_dir().glob("*.py"))
+    try:
+        have = sorted(p.name for p in HELPER_APP.glob("*.py"))
+    except OSError:
+        return False
+    return src == have and all(_same_file(_source_dir() / n, HELPER_APP / n) for n in src)
 
 
 def _same_file(a, b):
@@ -116,6 +137,10 @@ def _admin_query():
     except (OSError, subprocess.TimeoutExpired):
         ok, out = False, ""
     old = False
+    if ok and not getattr(sys, "frozen", False):
+        m = re.search(r"<Command>(.*?)</Command>", out, re.S)
+        cmd = (m.group(1) if m else "").strip().strip('"').lower()
+        old = cmd != str(HELPER_PY).lower() or not _helper_current()
     if ok and getattr(sys, "frozen", False):
         m = re.search(r"<Command>(.*?)</Command>", out, re.S)
         cmd = (m.group(1) if m else "").strip().strip('"').lower()
@@ -174,9 +199,7 @@ def setup_admin():
     if not can_admin():
         return False
     if not getattr(sys, "frozen", False):
-        # From source the task would run Python files in the user's own folders as administrator, and any program
-        # can change those. An existing protected helper keeps working; a new one needs the packaged Lanes.exe.
-        return admin_ready(fresh=True)
+        return _setup_admin_source()
     exe, *args = _self_cmd("--admin")
     q = lambda s: "'" + str(s).replace("'", "''") + "'"  # PowerShell single-quoted literal
     argline = " ".join(f'"{a}"' if " " in a else a for a in args)
@@ -195,6 +218,36 @@ Copy-Item -LiteralPath {q(exe)} -Destination (Join-Path $d 'Lanes.exe') -Force
     sid = _my_sid()  # the prompt answered with someone else's account must not make a task this user can't run
     guard = f"if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne '{sid}') {{ exit 1 }}\n" if sid else ""
     _elevated(f"""{guard}{copy}$a = New-ScheduledTaskAction -Execute {run} -Argument {q(argline)}
+$p = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
+$s = New-ScheduledTaskSettingsSet -Priority 4 -MultipleInstances Parallel -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 12)
+Register-ScheduledTask -TaskName {q(TASK)} -Action $a -Principal $p -Settings $s -Force | Out-Null""")
+    return admin_ready(fresh=True)
+
+
+def _setup_admin_source():
+    """From source: copy the Python runtime (standard library only) and Lanes' .py files into Program Files during
+    the one UAC prompt, and point the task there. Running the user's own folders as administrator would let any
+    program become administrator by editing a file; the copies can only be changed by an administrator."""
+    q = lambda s: "'" + str(s).replace("'", "''") + "'"
+    pyhome = Path(sys.executable).resolve().parent
+    pm = presentmon()
+    keep_pm = bool(pm and Path(pm).parent == ADMIN_DIR / "tools")
+    skip = " ".join(HELPER_SKIP)
+    sid = _my_sid()
+    guard = f"if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne '{sid}') {{ exit 1 }}\n" if sid else ""
+    pm_copy = "" if not pm or keep_pm else f"Copy-Item -LiteralPath {q(pm)} -Destination (Join-Path $d 'tools\\PresentMon.exe') -Force\n"
+    _elevated(f"""{guard}$ErrorActionPreference = 'Stop'
+$d = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Lanes Admin'
+Stop-ScheduledTask -TaskName {q(TASK)} -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d + '\\', 'OrdinalIgnoreCase') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}
+if (Test-Path -LiteralPath $d) {{ Get-ChildItem -LiteralPath $d -Force | Where-Object Name -ne 'tools' | Remove-Item -Recurse -Force }}
+New-Item -ItemType Directory -Force (Join-Path $d 'tools'), (Join-Path $d 'app'), (Join-Path $d 'py') | Out-Null
+& robocopy.exe {q(pyhome)} (Join-Path $d 'py') /E /XD {skip} /XF *.pyc /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) {{ throw 'Python copy failed' }}
+Copy-Item -Path (Join-Path {q(_source_dir())} '*.py') -Destination (Join-Path $d 'app') -Force
+{pm_copy}$py = Join-Path $d 'py\\pythonw.exe'
+$arg = '-I -B "' + (Join-Path $d 'app\\admin_boot.py') + '" --admin'
+$a = New-ScheduledTaskAction -Execute $py -Argument $arg
 $p = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
 $s = New-ScheduledTaskSettingsSet -Priority 4 -MultipleInstances Parallel -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 12)
 Register-ScheduledTask -TaskName {q(TASK)} -Action $a -Principal $p -Settings $s -Force | Out-Null""")
@@ -451,6 +504,9 @@ def _admin_do(req):
             (HOME / "clean_job.json").write_text(json.dumps({"t": req.get("t"), "ids": ids}))
             subprocess.Popen(_self_cmd("--clean"), creationflags=NOWIN | subprocess.DETACHED_PROCESS, close_fds=True)
             res["ids"] = ids
+        elif cmd == "fw":  # one fixed Legion firmware operation; hardware_controls checks the name and every number
+            import hardware_controls
+            res["value"] = hardware_controls.fw_run(str(req.get("op", "")), req.get("params") or {})
         elif cmd == "legion_read":
             import system_tools
             res["values"] = system_tools.legion()

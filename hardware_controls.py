@@ -3,7 +3,8 @@
 Covers:
 - Lenovo battery charge limit (Conservation) and Rapid Charge via EnergyDrv IOCTL / WMI readback
 - Lenovo GPU switching (Hybrid / iGPU / Auto and dGPU G-Sync MUX) via LENOVO_GAMEZONE_DATA
-- Desktop GPU fan targets via NVML (Legion firmware fan curves are not written: no verified format or readback)
+- Legion thermal modes and Custom-mode firmware fan levels (read back after every write)
+- Desktop GPU fan targets via NVML
 - Multi-level keyboard backlight (LENOVO_LIGHTING_METHOD) and EC toggles (Win-key, Touchpad, Overdrive)
 
 Every write requires capability confirmation, read-before-write check, independent readback, and Undo support.
@@ -136,107 +137,231 @@ def set_charge_mode(target=None, undo=False):
         return charge_state()
 
 
-def gpu_switch_state():
-    """Read Lenovo Hybrid / iGPU mode and dGPU G-Sync MUX state via LENOVO_GAMEZONE_DATA."""
-    if not is_legion():
-        return dict(supported=False, igpu=None, igpu_label=None, gsync=None, modes={}, undo=False)
-    try:
-        raw = system_tools.ps(system_tools.LEGION_STATUS + r"""
+# --- Legion firmware (LENOVO_GAMEZONE_DATA / LENOVO_FAN_METHOD) -------------------------------------------
+# These WMI classes answer only an administrator. Lanes itself is not elevated, so every firmware step is one of
+# the fixed operations below, run by the protected "Lanes Admin" helper. The helper accepts an operation name and
+# whole numbers only; fw_env() checks them on both sides, and the PowerShell reads them from the environment.
+FAN_MIN_LEVELS = (1, 1, 1, 1, 1, 1, 1, 1, 3, 5)  # LenovoLegionToolkit GodModeControllerV2 minimum table
+FAN_MAX_LEVEL = 10
+FAN_MODES = {1: "Quiet", 2: "Balanced", 3: "Performance", 255: "Custom"}
+
+_GZ = system_tools.LEGION_STATUS + r"""
 $u=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_GAMEZONE_DATA)
 if($u.Count -ne 1){throw 'No device'}
+"""
+_FAN = r"""
+$f=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_FAN_METHOD)
+if($f.Count -ne 1){throw 'No fan method'}
+function Get-Levels { $t=Invoke-CimMethod -InputObject $f[0] -MethodName Fan_Get_Table -Arguments @{FanID=[byte]1;SensorID=[byte]4}
+  if(-not (Test-LegionSuccess $t)){throw 'Fan table unreadable'}; return (@($t.FanTable | ForEach-Object {[int]$_}) -join ',') }
+"""
+FW_SCRIPTS = {
+    "gpu_read": _GZ + r"""
 $out=@{igpu_sup=$false; igpu=$null; gsync_sup=$false; gsync=$null}
 $r=Invoke-CimMethod -InputObject $u[0] -MethodName IsSupportIGPUMode
-if((Test-LegionSuccess $r) -and $r.Data -gt 0){
-  $out.igpu_sup=$true
-  $g=Invoke-CimMethod -InputObject $u[0] -MethodName GetIGPUModeStatus
-  if(Test-LegionSuccess $g){$out.igpu=[int]$g.Data}
-}
+if((Test-LegionSuccess $r) -and $r.Data -gt 0){ $out.igpu_sup=$true
+  $g=Invoke-CimMethod -InputObject $u[0] -MethodName GetIGPUModeStatus; if(Test-LegionSuccess $g){$out.igpu=[int]$g.Data} }
 $r2=Invoke-CimMethod -InputObject $u[0] -MethodName IsSupportGSync
-if((Test-LegionSuccess $r2) -and $r2.Data -gt 0){
-  $out.gsync_sup=$true
-  $g2=Invoke-CimMethod -InputObject $u[0] -MethodName GetGSyncStatus
-  if(Test-LegionSuccess $g2){$out.gsync=[int]$g2.Data}
+if((Test-LegionSuccess $r2) -and $r2.Data -gt 0){ $out.gsync_sup=$true
+  $g2=Invoke-CimMethod -InputObject $u[0] -MethodName GetGSyncStatus; if(Test-LegionSuccess $g2){$out.gsync=[int]$g2.Data} }
+$out | ConvertTo-Json -Compress
+""",
+    "gpu_set": _GZ + r"""
+if($env:LANES_IGPU_NEXT -ne ''){
+  $cur=Invoke-CimMethod -InputObject $u[0] -MethodName GetIGPUModeStatus
+  if(-not (Test-LegionSuccess $cur) -or [int]$cur.Data -ne [int]$env:LANES_IGPU_BEFORE){throw 'Changed'}
+  [void](Invoke-CimMethod -InputObject $u[0] -MethodName SetIGPUModeStatus -Arguments @{mode=[uint32]$env:LANES_IGPU_NEXT})
+}
+if($env:LANES_GSYNC_NEXT -ne ''){
+  $cur2=Invoke-CimMethod -InputObject $u[0] -MethodName GetGSyncStatus
+  if(-not (Test-LegionSuccess $cur2) -or [int]$cur2.Data -ne [int]$env:LANES_GSYNC_BEFORE){throw 'Changed'}
+  [void](Invoke-CimMethod -InputObject $u[0] -MethodName SetGSyncStatus -Arguments @{Data=[uint32]$env:LANES_GSYNC_NEXT})
+}
+Start-Sleep -Milliseconds 600
+'ok' | ConvertTo-Json
+""",
+    "switches_read": _GZ + r"""
+$out=@{}
+foreach($item in @(@('winkey','IsSupportDisableWinKey','GetWinKeyStatus'),@('touchpad','IsSupportDisableTP','GetTPStatus'),@('overdrive','IsSupportOD','GetODStatus'))){
+  try{ $s=Invoke-CimMethod -InputObject $u[0] -MethodName $item[1]
+    if((Test-LegionSuccess $s) -and $s.Data -eq 1){ $g=Invoke-CimMethod -InputObject $u[0] -MethodName $item[2]
+      if((Test-LegionSuccess $g) -and $g.Data -in 0,1){$out[$item[0]]=[int]$g.Data} } } catch {}
 }
 $out | ConvertTo-Json -Compress
-""")
+""",
+    "switch_set": _GZ + r"""
+$s=Invoke-CimMethod -InputObject $u[0] -MethodName $env:LANES_SW_SUP
+if(-not (Test-LegionSuccess $s) -or $s.Data -ne 1){throw 'Unsupported'}
+[void](Invoke-CimMethod -InputObject $u[0] -MethodName $env:LANES_SW_SET -Arguments @{Data=[uint32]$env:LANES_SW_NEXT})
+Start-Sleep -Milliseconds 300
+$g=Invoke-CimMethod -InputObject $u[0] -MethodName $env:LANES_SW_GET
+if(-not (Test-LegionSuccess $g)){throw 'Verify failed'}
+[int]$g.Data | ConvertTo-Json
+""",
+    "fan_read": _GZ + _FAN + r"""
+$m=Invoke-CimMethod -InputObject $u[0] -MethodName GetSmartFanMode
+if(-not (Test-LegionSuccess $m)){throw 'Mode unreadable'}
+$d=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_FAN_TABLE_DATA | Where-Object {$_.Mode -eq 255 -and $_.Fan_Id -eq 1 -and $_.Sensor_ID -eq 4})
+@{mode=[int]$m.Data; levels=(Get-Levels); temps=($(if($d.Count){@($d[0].SensorTable_Data | ForEach-Object {[int]$_}) -join ','}else{''}))} | ConvertTo-Json -Compress
+""",
+    "fan_mode_set": _GZ + r"""
+$m=Invoke-CimMethod -InputObject $u[0] -MethodName GetSmartFanMode
+if(-not (Test-LegionSuccess $m) -or [int]$m.Data -ne [int]$env:LANES_MODE_BEFORE){throw 'Changed'}
+if([int]$env:LANES_MODE_NEXT -in 3,255){
+  $battery=@(Get-CimInstance -Namespace root/wmi -ClassName BatteryStatus)
+  if(!$battery.Count -or @($battery | Where-Object { !$_.PowerOnline }).Count){throw 'AC required'}
+}
+[void](Invoke-CimMethod -InputObject $u[0] -MethodName SetSmartFanMode -Arguments @{Data=[uint32]$env:LANES_MODE_NEXT})
+Start-Sleep -Milliseconds 1200
+$a=Invoke-CimMethod -InputObject $u[0] -MethodName GetSmartFanMode
+if(-not (Test-LegionSuccess $a)){throw 'Read failed'}
+[int]$a.Data | ConvertTo-Json
+""",
+    "fan_set": _GZ + _FAN + r"""
+$m=Invoke-CimMethod -InputObject $u[0] -MethodName GetSmartFanMode
+if(-not (Test-LegionSuccess $m) -or [int]$m.Data -ne 255){throw 'Custom mode required'}
+if((Get-Levels) -ne $env:LANES_FAN_BEFORE){throw 'Changed'}
+$b=New-Object byte[] 64
+$b[0]=1
+$lv=@($env:LANES_FAN_NEXT.Split(',') | ForEach-Object {[int]$_})
+for($i=0;$i -lt 10;$i++){ $b[6+2*$i]=[byte]$lv[$i] }
+[void](Invoke-CimMethod -InputObject $f[0] -MethodName Fan_Set_Table -Arguments @{FanTable=$b})
+Start-Sleep -Milliseconds 500
+(Get-Levels) | ConvertTo-Json
+""",
+}
+
+
+def _levels(value):
+    if (type(value) is not list or len(value) != 10 or any(type(v) is not int for v in value)
+            or any(not lo <= v <= FAN_MAX_LEVEL for v, lo in zip(value, FAN_MIN_LEVELS))
+            or any(a > b for a, b in zip(value, value[1:]))):
+        raise ValueError("Fan levels: ten whole numbers that never go down, each between its minimum and 10.")
+    return ",".join(map(str, value))
+
+
+def fw_env(op, p):
+    """Check an operation and its parameters; return the environment the script reads. Raises on anything else."""
+    if op not in FW_SCRIPTS or not isinstance(p, dict):
+        raise ValueError("Unknown firmware operation.")
+    allowed = {"gpu_read": set(), "switches_read": set(), "fan_read": set(),
+               "gpu_set": {"igpu_before", "igpu", "gsync_before", "gsync"}, "switch_set": {"name", "on"},
+               "fan_mode_set": {"before", "next"}, "fan_set": {"before", "levels"}}[op]
+    if set(p) - allowed:
+        raise ValueError("Unexpected firmware parameter.")
+    num = lambda v, ok: v if type(v) is int and v in ok else (_ for _ in ()).throw(ValueError("Bad firmware value."))
+    if op == "gpu_set":
+        env = dict(LANES_IGPU_NEXT="", LANES_IGPU_BEFORE="", LANES_GSYNC_NEXT="", LANES_GSYNC_BEFORE="")
+        if p.get("igpu") is not None:
+            env.update(LANES_IGPU_NEXT=str(num(p["igpu"], IGPU_MODES)), LANES_IGPU_BEFORE=str(num(p.get("igpu_before"), IGPU_MODES)))
+        if p.get("gsync") is not None:
+            env.update(LANES_GSYNC_NEXT=str(num(p["gsync"], (0, 1))), LANES_GSYNC_BEFORE=str(num(p.get("gsync_before"), (0, 1))))
+        if not env["LANES_IGPU_NEXT"] and not env["LANES_GSYNC_NEXT"]:
+            raise ValueError("Choose a GPU mode to apply.")
+        return env
+    if op == "switch_set":
+        if p.get("name") not in SWITCHES or type(p.get("on")) is not bool:
+            raise ValueError("Choose a supported hardware switch and on/off value.")
+        sup, get, put, _ = SWITCHES[p["name"]]
+        return dict(LANES_SW_SUP=sup, LANES_SW_GET=get, LANES_SW_SET=put, LANES_SW_NEXT=str(int(p["on"])))
+    if op == "fan_mode_set":
+        return dict(LANES_MODE_BEFORE=str(num(p.get("before"), FAN_MODES)), LANES_MODE_NEXT=str(num(p.get("next"), FAN_MODES)))
+    if op == "fan_set":
+        before = p.get("before")
+        if type(before) is not list or len(before) != 10 or any(type(v) is not int or not 0 <= v <= 255 for v in before):
+            raise ValueError("Bad firmware value.")
+        return dict(LANES_FAN_BEFORE=",".join(map(str, before)), LANES_FAN_NEXT=_levels(p.get("levels")))
+    return {}
+
+
+def fw_run(op, params):
+    """Run one checked firmware operation here. Only the elevated helper (or an elevated Lanes) calls this."""
+    env = fw_env(op, params)
+    return system_tools.ps(FW_SCRIPTS[op], timeout=40, env={**os.environ, **env})
+
+
+def _elevated():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (OSError, AttributeError):
+        return False
+
+
+class NeedsHelper(RuntimeError):
+    pass
+
+
+def _fw(op, **params):
+    fw_env(op, params)
+    if _elevated():
+        return fw_run(op, params)
+    import tweaks
+    if not tweaks.admin_ready() or tweaks.admin_old():
+        raise NeedsHelper("Allow the Lanes admin helper first (Settings, Admin helper).")
+    res = tweaks.admin("fw", wait=45, op=op, params=params)
+    if not res:
+        raise RuntimeError("The admin helper did not answer in time.")
+    if not res.get("ok"):
+        raise RuntimeError("Firmware refused the request: " + str(res.get("why", ""))[:160])
+    return res.get("value")
+
+
+def _unsupported(reason, **extra):
+    return dict(supported=False, reason=reason, undo=False, **extra)
+
+
+def gpu_switch_state():
+    """Read Lenovo Hybrid / iGPU mode and dGPU G-Sync MUX state."""
+    blank = dict(igpu=None, igpu_label=None, gsync=None, modes={})
+    if not is_legion():
+        return _unsupported("Not a supported Lenovo Legion.", **blank)
+    try:
+        raw = _fw("gpu_read")
+    except NeedsHelper as e:
+        return _unsupported(str(e), **blank)
     except Exception:
-        return dict(supported=False, igpu=None, igpu_label=None, gsync=None, modes={}, undo=False)
+        return _unsupported("Firmware GPU switching could not be read.", **blank)
     igpu = raw.get("igpu") if raw.get("igpu_sup") and raw.get("igpu") in IGPU_MODES else None
     gsync = raw.get("gsync") if raw.get("gsync_sup") and raw.get("gsync") in (0, 1) else None
     saved = store.get("gpu_switch_undo")
-    can_undo = bool(saved and saved.get("after") == dict(igpu=igpu, gsync=gsync))
-    return dict(
-        supported=bool(igpu is not None or gsync is not None),
-        igpu=igpu,
-        igpu_label=IGPU_MODES.get(igpu),
-        gsync=gsync,
-        modes=IGPU_MODES if igpu is not None else {},
-        reboot_required=(gsync is not None),
-        undo=can_undo,
-    )
+    return dict(supported=bool(igpu is not None or gsync is not None), reason="", igpu=igpu,
+                igpu_label=IGPU_MODES.get(igpu), gsync=gsync, modes=IGPU_MODES if igpu is not None else {},
+                reboot_required=gsync is not None,
+                undo=bool(saved and saved.get("after") == dict(igpu=igpu, gsync=gsync)))
 
 
 def set_gpu_switch(igpu=None, gsync=None, undo=False):
-    """Apply validated iGPU Hybrid mode or G-Sync MUX switch with independent readback."""
+    """Apply an iGPU Hybrid mode and/or the G-Sync MUX switch, confirmed by reading the firmware back."""
     with _LOCK:
         before = gpu_switch_state()
         if not before["supported"]:
-            raise ValueError("Firmware GPU switching is not supported on this PC.")
+            raise ValueError(before.get("reason") or "Firmware GPU switching is not supported on this PC.")
         if undo:
             saved = store.get("gpu_switch_undo")
             if not saved or saved.get("after") != dict(igpu=before["igpu"], gsync=before["gsync"]):
                 raise ValueError("GPU mode changed outside Lanes. Refresh first.")
-            igpu = saved["before"]["igpu"]
-            gsync = saved["before"]["gsync"]
-        if igpu is None and gsync is None:
-            raise ValueError("Choose a GPU mode to apply.")
+            igpu, gsync = saved["before"]["igpu"], saved["before"]["gsync"]
         if igpu is not None and (type(igpu) is not int or igpu not in IGPU_MODES or before["igpu"] is None):
             raise ValueError("Unsupported iGPU mode for this device.")
         if gsync is not None and (type(gsync) is not int or gsync not in (0, 1) or before["gsync"] is None):
             raise ValueError("Unsupported MUX/G-Sync switch for this device.")
-        env = {**os.environ}
-        script = system_tools.LEGION_STATUS + r"""
-$u=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_GAMEZONE_DATA)
-if($u.Count -ne 1){throw 'No device'}
-"""
-        if igpu is not None and igpu != before["igpu"]:
-            env["LANES_IGPU_BEFORE"] = str(before["igpu"])
-            env["LANES_IGPU_NEXT"] = str(igpu)
-            script += r"""
-$cur=Invoke-CimMethod -InputObject $u[0] -MethodName GetIGPUModeStatus
-if(-not (Test-LegionSuccess $cur) -or [int]$cur.Data -ne [int]$env:LANES_IGPU_BEFORE){throw 'Changed'}
-[void](Invoke-CimMethod -InputObject $u[0] -MethodName SetIGPUModeStatus -Arguments @{mode=[uint32]$env:LANES_IGPU_NEXT})
-Start-Sleep -Milliseconds 600
-$chk=Invoke-CimMethod -InputObject $u[0] -MethodName GetIGPUModeStatus
-if(-not (Test-LegionSuccess $chk) -or [int]$chk.Data -ne [int]$env:LANES_IGPU_NEXT){throw 'Verify failed'}
-"""
-        if gsync is not None and gsync != before["gsync"]:
-            env["LANES_GSYNC_BEFORE"] = str(before["gsync"])
-            env["LANES_GSYNC_NEXT"] = str(gsync)
-            script += r"""
-$cur2=Invoke-CimMethod -InputObject $u[0] -MethodName GetGSyncStatus
-if(-not (Test-LegionSuccess $cur2) -or [int]$cur2.Data -ne [int]$env:LANES_GSYNC_BEFORE){throw 'Changed'}
-[void](Invoke-CimMethod -InputObject $u[0] -MethodName SetGSyncStatus -Arguments @{Data=[uint32]$env:LANES_GSYNC_NEXT})
-Start-Sleep -Milliseconds 600
-$chk2=Invoke-CimMethod -InputObject $u[0] -MethodName GetGSyncStatus
-if(-not (Test-LegionSuccess $chk2) -or [int]$chk2.Data -ne [int]$env:LANES_GSYNC_NEXT){throw 'Verify failed'}
-"""
-        script += "'ok' | ConvertTo-Json"
-        system_tools.ps(script, env=env)
+        igpu = None if igpu == before["igpu"] else igpu
+        gsync = None if gsync == before["gsync"] else gsync
+        if igpu is None and gsync is None:
+            if undo:
+                store.delete("gpu_switch_undo")
+            return dict(before, undo=False, reboot_needed=False)
+        _fw("gpu_set", igpu_before=before["igpu"] if igpu is not None else None, igpu=igpu,
+            gsync_before=before["gsync"] if gsync is not None else None, gsync=gsync)
         after = gpu_switch_state()
         if (igpu is not None and after["igpu"] != igpu) or (gsync is not None and after["gsync"] != gsync):
             raise RuntimeError("GPU switch could not be confirmed by firmware.")
         if undo:
             store.delete("gpu_switch_undo")
         else:
-            store.put(
-                "gpu_switch_undo",
-                dict(
-                    before=dict(igpu=before["igpu"], gsync=before["gsync"]),
-                    after=dict(igpu=after["igpu"], gsync=after["gsync"]),
-                ),
-            )
-        return dict(after, undo=not undo, reboot_needed=bool(gsync is not None and gsync != before["gsync"]))
+            store.put("gpu_switch_undo", dict(before=dict(igpu=before["igpu"], gsync=before["gsync"]),
+                                              after=dict(igpu=after["igpu"], gsync=after["gsync"])))
+        return dict(after, undo=not undo, reboot_needed=gsync is not None)
 
 
 def keyboard_lighting(level=None, undo=False):
@@ -302,61 +427,89 @@ def hardware_switches(name=None, target=None):
         if name is not None:
             if name not in SWITCHES or type(target) is not bool:
                 raise ValueError("Choose a supported hardware switch and on/off value.")
-            sup, getter, setter, _ = SWITCHES[name]
-            before = system_tools.ps(system_tools.LEGION_STATUS + f"""
-$u=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_GAMEZONE_DATA)
-if($u.Count -ne 1){{throw 'No device'}}
-$s=Invoke-CimMethod -InputObject $u[0] -MethodName {sup}
-if(-not (Test-LegionSuccess $s) -or $s.Data -ne 1){{throw 'Unsupported'}}
-$g=Invoke-CimMethod -InputObject $u[0] -MethodName {getter}
-if(-not (Test-LegionSuccess $g) -or $g.Data -notin 0,1){{throw 'Unreadable'}}
-[int]$g.Data | ConvertTo-Json
-""")
-            want = 1 if target else 0
-            if before != want:
-                after = system_tools.ps(system_tools.LEGION_STATUS + f"""
-$u=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_GAMEZONE_DATA)
-if($u.Count -ne 1){{throw 'No device'}}
-[void](Invoke-CimMethod -InputObject $u[0] -MethodName {setter} -Arguments @{{Data=[uint32]$env:LANES_SW_NEXT}})
-Start-Sleep -Milliseconds 300
-$g=Invoke-CimMethod -InputObject $u[0] -MethodName {getter}
-if(-not (Test-LegionSuccess $g)){{throw 'Verify failed'}}
-[int]$g.Data | ConvertTo-Json
-""", env={**os.environ, "LANES_SW_NEXT": str(want)})
-                if after != want:
-                    raise RuntimeError("Firmware did not confirm the switch change.")
-        rows = {}
+            if _fw("switch_set", name=name, on=target) != int(target):
+                raise RuntimeError("Firmware did not confirm the switch change.")
         try:
-            raw = system_tools.ps(system_tools.LEGION_STATUS + r"""
-$u=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_GAMEZONE_DATA)
-if($u.Count -ne 1){throw 'No device'}
-$out=@{}
-foreach($item in @(
-  @('winkey','IsSupportDisableWinKey','GetWinKeyStatus'),
-  @('touchpad','IsSupportDisableTP','GetTPStatus'),
-  @('overdrive','IsSupportOD','GetODStatus')
-)){
-  try{
-    $s=Invoke-CimMethod -InputObject $u[0] -MethodName $item[1]
-    if((Test-LegionSuccess $s) -and $s.Data -eq 1){
-      $g=Invoke-CimMethod -InputObject $u[0] -MethodName $item[2]
-      if((Test-LegionSuccess $g) -and $g.Data -in 0,1){$out[$item[0]]=[bool]$g.Data}
-    }
-  } catch {}
-}
-$out | ConvertTo-Json -Compress
-""")
+            raw = _fw("switches_read") or {}
         except Exception:
             raw = {}
-        for key, (_, _, _, label) in SWITCHES.items():
-            if key in raw:
-                rows[key] = dict(label=label, enabled=bool(raw[key]))
-        return rows
+        return {k: dict(label=SWITCHES[k][3], enabled=bool(raw[k])) for k in SWITCHES if raw.get(k) in (0, 1)}
+
+
+def fan_curve_state():
+    """Firmware fan levels (1..10 per temperature step), the thermal mode, and the sensor steps they apply at."""
+    if not is_legion():
+        return _unsupported("Not a supported Lenovo Legion.", mode=None, levels=None, temps=None)
+    try:
+        raw = _fw("fan_read")
+    except NeedsHelper as e:
+        return _unsupported(str(e), mode=None, levels=None, temps=None)
+    except Exception:
+        return _unsupported("Firmware fan levels could not be read.", mode=None, levels=None, temps=None)
+    try:
+        levels = [int(v) for v in str(raw.get("levels", "")).split(",")]
+        temps = [int(v) for v in str(raw.get("temps", "")).split(",")] if raw.get("temps") else []
+    except ValueError:
+        levels, temps = [], []
+    if len(levels) != 10 or raw.get("mode") not in FAN_MODES:
+        return _unsupported("Firmware fan table has an unexpected shape.", mode=None, levels=None, temps=None)
+    saved = store.get("legion_fan_undo") or {}
+    mode_saved = store.get("legion_mode_undo") or {}
+    return dict(supported=True, reason="", mode=raw["mode"], mode_label=FAN_MODES[raw["mode"]], levels=levels,
+                temps=temps if len(temps) == 10 else [], minimum=list(FAN_MIN_LEVELS), custom=raw["mode"] == 255,
+                undo=saved.get("after") == levels, mode_undo=mode_saved.get("after") == raw["mode"])
+
+
+def set_fan_mode(target=None, undo=False):
+    """Switch the Legion thermal mode (Quiet, Balanced, Performance or Custom), confirmed by readback."""
+    with _LOCK:
+        state = fan_curve_state()
+        if not state["supported"]:
+            raise ValueError(state["reason"])
+        saved = store.get("legion_mode_undo") or {}
+        if undo:
+            if saved.get("after") != state["mode"]:
+                raise ValueError("Thermal mode changed outside Lanes. Refresh first.")
+            target = saved["before"]
+        if type(target) is not int or target not in FAN_MODES:
+            raise ValueError("Choose Quiet, Balanced, Performance or Custom.")
+        if target != state["mode"]:
+            if _fw("fan_mode_set", before=state["mode"], next=target) != target:
+                raise RuntimeError("Firmware did not confirm the thermal mode.")
+        if undo:
+            store.delete("legion_mode_undo")
+        else:
+            store.put("legion_mode_undo", dict(before=state["mode"], after=target))
+        return fan_curve_state()
 
 
 def apply_legion_fan_curve(points=None, undo=False):
-    """Refuses: firmware fan tables need this model's own level table and a readback, and neither is verified."""
-    raise ValueError("Firmware fan curves are not available yet. Use the Legion thermal modes; nothing was changed.")
+    """Write ten firmware fan levels in Custom mode. Confirmed by reading the table back; restored if it differs."""
+    with _LOCK:
+        state = fan_curve_state()
+        if not state["supported"]:
+            raise ValueError(state["reason"])
+        if not state["custom"]:
+            raise ValueError("Switch to Custom mode first. Fan levels only apply in Custom mode.")
+        saved = store.get("legion_fan_undo") or {}
+        if undo:
+            if saved.get("after") != state["levels"]:
+                raise ValueError("Fan levels changed outside Lanes. Refresh first.")
+            points = saved["before"]
+        _levels(points)
+        if points != state["levels"]:
+            got = _fw("fan_set", before=state["levels"], levels=points)
+            if got != ",".join(map(str, points)):
+                try:
+                    _fw("fan_set", before=[int(v) for v in str(got).split(",")], levels=state["levels"])
+                except Exception:
+                    pass
+                raise RuntimeError("Firmware did not confirm the fan levels; the previous levels were put back.")
+        if undo:
+            store.delete("legion_fan_undo")
+        else:
+            store.put("legion_fan_undo", dict(before=state["levels"], after=points))
+        return fan_curve_state()
 
 
 def desktop_gpu_fan(percent=None, undo=False):
@@ -404,4 +557,5 @@ def summary():
         keyboard_light=keyboard_lighting(),
         switches=hardware_switches(),
         gpu_fan=desktop_gpu_fan(),
+        fan=fan_curve_state(),
     )

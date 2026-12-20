@@ -38,8 +38,34 @@ const ControlsV2 = (() => {
 
       const gs = s.gpu_switch || {};
       msg("hw-gpu-sw-status", gs.supported
-        ? `iGPU: ${gs.igpu_label || "—"} · G-Sync MUX: ${gs.gsync === null ? "—" : (gs.gsync ? "On" : "Off")}`
-        : "Firmware GPU switching requires elevated Legion controls or supported hardware.");
+        ? `Graphics: ${gs.gsync ? "Discrete GPU only (MUX)" : "Hybrid, " + (gs.igpu_label || "—")}`
+        : (gs.reason || "Firmware GPU switching is not available."));
+      const gm = byId("hw-gpu-mode");
+      if (gm) { gm.disabled = !gs.supported; if (gs.supported) gm.value = gs.gsync ? "d" : "h" + (gs.igpu ?? 0); }
+      const ga = byId("hw-gpu-apply"); if (ga) ga.disabled = !gs.supported;
+      const gu = byId("hw-gpu-undo"); if (gu) gu.hidden = !gs.undo;
+
+      const fn = s.fan || {};
+      const fm = byId("hw-fan-mode");
+      if (fm) { fm.disabled = !fn.supported; if (fn.supported) fm.value = String(fn.mode); }
+      const fma = byId("hw-fan-mode-apply"); if (fma) fma.disabled = !fn.supported;
+      const fmu = byId("hw-fan-mode-undo"); if (fmu) fmu.hidden = !fn.mode_undo;
+      msg("hw-fan-status", fn.supported ? `${fn.mode_label} mode` : (fn.reason || "Firmware fan control is not available."));
+      const box = byId("hw-fan-levels");
+      if (box) {
+        box.textContent = "";
+        if (fn.supported) {
+          fn.levels.forEach((v, i) => {
+            const lab = document.createElement("label"); lab.className = "small";
+            lab.textContent = fn.temps && fn.temps.length === 10 ? `${fn.temps[i]}°` : `#${i + 1}`;
+            const inp = document.createElement("input"); inp.className = "field num"; inp.type = "number";
+            inp.min = fn.minimum[i]; inp.max = 10; inp.value = v; inp.style.width = "52px"; inp.disabled = !fn.custom;
+            lab.appendChild(inp); box.appendChild(lab);
+          });
+        }
+      }
+      const fa = byId("hw-fan-apply"); if (fa) fa.disabled = !(fn.supported && fn.custom);
+      const fu = byId("hw-fan-undo"); if (fu) fu.hidden = !fn.undo;
 
       const gf = s.gpu_fan || {};
       msg("hw-gpufan-status", gf.supported
@@ -68,6 +94,39 @@ const ControlsV2 = (() => {
       await loadHardware();
     } catch (e) {
       msg("hw-kbd-status", errText(e));
+    }
+  }
+
+  async function setGpuMode(undo = false) {
+    try {
+      if (undo) { await call("gpu_switch", null, null, true); }
+      else {
+        const v = byId("hw-gpu-mode")?.value || "h0";
+        const r = v === "d" ? await call("gpu_switch", null, 1, false) : await call("gpu_switch", parseInt(v.slice(1), 10), 0, false);
+        if (r && r.reboot_needed) msg("hw-gpu-sw-status", "Saved. Restart Windows to switch the MUX.");
+      }
+      await loadHardware();
+    } catch (e) {
+      msg("hw-gpu-sw-status", errText(e));
+    }
+  }
+
+  async function setFanMode(undo = false) {
+    try {
+      await call("fan_mode", undo ? null : parseInt(byId("hw-fan-mode")?.value || "2", 10), undo);
+      await loadHardware();
+    } catch (e) {
+      msg("hw-fan-status", errText(e));
+    }
+  }
+
+  async function setFanLevels(undo = false) {
+    try {
+      const lv = undo ? null : [...document.querySelectorAll("#hw-fan-levels input")].map(i => parseInt(i.value, 10));
+      await call("apply_fan_curve", lv, undo);
+      await loadHardware();
+    } catch (e) {
+      msg("hw-fan-status", errText(e));
     }
   }
 
@@ -450,6 +509,12 @@ const ControlsV2 = (() => {
     on("hw-charge-cons", () => setCharge("conservation"));
     on("hw-charge-rapid", () => setCharge("rapid"));
     on("hw-charge-undo", () => setCharge(null, true));
+    on("hw-gpu-apply", () => setGpuMode(false));
+    on("hw-gpu-undo", () => setGpuMode(true));
+    on("hw-fan-mode-apply", () => setFanMode(false));
+    on("hw-fan-mode-undo", () => setFanMode(true));
+    on("hw-fan-apply", () => setFanLevels(false));
+    on("hw-fan-undo", () => setFanLevels(true));
     on("hw-kbd-apply", () => setKeyboard(false));
     on("hw-kbd-undo", () => setKeyboard(true));
     on("hw-gpufan-apply", () => applyDesktopFan(false));

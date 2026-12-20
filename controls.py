@@ -440,6 +440,10 @@ ConvertTo-Json -InputObject $d -Compress
         import hardware_controls
         return hardware_controls.hardware_switches(name,target)
 
+    def fan_mode(self,target=None,undo=False):
+        import hardware_controls
+        return hardware_controls.set_fan_mode(target,undo) if (target is not None or undo) else hardware_controls.fan_curve_state()
+
     def apply_fan_curve(self,points=None,undo=False):
         import hardware_controls
         return hardware_controls.apply_legion_fan_curve(points,undo)
