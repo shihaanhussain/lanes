@@ -9,13 +9,15 @@ Physical results are kept apart from simulated ones. Hardware: Legion 9 16IRX9, 
 Physical, 20 December 2026:
 - Keyboard brightness (new, per-key RGB keyboard over HID, no admin needed): read 9, set 3, read back 3, Undo to 9, read back 9.
 - Mouse onboard save on 1.47.1 code: write, CRC and byte-for-byte restore all matched. That run also showed the write resets the live DPI to the first stored stage (1600 to 800). 1.48.0 puts the live DPI and polling back after a save or restore under desktop control. This fix is simulated only: the mouse was off when the retest was due.
+- Protected admin helper set up at 17:41. The task runs C:\Program Files\Lanes Admin\py\pythonw.exe -I with Lanes' .py files beside it. Only SYSTEM, TrustedInstaller and Administrators can change the folder. The old unsigned Lanes.exe helper is gone; Smart App Control had blocked it three times when Lanes started. Earlier setups failed because the prompt was raised from a background process.
+- Through the helper, on AC at 98%: thermal mode Balanced, Quiet, Undo to Balanced; Windows-key lock on and off; Custom mode, fan levels [2,3,4,5,6,7,8,8,9,10] written and read back identically with Fan_Get_Table, Undo to [1,2,3,4,5,6,7,7,7,7], mode Undo to Balanced. Not yet observed: actual fan speed following the levels, and behaviour after a restart.
 - Elevated read probe (read only): Hybrid mode 0, G-Sync MUX on, Balanced thermal mode, firmware fan table readable through Fan_Get_Table. Lighting_ID 0 is invalid here, which is why the per-key HID path was added.
 
 New, simulated only (35 source suites, 111 installed self-test checks):
-- Protected admin helper for the source install. During one UAC prompt it copies the Python runtime (standard library only) and Lanes' .py files into Program Files and runs them with python -I. The installed copy must match the app's files, or Lanes shows "Needs update". Its first setup has not completed: the prompt was raised from a background process twice and timed out unanswered. Run it from Settings > Admin tweaks.
+- Every reinstall changes Lanes' .py files, so the helper shows "Needs update" until Settings > Admin tweaks > Update is run again. The installer could refresh the helper itself.
 - Graphics mode (Hybrid modes, discrete-only MUX), thermal mode and Custom-mode fan levels, all through seven fixed helper operations with every value checked. Fan levels use the LenovoLegionToolkit 64-byte table: ten levels from 1 to 10, never below the firmware minimum [1,1,1,1,1,1,1,1,3,5], never decreasing. Each write is read back and the previous table is put back if it differs.
 
-Still to test with the owner present: helper setup, graphics switch and restart, thermal mode, fan levels, mouse live DPI after a save, sound (Equalizer APO is not installed), Bluetooth (Intel adapter present), a protected game. Then other PCs, other brands, AMD and Intel graphics.
+Still to test with the owner present: graphics switch and restart, fan speed following the levels, mouse live DPI after a save, sound (Equalizer APO is not installed), Bluetooth (Intel adapter present), a protected game. Then other PCs, other brands, AMD and Intel graphics.
 
 # Lanes 1.47.1
 
