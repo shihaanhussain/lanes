@@ -2,6 +2,21 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.48.0
+
+Physical results are kept apart from simulated ones. Hardware: Legion 9 16IRX9, PRO X3 SUPERSTRIKE.
+
+Physical, 20 December 2026:
+- Keyboard brightness (new, per-key RGB keyboard over HID, no admin needed): read 9, set 3, read back 3, Undo to 9, read back 9.
+- Mouse onboard save on 1.47.1 code: write, CRC and byte-for-byte restore all matched. That run also showed the write resets the live DPI to the first stored stage (1600 to 800). 1.48.0 puts the live DPI and polling back after a save or restore under desktop control. This fix is simulated only: the mouse was off when the retest was due.
+- Elevated read probe (read only): Hybrid mode 0, G-Sync MUX on, Balanced thermal mode, firmware fan table readable through Fan_Get_Table. Lighting_ID 0 is invalid here, which is why the per-key HID path was added.
+
+New, simulated only (35 source suites, 111 installed self-test checks):
+- Protected admin helper for the source install. During one UAC prompt it copies the Python runtime (standard library only) and Lanes' .py files into Program Files and runs them with python -I. The installed copy must match the app's files, or Lanes shows "Needs update". Its first setup has not completed: the prompt was raised from a background process twice and timed out unanswered. Run it from Settings > Admin tweaks.
+- Graphics mode (Hybrid modes, discrete-only MUX), thermal mode and Custom-mode fan levels, all through seven fixed helper operations with every value checked. Fan levels use the LenovoLegionToolkit 64-byte table: ten levels from 1 to 10, never below the firmware minimum [1,1,1,1,1,1,1,1,3,5], never decreasing. Each write is read back and the previous table is put back if it differs.
+
+Still to test with the owner present: helper setup, graphics switch and restart, thermal mode, fan levels, mouse live DPI after a save, sound (Equalizer APO is not installed), Bluetooth (Intel adapter present), a protected game. Then other PCs, other brands, AMD and Intel graphics.
+
 # Lanes 1.47.1
 
 Corrects hardware code in 1.47.0 that passed simulated tests but did not match real hardware.
