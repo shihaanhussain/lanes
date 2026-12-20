@@ -240,10 +240,14 @@ if(-not (Test-LegionSuccess $chk2) -or [int]$chk2.Data -ne [int]$env:LANES_GSYNC
 
 
 def keyboard_lighting(level=None, undo=False):
-    """Read or set multi-level Lenovo keyboard backlight (0=Off, 1=Low, 2=High) via LENOVO_LIGHTING_METHOD."""
+    """Read or set the Legion keyboard backlight: 0..9 on per-key RGB keyboards, else 0..2 via LENOVO_LIGHTING_METHOD."""
     with _LOCK:
         if not is_legion():
             return dict(supported=False, level=None, max_level=0, undo=False)
+        import spectrum
+        per_key = spectrum.brightness()
+        if per_key["supported"]:  # per-key RGB keyboards (Legion 7/9) take brightness over HID, 0..9
+            return per_key if level is None and not undo else spectrum.brightness(level, undo)
         try:
             cur = system_tools.ps(r"""
 $u=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_LIGHTING_METHOD)

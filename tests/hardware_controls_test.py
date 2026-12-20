@@ -70,7 +70,8 @@ class HardwareControlsTest(unittest.TestCase):
         with patch.object(hc, "is_legion", return_value=False):
             self.assertFalse(hc.charge_state()["supported"])
             self.assertFalse(hc.gpu_switch_state()["supported"])
-            self.assertFalse(hc.keyboard_lighting()["supported"])
+            with patch("spectrum.brightness", return_value=dict(supported=False)):
+                self.assertFalse(hc.keyboard_lighting()["supported"])
             self.assertEqual(hc.hardware_switches(), {})
             with self.assertRaises(ValueError):
                 hc.set_charge_mode("conservation")
@@ -113,7 +114,8 @@ class HardwareControlsTest(unittest.TestCase):
                 return hw["level"]
             return dict(hw)
 
-        with patch.object(hc, "is_legion", return_value=True), patch.object(hc.system_tools, "ps", side_effect=fake_ps):
+        with patch.object(hc, "is_legion", return_value=True), patch.object(hc.system_tools, "ps", side_effect=fake_ps), \
+                patch("spectrum.brightness", return_value=dict(supported=False)):
             self.assertEqual(hc.keyboard_lighting()["level"], 0)
             res = hc.keyboard_lighting(2)
             self.assertEqual(res["level"], 2)
@@ -123,6 +125,16 @@ class HardwareControlsTest(unittest.TestCase):
             self.assertFalse(back["undo"])
             with self.assertRaises(ValueError):
                 hc.keyboard_lighting(5)
+
+    def test_keyboard_prefers_per_key_keyboard(self):
+        calls = []
+        fake = lambda level=None, undo=False: calls.append((level, undo)) or dict(supported=True, level=level or 4, max_level=9, undo=False)
+        with patch.object(hc, "is_legion", return_value=True), patch("spectrum.brightness", side_effect=fake), \
+                patch.object(hc.system_tools, "ps") as ps:
+            self.assertEqual(hc.keyboard_lighting()["max_level"], 9)
+            self.assertEqual(hc.keyboard_lighting(6)["level"], 6)
+            ps.assert_not_called()
+        self.assertEqual(calls, [(None, False), (None, False), (6, False)])
 
     def test_firmware_fan_curve_never_writes(self):
         with patch.object(hc, "is_legion", return_value=True), patch.object(hc.system_tools, "ps") as ps:

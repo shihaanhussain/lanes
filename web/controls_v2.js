@@ -29,6 +29,13 @@ const ControlsV2 = (() => {
       }
       const chUndo = byId("hw-charge-undo"); if (chUndo) chUndo.hidden = !ch.undo;
 
+      const kb = s.keyboard_light || {};
+      const kl = byId("hw-kbd-level");
+      if (kl) { kl.max = kb.max_level || 0; kl.disabled = !kb.supported; if (kb.supported) kl.value = kb.level; }
+      const ka = byId("hw-kbd-apply"); if (ka) ka.disabled = !kb.supported;
+      const ku = byId("hw-kbd-undo"); if (ku) ku.hidden = !kb.undo;
+      msg("hw-kbd-status", kb.supported ? `Level ${kb.level} of ${kb.max_level}` : "Keyboard brightness not available on this PC.");
+
       const gs = s.gpu_switch || {};
       msg("hw-gpu-sw-status", gs.supported
         ? `iGPU: ${gs.igpu_label || "—"} · G-Sync MUX: ${gs.gsync === null ? "—" : (gs.gsync ? "On" : "Off")}`
@@ -51,6 +58,16 @@ const ControlsV2 = (() => {
       await loadHardware();
     } catch (e) {
       msg("hw-charge-status", errText(e));
+    }
+  }
+
+  async function setKeyboard(undo = false) {
+    try {
+      const level = undo ? null : parseInt(byId("hw-kbd-level")?.value || "0", 10);
+      await call("keyboard_light_level", level, undo);
+      await loadHardware();
+    } catch (e) {
+      msg("hw-kbd-status", errText(e));
     }
   }
 
@@ -433,6 +450,8 @@ const ControlsV2 = (() => {
     on("hw-charge-cons", () => setCharge("conservation"));
     on("hw-charge-rapid", () => setCharge("rapid"));
     on("hw-charge-undo", () => setCharge(null, true));
+    on("hw-kbd-apply", () => setKeyboard(false));
+    on("hw-kbd-undo", () => setKeyboard(true));
     on("hw-gpufan-apply", () => applyDesktopFan(false));
     on("hw-gpufan-undo", () => applyDesktopFan(true));
 

@@ -111,6 +111,21 @@ def patch_onboard_profile(sector_bytes, *, dpi_steps=None, active_dpi=None, hz=N
     return bytes(buf)
 
 
+def _keep_live(mouse, live):
+    """Writing a sector makes the mouse reload its stored DPI (seen on a PRO X3). Under desktop control the live
+    DPI and polling rate belong to the user, so put them back and confirm."""
+    if not live:
+        return
+    import polling
+    if list(mouse.get_dpi() or ()) != live["dpi"]:
+        mouse.set_dpi(*live["dpi"])
+    q = polling.query(mouse)
+    if live["hz"] and q and q["current"] != live["hz"] and live["hz"] in q["choices"]:
+        panel.packet(mouse, q["idx"], q["fn"], bytes([q["choices"][live["hz"]]]))
+    if panel.runtime_values(mouse) != live:
+        raise RuntimeError("Saved to the mouse, but its live DPI could not be put back. Set DPI again in Lanes.")
+
+
 def write_onboard_slot(slot, expected_profile, *, dpi_steps=None, active_dpi=None, hz=None):
     """Backup-first, CRC-verified onboard profile write with byte-for-byte readback."""
     with _LOCK, hid._LOCK:
@@ -129,7 +144,9 @@ def write_onboard_slot(slot, expected_profile, *, dpi_steps=None, active_dpi=Non
         backup = backup_dir / f"slot-{slot}-{int(time.time())}.bin"
         backup.write_bytes(before)
         updated = patch_onboard_profile(before, dpi_steps=dpi_steps, active_dpi=active_dpi, hz=hz)
+        live = panel.runtime_values(mouse) if current["mode"] == 2 else None
         _write_slot_sector(mouse, idx, slot, updated)
+        _keep_live(mouse, live)
         store.put("onboard_last_backup", dict(slot=slot, device=current["device"], path=str(backup)))
         return dict(slot=slot, backup=str(backup), verified=True)
 
@@ -145,7 +162,9 @@ def restore_onboard_backup(expected_profile):
         if not current or current != expected_profile or current["device"] != rec["device"]:
             raise ValueError("Reconnect the original mouse and refresh profiles before restoring.")
         raw = Path(rec["path"]).read_bytes()
+        live = panel.runtime_values(mouse) if current["mode"] == 2 else None
         _write_slot_sector(mouse, current["index"], rec["slot"], raw)
+        _keep_live(mouse, live)
         return dict(slot=rec["slot"], restored=True)
 
 

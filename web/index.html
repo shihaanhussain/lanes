@@ -446,6 +446,12 @@
       <button class="btn sm" id="hw-charge-rapid" disabled>Rapid charge</button>
       <button class="link" id="hw-charge-undo" hidden>Undo charge change</button>
     </div>
+    <div class="toolrow">
+      <label class="small">Keyboard brightness <input class="field num" id="hw-kbd-level" type="range" min="0" max="9" value="0" disabled style="width:140px"></label>
+      <button class="btn sm" id="hw-kbd-apply" disabled>Set</button>
+      <button class="link" id="hw-kbd-undo" hidden>Undo</button>
+      <span class="small muted" id="hw-kbd-status" role="status"></span>
+    </div>
     <p class="small muted" id="hw-gpu-sw-status"></p>
     <div class="toolrow">
       <label class="small">Desktop GPU fan % <input class="field num" id="hw-gpufan-pct" type="number" min="30" max="100" value="60" style="width:76px"></label>

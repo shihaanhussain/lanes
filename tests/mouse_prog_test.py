@@ -34,6 +34,15 @@ class FakeHIDMouse:
     def name(self):
         return "Synthetic PRO X3"
 
+    live = [1600, 1600]
+
+    def get_dpi(self):
+        return tuple(self.live)
+
+    def set_dpi(self, x, y=None):
+        self.live = [x, y or x]
+        return True
+
     def index(self, feat):
         return {0x8100: 10, 0x1B04: 12}.get(feat)
 
@@ -62,6 +71,7 @@ class FakeHIDMouse:
                 return bytes(16)
             if op == 8:
                 self.sectors[self._write_slot] = bytes(self._write_buf[:255])
+                self.live = [800, 800]  # the real mouse reloads its stored first stage
                 return bytes(16)
         if idx == 12:  # 0x1B04 remap
             if op == 0:
@@ -87,11 +97,12 @@ class MouseProgTest(unittest.TestCase):
 
     def test_onboard_write_and_restore(self):
         m = FakeHIDMouse()
-        with patch.object(mp.hid, "_mouse", return_value=m):
+        with patch.object(mp.hid, "_mouse", return_value=m), patch("polling.query", return_value=None):
             prof = mp.panel.inspect(m)
             original = m.sectors[1]
             res = mp.write_onboard_slot(1, prof, dpi_steps=[400, 800, 1600, 3200], active_dpi=2, hz=500)
             self.assertTrue(res["verified"])
+            self.assertEqual(m.live, [1600, 1600])  # live DPI kept
             self.assertTrue(Path(res["backup"]).is_file())
             self.assertEqual(m.sectors[1][:4], bytes([2, 2, 2, 0]))  # 500 Hz index twice, default stage 2, shift kept
             self.assertEqual([struct.unpack_from("<HHB", m.sectors[1], 4 + 5 * i) for i in range(5)],
