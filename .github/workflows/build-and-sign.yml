@@ -17,6 +17,9 @@ permissions:
 jobs:
   test-and-build:
     runs-on: windows-latest
+    timeout-minutes: 25
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
 
@@ -24,12 +27,23 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+          architecture: x64
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
 
       - name: Install build dependencies
         run: |
           python -m pip install --upgrade pip
           if (Test-Path build/requirements.txt) { pip install -r build/requirements.txt }
           pip install pyinstaller
+
+      - name: Syntax-check all frontend JS & run JS unit tests
+        run: |
+          Get-ChildItem web\*.js | ForEach-Object { node --check $_.FullName }
+          if (Test-Path tests\network_watch_test.cjs) { node tests\network_watch_test.cjs }
 
       - name: Run full source test suites
         run: python -B tests/run_checks.py
@@ -39,9 +53,11 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}\audio_vendor
         run: |
           python -m PyInstaller --noconfirm --distpath dist-out --workpath work-out build/Lanes.spec
-          Copy-Item dist-out\Lanes.exe dist-out\Lanes-Setup-${{ inputs.version || github.ref_name }}.exe
+          $ver = "${{ inputs.version || github.ref_name }}".TrimStart('v')
+          Copy-Item dist-out\Lanes.exe "dist-out\Lanes-Setup-$ver.exe"
 
       - name: Upload unsigned artifact for SignPath Foundation ($0 OSS code signing)
+        id: upload
         uses: actions/upload-artifact@v4
         with:
           name: lanes-unsigned
@@ -50,7 +66,7 @@ jobs:
             dist-out/Lanes-Setup-*.exe
 
   # Free ($0) trusted CA code signing for qualifying open-source repositories via SignPath Foundation.
-  # Activate after enrolling at https://signpath.org and adding SIGNPATH_API_TOKEN + project secrets.
+  # Activate after enrolling at https://signpath.org and adding SIGNPATH_API_TOKEN + project variables.
   sign-release:
     needs: test-and-build
     if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
