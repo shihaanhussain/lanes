@@ -310,9 +310,17 @@ def _unsupported(reason, **extra):
     return dict(supported=False, reason=reason, undo=False, **extra)
 
 
+def _boot_id():
+    import psutil
+    return round(psutil.boot_time())
+
+
 def gpu_switch_state():
-    """Read Lenovo Hybrid / iGPU mode and dGPU G-Sync MUX state."""
-    blank = dict(igpu=None, igpu_label=None, gsync=None, modes={})
+    """Read Lenovo Hybrid / iGPU mode and dGPU G-Sync MUX state.
+
+    The MUX (GetGSyncStatus) reports the mode Windows started in. SetGSyncStatus returns nothing and the firmware
+    applies it at the next restart, so a MUX change is "pending" until then and checked on the first read after."""
+    blank = dict(igpu=None, igpu_label=None, gsync=None, modes={}, gsync_pending=None, mux_result=None)
     if not is_legion():
         return _unsupported("Not a supported Lenovo Legion.", **blank)
     try:
@@ -323,22 +331,31 @@ def gpu_switch_state():
         return _unsupported("Firmware GPU switching could not be read.", **blank)
     igpu = raw.get("igpu") if raw.get("igpu_sup") and raw.get("igpu") in IGPU_MODES else None
     gsync = raw.get("gsync") if raw.get("gsync_sup") and raw.get("gsync") in (0, 1) else None
+    pend, pending = store.get("gpu_mux_pending"), None
+    if pend and gsync is not None:
+        if pend.get("boot") == _boot_id():
+            pending = pend["target"]
+        else:  # restarted since the change: did the firmware apply it?
+            store.put("gpu_mux_last", dict(target=pend["target"], ok=gsync == pend["target"], t=time.time()))
+            store.delete("gpu_mux_pending")
+    effective = gsync if pending is None else pending
     saved = store.get("gpu_switch_undo")
     return dict(supported=bool(igpu is not None or gsync is not None), reason="", igpu=igpu,
-                igpu_label=IGPU_MODES.get(igpu), gsync=gsync, modes=IGPU_MODES if igpu is not None else {},
-                reboot_required=gsync is not None,
-                undo=bool(saved and saved.get("after") == dict(igpu=igpu, gsync=gsync)))
+                igpu_label=IGPU_MODES.get(igpu), gsync=gsync, gsync_pending=pending, mux_result=store.get("gpu_mux_last"),
+                modes=IGPU_MODES if igpu is not None else {}, reboot_required=gsync is not None,
+                undo=bool(saved and saved.get("after") == dict(igpu=igpu, gsync=effective)))
 
 
 def set_gpu_switch(igpu=None, gsync=None, undo=False):
-    """Apply an iGPU Hybrid mode and/or the G-Sync MUX switch, confirmed by reading the firmware back."""
+    """Apply an iGPU Hybrid mode (confirmed by readback) and/or the MUX switch (confirmed after the next restart)."""
     with _LOCK:
         before = gpu_switch_state()
         if not before["supported"]:
             raise ValueError(before.get("reason") or "Firmware GPU switching is not supported on this PC.")
+        cur_gsync = before["gsync"] if before["gsync_pending"] is None else before["gsync_pending"]
         if undo:
             saved = store.get("gpu_switch_undo")
-            if not saved or saved.get("after") != dict(igpu=before["igpu"], gsync=before["gsync"]):
+            if not saved or saved.get("after") != dict(igpu=before["igpu"], gsync=cur_gsync):
                 raise ValueError("GPU mode changed outside Lanes. Refresh first.")
             igpu, gsync = saved["before"]["igpu"], saved["before"]["gsync"]
         if igpu is not None and (type(igpu) is not int or igpu not in IGPU_MODES or before["igpu"] is None):
@@ -346,22 +363,28 @@ def set_gpu_switch(igpu=None, gsync=None, undo=False):
         if gsync is not None and (type(gsync) is not int or gsync not in (0, 1) or before["gsync"] is None):
             raise ValueError("Unsupported MUX/G-Sync switch for this device.")
         igpu = None if igpu == before["igpu"] else igpu
-        gsync = None if gsync == before["gsync"] else gsync
+        gsync = None if gsync == cur_gsync else gsync
         if igpu is None and gsync is None:
             if undo:
                 store.delete("gpu_switch_undo")
-            return dict(before, undo=False, reboot_needed=False)
+            return dict(before, undo=False, reboot_needed=before["gsync_pending"] is not None)
         _fw("gpu_set", igpu_before=before["igpu"] if igpu is not None else None, igpu=igpu,
             gsync_before=before["gsync"] if gsync is not None else None, gsync=gsync)
+        if gsync is not None:  # nothing to read back until Windows restarts
+            if gsync == before["gsync"]:
+                store.delete("gpu_mux_pending")  # back to the mode Windows is in: nothing left to apply
+            else:
+                store.put("gpu_mux_pending", dict(target=gsync, boot=_boot_id()))
         after = gpu_switch_state()
-        if (igpu is not None and after["igpu"] != igpu) or (gsync is not None and after["gsync"] != gsync):
+        if igpu is not None and after["igpu"] != igpu:
             raise RuntimeError("GPU switch could not be confirmed by firmware.")
+        new_gsync = after["gsync"] if after["gsync_pending"] is None else after["gsync_pending"]
         if undo:
             store.delete("gpu_switch_undo")
         else:
-            store.put("gpu_switch_undo", dict(before=dict(igpu=before["igpu"], gsync=before["gsync"]),
-                                              after=dict(igpu=after["igpu"], gsync=after["gsync"])))
-        return dict(after, undo=not undo, reboot_needed=gsync is not None)
+            store.put("gpu_switch_undo", dict(before=dict(igpu=before["igpu"], gsync=cur_gsync),
+                                              after=dict(igpu=after["igpu"], gsync=new_gsync)))
+        return dict(after, undo=not undo, reboot_needed=after["gsync_pending"] is not None)
 
 
 def keyboard_lighting(level=None, undo=False):

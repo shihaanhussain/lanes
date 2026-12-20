@@ -8,7 +8,8 @@ import hardware_controls as hc, store
 class HardwareControlsTest(unittest.TestCase):
     def setUp(self):
         for k in ("charge_mode_undo", "gpu_switch_undo", "kbd_light_undo",
-                  "legion_fan_undo", "legion_mode_undo", "nv_fan_override", "spectrum_undo"):
+                  "legion_fan_undo", "legion_mode_undo", "nv_fan_override", "spectrum_undo",
+                  "gpu_mux_pending", "gpu_mux_last"):
             store.delete(k)
 
     def test_charge_limit_and_rapid_mutual_exclusion(self):
@@ -80,7 +81,8 @@ class HardwareControlsTest(unittest.TestCase):
                 hc.set_gpu_switch(igpu=1)
 
     def test_gpu_switch_and_undo(self):
-        hw = {"igpu_sup": True, "igpu": 0, "gsync_sup": True, "gsync": 1}
+        # Real firmware: the MUX getter reports the boot mode; a set applies at the next restart.
+        hw = {"igpu_sup": True, "igpu": 0, "gsync_sup": True, "gsync": 1, "next": 1, "boot": 100}
 
         def fake_run(op, params):
             env = hc.fw_env(op, params)
@@ -88,21 +90,35 @@ class HardwareControlsTest(unittest.TestCase):
                 if env["LANES_IGPU_NEXT"]:
                     hw["igpu"] = int(env["LANES_IGPU_NEXT"])
                 if env["LANES_GSYNC_NEXT"]:
-                    hw["gsync"] = int(env["LANES_GSYNC_NEXT"])
+                    self.assertEqual(int(env["LANES_GSYNC_BEFORE"]), hw["gsync"])
+                    hw["next"] = int(env["LANES_GSYNC_NEXT"])
                 return "ok"
-            return dict(hw)
+            return {k: hw[k] for k in ("igpu_sup", "igpu", "gsync_sup", "gsync")}
+
+        def restart():
+            hw["gsync"], hw["boot"] = hw["next"], hw["boot"] + 1000
 
         with patch.object(hc, "is_legion", return_value=True), patch.object(hc, "_elevated", return_value=True), \
-                patch.object(hc, "fw_run", side_effect=fake_run):
+                patch.object(hc, "fw_run", side_effect=fake_run), patch.object(hc, "_boot_id", side_effect=lambda: hw["boot"]):
             st = hc.gpu_switch_state()
-            self.assertTrue(st["supported"])
-            self.assertEqual(st["igpu_label"], "Hybrid")
-            res = hc.set_gpu_switch(igpu=1, gsync=0)
-            self.assertEqual((res["igpu"], res["gsync"]), (1, 0))
-            self.assertTrue(res["reboot_needed"] and res["undo"])
-            rev = hc.set_gpu_switch(undo=True)
-            self.assertEqual((rev["igpu"], rev["gsync"]), (0, 1))
-            self.assertFalse(rev["undo"])
+            self.assertEqual((st["igpu_label"], st["gsync"], st["gsync_pending"]), ("Hybrid", 1, None))
+            res = hc.set_gpu_switch(gsync=0)  # to Hybrid: pending, not an error
+            self.assertEqual((res["gsync"], res["gsync_pending"], res["reboot_needed"], res["undo"]), (1, 0, True, True))
+            rev = hc.set_gpu_switch(undo=True)  # undo before restarting cancels it
+            self.assertEqual((rev["gsync_pending"], rev["undo"], hw["next"]), (None, False, 1))
+            hc.set_gpu_switch(gsync=0)
+            restart()
+            st = hc.gpu_switch_state()
+            self.assertEqual((st["gsync"], st["gsync_pending"], st["mux_result"]["ok"], st["undo"]), (0, None, True, True))
+            back = hc.set_gpu_switch(undo=True)
+            self.assertEqual((back["gsync_pending"], back["reboot_needed"]), (1, True))
+            restart()
+            self.assertEqual(hc.gpu_switch_state()["gsync"], 1)
+            hc.set_gpu_switch(gsync=0)
+            hw["next"] = 1  # firmware ignored it: reported after the restart, not hidden
+            restart()
+            self.assertFalse(hc.gpu_switch_state()["mux_result"]["ok"])
+            self.assertEqual(hc.set_gpu_switch(igpu=1)["igpu"], 1)  # iGPU mode still confirmed at once
             with self.assertRaises(ValueError):
                 hc.set_gpu_switch(igpu=9)
 

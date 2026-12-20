@@ -37,11 +37,15 @@ const ControlsV2 = (() => {
       msg("hw-kbd-status", kb.supported ? `Level ${kb.level} of ${kb.max_level}` : "Keyboard brightness not available on this PC.");
 
       const gs = s.gpu_switch || {};
-      msg("hw-gpu-sw-status", gs.supported
-        ? `Graphics: ${gs.gsync ? "Discrete GPU only (MUX)" : "Hybrid, " + (gs.igpu_label || "—")}`
-        : (gs.reason || "Firmware GPU switching is not available."));
+      const mux = gs.gsync_pending ?? gs.gsync;
+      const last = gs.mux_result && Date.now() / 1000 - gs.mux_result.t < 600 ? gs.mux_result : null;
+      msg("hw-gpu-sw-status", !gs.supported ? (gs.reason || "Firmware GPU switching is not available.")
+        : `Graphics: ${gs.gsync ? "Discrete GPU only (MUX)" : "Hybrid, " + (gs.igpu_label || "—")}`
+          + (gs.gsync_pending !== null && gs.gsync_pending !== undefined
+            ? ` · Restart Windows to switch to ${gs.gsync_pending ? "Discrete GPU only" : "Hybrid"}.` : "")
+          + (last ? (last.ok ? " · The switch was applied." : " · The firmware did not apply the last switch.") : ""));
       const gm = byId("hw-gpu-mode");
-      if (gm) { gm.disabled = !gs.supported; if (gs.supported) gm.value = gs.gsync ? "d" : "h" + (gs.igpu ?? 0); }
+      if (gm) { gm.disabled = !gs.supported; if (gs.supported) gm.value = mux ? "d" : "h" + (gs.igpu ?? 0); }
       const ga = byId("hw-gpu-apply"); if (ga) ga.disabled = !gs.supported;
       const gu = byId("hw-gpu-undo"); if (gu) gu.hidden = !gs.undo;
 
@@ -103,7 +107,6 @@ const ControlsV2 = (() => {
       else {
         const v = byId("hw-gpu-mode")?.value || "h0";
         const r = v === "d" ? await call("gpu_switch", null, 1, false) : await call("gpu_switch", parseInt(v.slice(1), 10), 0, false);
-        if (r && r.reboot_needed) msg("hw-gpu-sw-status", "Saved. Restart Windows to switch the MUX.");
       }
       await loadHardware();
     } catch (e) {
