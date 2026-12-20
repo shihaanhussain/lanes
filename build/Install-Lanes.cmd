@@ -11,5 +11,5 @@ if errorlevel 1 (
 )
 echo.
 echo Lanes 1.47.0 installed cleanly via signed Python runtime.
-echo Shortcut created: Desktop\Lanes 1.47.lnk and Start Menu\Lanes 1.47.lnk
+echo Updated Desktop\Lanes.lnk, Start Menu\Lanes.lnk, and Settings ^> Apps (1.40.0 backup kept).
 exit /b 0

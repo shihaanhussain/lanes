@@ -11,8 +11,10 @@ NOWIN = 0x08000000
 SRC = Path(__file__).resolve().parents[1]
 INSTALL_ROOT = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Lanes"
 APP_DIR = INSTALL_ROOT / "app"
-UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\LanesRuntime"
-START_MENU_LNK = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Lanes 1.47.lnk"
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Lanes"
+OLD_RUNTIME_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\LanesRuntime"
+START_MENU_LNK = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Lanes.lnk"
+STARTUP_LNK = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Lanes.lnk"
 COPY_DIRS = ("web", "audio_vendor", "rawaccel", "tools")
 COPY_EXTS = (".py", ".pyw", ".ico", ".png", ".ps1")
 
@@ -132,13 +134,30 @@ def install():
     icon = APP_DIR / "lanes.ico"
     version = read_version(app_pyw)
     args = f'-B "{app_pyw}"'
-    desk_lnk = desktop_dir() / "Lanes 1.47.lnk"
-    make_shortcut(desk_lnk, pyw, args, APP_DIR, icon, f"Lanes {version} (signed Python runtime)")
-    make_shortcut(START_MENU_LNK, pyw, args, APP_DIR, icon, f"Lanes {version} (signed Python runtime)")
+    desk_lnk = desktop_dir() / "Lanes.lnk"
+    make_shortcut(desk_lnk, pyw, args, APP_DIR, icon, f"Lanes {version}")
+    make_shortcut(START_MENU_LNK, pyw, args, APP_DIR, icon, f"Lanes {version}")
+    if STARTUP_LNK.exists():
+        make_shortcut(STARTUP_LNK, pyw, f'{args} --min', APP_DIR, icon, f"Lanes {version}")
 
-    # Register in Settings > Apps > Installed apps without touching 1.40.0's Uninstall\Lanes key.
+    # Clean up temporary side-by-side shortcuts so Windows Search / Desktop only shows one Lanes.
+    for extra in (
+        desktop_dir() / "Lanes 1.47.lnk",
+        desktop_dir() / "Lanes Dev.lnk",
+        START_MENU_LNK.with_name("Lanes 1.47.lnk"),
+    ):
+        try:
+            extra.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    # Update the single canonical Settings > Apps entry (remove duplicate LanesRuntime entry if present).
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, OLD_RUNTIME_KEY)
+    except OSError:
+        pass
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as k:
-        winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, f"Lanes {version}")
+        winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "Lanes")
         winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, version)
         winreg.SetValueEx(k, "Publisher", 0, winreg.REG_SZ, "Lanes")
         winreg.SetValueEx(k, "DisplayIcon", 0, winreg.REG_SZ, str(icon))
@@ -158,24 +177,46 @@ def install():
 
 
 def uninstall():
-    for lnk in (desktop_dir() / "Lanes 1.47.lnk", START_MENU_LNK):
+    for lnk in (desktop_dir() / "Lanes.lnk", START_MENU_LNK, STARTUP_LNK):
         try:
             lnk.unlink(missing_ok=True)
         except OSError:
             pass
-    try:
-        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY)
-    except OSError:
-        pass
+    for key in (UNINSTALL_KEY, OLD_RUNTIME_KEY):
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+        except OSError:
+            pass
     if APP_DIR.exists():
-        shutil.rmtree(APP_DIR, ignore_errors=True)
+        _rmtree(APP_DIR)
     return True
 
 
+def rollback_140():
+    """Restore primary shortcuts and uninstall key back to the preserved 1.40.0 Lanes.exe."""
+    legacy = INSTALL_ROOT / "Lanes.exe"
+    backup = INSTALL_ROOT / "Lanes-1.40.0.backup.exe"
+    if not legacy.is_file() and backup.is_file():
+        shutil.copy2(backup, legacy)
+    if not legacy.is_file():
+        raise FileNotFoundError("Preserved 1.40.0 Lanes.exe not found.")
+    make_shortcut(desktop_dir() / "Lanes.lnk", legacy, "", INSTALL_ROOT, legacy, "Lanes 1.40.0")
+    make_shortcut(START_MENU_LNK, legacy, "", INSTALL_ROOT, legacy, "Lanes 1.40.0")
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as k:
+        winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "Lanes")
+        winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, "1.40.0")
+        winreg.SetValueEx(k, "DisplayIcon", 0, winreg.REG_SZ, str(legacy))
+        winreg.SetValueEx(k, "InstallLocation", 0, winreg.REG_SZ, str(INSTALL_ROOT))
+        winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ, f'"{legacy}" --uninstall')
+    return dict(restored=str(legacy), sha256=sha256(legacy))
+
+
 if __name__ == "__main__":
+    import json
     if "--uninstall" in sys.argv:
         uninstall()
-        print("Uninstalled Lanes signed runtime cleanly. Legacy 1.40.0 and ~/.lanes untouched.")
+        print("Uninstalled Lanes cleanly. ~/.lanes data left intact.")
+    elif "--rollback-140" in sys.argv:
+        print(json.dumps(rollback_140(), indent=2))
     else:
-        import json
         print(json.dumps(install(), indent=2))
