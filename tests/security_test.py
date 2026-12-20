@@ -62,8 +62,6 @@ try:
     store.restore(n); check("a file that isn't a database is refused", False)
 except Exception:
     check("a file that isn't a database is refused", True)
-print(f"{sum(ok)}/{len(ok)} passed")
-sys.exit(0 if all(ok) else 1)
 
 # The elevated helper from source runs only protected copies, in isolated mode
 import admin_boot  # noqa: E402  (importing must not run anything)
@@ -72,3 +70,12 @@ check("helper skips site-packages", "site-packages" in tweaks.HELPER_SKIP)
 src = Path(tweaks.__file__).read_text(encoding="utf-8")
 check("helper task runs isolated python", "'-I -B \"' + (Join-Path $d 'app" in src)
 check("helper fw command goes through the checked runner", "hardware_controls.fw_run(" in src and "system_tools.ps(str(req" not in src)
+_saved, _calls = (tweaks.admin_ready, tweaks.admin_old, tweaks._run), []
+tweaks.admin_ready, tweaks.admin_old, tweaks._run = (lambda fresh=False: True), (lambda: True), (lambda *a, **k: _calls.append(a))
+try:
+    check("an old helper is never started from source", tweaks.admin("purge", wait=0) is None and not _calls)
+finally:
+    tweaks.admin_ready, tweaks.admin_old, tweaks._run = _saved
+
+print(f"{sum(ok)}/{len(ok)} passed")
+sys.exit(0 if all(ok) else 1)

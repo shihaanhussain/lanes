@@ -335,6 +335,8 @@ def admin(cmd, wait=15, _cancel=False, **args):
     'startup_set') and wait up to `wait` seconds for its result. None if it isn't done by then: it still runs later."""
     if not admin_ready():
         return None
+    if not getattr(sys, "frozen", False) and admin_old():
+        return None  # an old helper from source is a packaged exe Smart App Control blocks: wait for Update
     ADMIN_Q.mkdir(parents=True, exist_ok=True)
     stamp = time.time()
     f = ADMIN_Q / f"{stamp:.6f}.json"
