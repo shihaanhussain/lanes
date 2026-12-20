@@ -64,22 +64,6 @@ const ControlsV2 = (() => {
     }
   }
 
-  async function applyFirmwareFan(undo = false) {
-    try {
-      let pts = null;
-      if (!undo) {
-        const inputs = [...document.querySelectorAll("#fan-values input")].map(i => parseInt(i.value, 10));
-        pts = [];
-        for (let i = 0; i < inputs.length; i += 2) pts.push([inputs[i], inputs[i + 1]]);
-      }
-      const r = await call("apply_fan_curve", pts, undo);
-      msg("curve-note", undo ? "Restored previous firmware fan curve." : `Applied ${r.temps.length}-point firmware curve.`);
-      const u = byId("curve-fw-undo"); if (u) u.hidden = !r.undo;
-    } catch (e) {
-      msg("curve-note", errText(e));
-    }
-  }
-
   // --- 1.42 Mouse & keyboard programming ------------------------------------
   async function loadMouseButtons() {
     try {
@@ -451,8 +435,6 @@ const ControlsV2 = (() => {
     on("hw-charge-undo", () => setCharge(null, true));
     on("hw-gpufan-apply", () => applyDesktopFan(false));
     on("hw-gpufan-undo", () => applyDesktopFan(true));
-    on("curve-fw-apply", () => applyFirmwareFan(false));
-    on("curve-fw-undo", () => applyFirmwareFan(true));
 
     on("onboard-write", () => writeOnboardSlot(false));
     on("onboard-restore", () => writeOnboardSlot(true));

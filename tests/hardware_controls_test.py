@@ -12,22 +12,25 @@ class HardwareControlsTest(unittest.TestCase):
             store.delete(k)
 
     def test_charge_limit_and_rapid_mutual_exclusion(self):
-        state = {"bits": 0}
+        # Register values use the layout read from a real Legion 9 (0x10820204 = rapid, charging flag set).
+        state = {"mode": "normal"}
+        raw = {"normal": 0x10820200, "rapid": 0x10820204, "conservation": 0x10820020}
 
         def fake_ioctl(code, val):
-            if code == hc.IOCTL_ENERGY_READ:
-                return state["bits"]
-            if code == hc.IOCTL_ENERGY_WRITE:
-                if val == hc.CHARGE_CMDS["conservation_on"]:
-                    state["bits"] |= hc.BIT_CONSERVATION
-                elif val == hc.CHARGE_CMDS["conservation_off"]:
-                    state["bits"] &= ~hc.BIT_CONSERVATION
-                elif val == hc.CHARGE_CMDS["rapid_on"]:
-                    state["bits"] |= hc.BIT_RAPID
-                elif val == hc.CHARGE_CMDS["rapid_off"]:
-                    state["bits"] &= ~hc.BIT_RAPID
-                return 0
-            raise AssertionError(code)
+            self.assertEqual(code, 0x831020F8)  # the battery charge-mode register, never any other
+            if val == 0xFF:
+                return raw[state["mode"]]
+            if val == 0x03:
+                self.assertNotEqual(state["mode"], "rapid")  # rapid must be off first
+                state["mode"] = "conservation"
+            elif val == 0x07:
+                self.assertNotEqual(state["mode"], "conservation")
+                state["mode"] = "rapid"
+            elif val in (0x05, 0x08):
+                state["mode"] = "normal"
+            else:
+                raise AssertionError(hex(val))
+            return 0
 
         with patch.object(hc, "is_legion", return_value=True), patch.object(hc, "_energy_ioctl", side_effect=fake_ioctl):
             self.assertEqual(hc.charge_state()["mode"], "normal")
@@ -44,11 +47,24 @@ class HardwareControlsTest(unittest.TestCase):
             self.assertFalse(u["undo"])
             # External change blocks undo
             hc.set_charge_mode("normal")
-            state["bits"] = hc.BIT_RAPID
+            state["mode"] = "rapid"
             with self.assertRaises(ValueError):
                 hc.set_charge_mode(undo=True)
             with self.assertRaises(ValueError):
                 hc.set_charge_mode("overcharge")
+
+    def test_charge_register_unknown_value_and_slow_firmware(self):
+        with patch.object(hc, "is_legion", return_value=True):
+            for value in (0, 0xC240):  # 0xC240 is what the settings register returned on the real PC
+                with patch.object(hc, "_energy_ioctl", return_value=value):
+                    if value == 0:
+                        self.assertFalse(hc.charge_state()["supported"])
+            reads = iter([0x10820204, 0x10820204, 0x10820204, 0x10820200])
+            with patch.object(hc, "_energy_ioctl", side_effect=lambda c, v: next(reads, 0x10820200) if v == 0xFF else 0):
+                self.assertEqual(hc.set_charge_mode("normal")["mode"], "normal")
+            with patch.object(hc, "_energy_ioctl", side_effect=lambda c, v: 0x10820204 if v == 0xFF else 0):
+                with self.assertRaises(RuntimeError):
+                    hc.set_charge_mode("normal")
 
     def test_unsupported_hardware_leaves_controls_off(self):
         with patch.object(hc, "is_legion", return_value=False):
@@ -108,25 +124,12 @@ class HardwareControlsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 hc.keyboard_lighting(5)
 
-    def test_fan_curve_encoding_and_custom_mode_guard(self):
-        pts = [[35, 25], [50, 40], [65, 60], [75, 80], [85, 100]]
-        enc = hc.encode_legion_fan_table(pts)
-        self.assertEqual(len(enc["temps"]), 10)
-        self.assertEqual(len(enc["speeds"]), 10)
-        self.assertEqual(len(enc["payload"]), 23)
-        self.assertTrue(all(a < b for a, b in zip(enc["temps"], enc["temps"][1:])))
-        self.assertTrue(all(a <= b for a, b in zip(enc["speeds"], enc["speeds"][1:])))
-        # Reject non-Custom firmware mode
-        with patch.object(hc, "is_legion", return_value=True), patch.object(hc.system_tools, "legion", return_value={"GetSmartFanMode": 2}):
-            with self.assertRaisesRegex(ValueError, "Custom"):
-                hc.apply_legion_fan_curve(pts)
-        # Allow Custom mode (255) and Undo
-        with patch.object(hc, "is_legion", return_value=True), patch.object(hc.system_tools, "legion", return_value={"GetSmartFanMode": 255}), \
-                patch.object(hc.system_tools, "ps", side_effect=[{"fan": [], "sensor": []}, "ok", {"fan": [], "sensor": []}, "ok"]):
-            out = hc.apply_legion_fan_curve(pts)
-            self.assertTrue(out["applied"] and out["undo"])
-            undone = hc.apply_legion_fan_curve(undo=True)
-            self.assertTrue(undone["applied"] and not undone["undo"])
+    def test_firmware_fan_curve_never_writes(self):
+        with patch.object(hc, "is_legion", return_value=True), patch.object(hc.system_tools, "ps") as ps:
+            for args in (dict(points=[[35, 25], [50, 40], [65, 60], [75, 80], [85, 100]]), dict(undo=True)):
+                with self.assertRaisesRegex(ValueError, "not available"):
+                    hc.apply_legion_fan_curve(**args)
+            ps.assert_not_called()
 
     def test_desktop_gpu_fan_control(self):
         nv = Mock()

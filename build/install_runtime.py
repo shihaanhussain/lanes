@@ -2,9 +2,9 @@
 
 Why: Windows 11 Smart App Control blocks newly compiled unsigned PyInstaller executables (error 4551).
 Launching through the Python Software Foundation-signed pythonw.exe keeps Smart App Control enabled
-and preserves the existing installed Lanes.exe (1.40.0) and Lanes.lnk completely untouched.
+and replaces the previous Lanes install only after the new copy has started successfully.
 """
-import ctypes, hashlib, os, shutil, subprocess, sys, uuid, winreg
+import ctypes, os, shutil, subprocess, sys, uuid, winreg
 from pathlib import Path
 
 NOWIN = 0x08000000
@@ -26,16 +26,11 @@ def desktop_dir():
     return Path.home() / "Desktop"
 
 
-def sha256(path):
-    with Path(path).open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest().upper()
-
-
 def read_version(app_pyw):
     for line in Path(app_pyw).read_text(encoding="utf-8", errors="replace").splitlines()[:60]:
         if line.startswith("VERSION = "):
             return line.split("=", 1)[1].strip().strip('"').strip("'")
-    return "1.47.0"
+    return "unknown"
 
 
 def make_shortcut(lnk, target_exe, args, workdir, icon, desc):
@@ -78,19 +73,6 @@ def install():
     if not pyw.is_file():
         raise FileNotFoundError(f"Signed pythonw.exe not found next to {py}")
     INSTALL_ROOT.mkdir(parents=True, exist_ok=True)
-
-    # Preserve existing 1.40.0 Lanes.exe untouched and keep a verified backup alongside it.
-    legacy = INSTALL_ROOT / "Lanes.exe"
-    legacy_info = None
-    if legacy.is_file():
-        digest = sha256(legacy)
-        backup = INSTALL_ROOT / "Lanes-1.40.0.backup.exe"
-        if not backup.is_file():
-            shutil.copy2(legacy, backup)
-            if sha256(backup) != digest:
-                backup.unlink(missing_ok=True)
-                raise RuntimeError("Backup verification of Lanes.exe failed.")
-        legacy_info = dict(exe=str(legacy), sha256=digest, backup=str(backup))
 
     # Stage clean runtime bundle outside OneDrive using a unique folder name.
     for stale in INSTALL_ROOT.glob(".app-stag*"):
@@ -172,7 +154,6 @@ def install():
         pythonw=str(pyw),
         desktop_shortcut=str(desk_lnk),
         start_menu_shortcut=str(START_MENU_LNK),
-        legacy_preserved=legacy_info,
     )
 
 
@@ -192,31 +173,10 @@ def uninstall():
     return True
 
 
-def rollback_140():
-    """Restore primary shortcuts and uninstall key back to the preserved 1.40.0 Lanes.exe."""
-    legacy = INSTALL_ROOT / "Lanes.exe"
-    backup = INSTALL_ROOT / "Lanes-1.40.0.backup.exe"
-    if not legacy.is_file() and backup.is_file():
-        shutil.copy2(backup, legacy)
-    if not legacy.is_file():
-        raise FileNotFoundError("Preserved 1.40.0 Lanes.exe not found.")
-    make_shortcut(desktop_dir() / "Lanes.lnk", legacy, "", INSTALL_ROOT, legacy, "Lanes 1.40.0")
-    make_shortcut(START_MENU_LNK, legacy, "", INSTALL_ROOT, legacy, "Lanes 1.40.0")
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as k:
-        winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "Lanes")
-        winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, "1.40.0")
-        winreg.SetValueEx(k, "DisplayIcon", 0, winreg.REG_SZ, str(legacy))
-        winreg.SetValueEx(k, "InstallLocation", 0, winreg.REG_SZ, str(INSTALL_ROOT))
-        winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ, f'"{legacy}" --uninstall')
-    return dict(restored=str(legacy), sha256=sha256(legacy))
-
-
 if __name__ == "__main__":
     import json
     if "--uninstall" in sys.argv:
         uninstall()
         print("Uninstalled Lanes cleanly. ~/.lanes data left intact.")
-    elif "--rollback-140" in sys.argv:
-        print(json.dumps(rollback_140(), indent=2))
     else:
         print(json.dumps(install(), indent=2))

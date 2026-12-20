@@ -14,7 +14,13 @@ _LOCK = threading.RLock()
 F_ONBOARD = 0x8100
 F_REMAP = 0x1B04
 PROTECTED_CIDS = frozenset({0x0050, 0x0051})  # Left Click, Right Click
-REPORT_RATES = {1000: 1, 500: 2, 250: 4, 125: 8}
+# Onboard profile format 8, read from a real PRO X3 SUPERSTRIKE: byte 0 and byte 1 are polling-rate indexes (one per
+# connection), byte 2 the default DPI stage, byte 3 the DPI-shift stage, then five stages of X, Y (little-endian
+# 16-bit) and lift-off distance. Other formats are laid out differently and are never written.
+WRITE_FORMAT = 8
+SECTOR = 255
+REPORT_RATES = {125: 0, 250: 1, 500: 2, 1000: 3}
+STAGE_AT, STAGE_LEN, STAGES = 4, 5, 5
 KNOWN_CIDS = {
     0x0050: "Left Click",
     0x0051: "Right Click",
@@ -47,10 +53,12 @@ def verify_profile_crc(sector_bytes):
 def read_slot_sector(mouse, idx, slot):
     """Read all 255 bytes of an onboard memory profile sector (16 bytes per HID++ read)."""
     buf = bytearray()
-    for offset in range(0, 256, 16):
-        chunk = panel.packet(mouse, idx, 5, struct.pack(">HH", slot, offset))
-        buf.extend(chunk)
-    return bytes(buf[:255])
+    for offset in range(0, SECTOR - 15, 16):
+        buf.extend(panel.packet(mouse, idx, 5, struct.pack(">HH", slot, offset)))
+    # The mouse refuses a read that runs past the sector, so the tail is an overlapping read of its last 16 bytes.
+    tail = panel.packet(mouse, idx, 5, struct.pack(">HH", slot, SECTOR - 16))
+    buf.extend(tail[len(buf) - (SECTOR - 16):])
+    return bytes(buf)
 
 
 def _write_slot_sector(mouse, idx, slot, payload):
@@ -67,26 +75,37 @@ def _write_slot_sector(mouse, idx, slot, payload):
         raise RuntimeError("Onboard memory readback did not match written bytes.")
 
 
+def _known_layout(buf):
+    """Does this sector really look like format 8? Every stage must be unused or a plausible DPI."""
+    if max(buf[0], buf[1]) > 6 or buf[2] >= STAGES or buf[3] >= STAGES:
+        return False
+    stages = [struct.unpack_from("<HHB", buf, STAGE_AT + STAGE_LEN * i) for i in range(STAGES)]
+    ok = lambda v: hid.DPI_MIN <= v <= hid.DPI_MAX
+    return ok(stages[0][0]) and all((x == y == 0) or (ok(x) and ok(y) and lod <= 3) for x, y, lod in stages)
+
+
 def patch_onboard_profile(sector_bytes, *, dpi_steps=None, active_dpi=None, hz=None):
-    """Safely update DPI stages, active stage, and report rate inside a 255-byte format 7/8 profile."""
+    """Safely update DPI stages, active stage, and report rate inside a 255-byte format 8 profile."""
     if not verify_profile_crc(sector_bytes):
         raise ValueError("Existing onboard slot checksum is invalid; refusing to modify.")
     buf = bytearray(sector_bytes)
+    if not _known_layout(buf):
+        raise ValueError("This mouse stores its profile in a layout Lanes does not know; refusing to modify.")
     if hz is not None:
         if hz not in REPORT_RATES:
             raise ValueError("Choose a supported onboard polling rate: 125, 250, 500, or 1000 Hz.")
-        buf[0] = REPORT_RATES[hz]
+        buf[0] = buf[1] = REPORT_RATES[hz]
     if active_dpi is not None:
         if type(active_dpi) is not int or not 0 <= active_dpi <= 4:
             raise ValueError("Choose default DPI stage 0 through 4.")
-        buf[1] = active_dpi
+        buf[2] = active_dpi
     if dpi_steps is not None:
         if not isinstance(dpi_steps, list) or not 1 <= len(dpi_steps) <= 5:
             raise ValueError("Provide 1 to 5 DPI steps.")
         for i, val in enumerate(dpi_steps):
             if type(val) is not int or not hid.DPI_MIN <= val <= hid.DPI_MAX:
                 raise ValueError(f"DPI step {i + 1} must be between {hid.DPI_MIN} and {hid.DPI_MAX}.")
-            struct.pack_into("<H", buf, 4 + 2 * i, val)
+            struct.pack_into("<HH", buf, STAGE_AT + STAGE_LEN * i, val, val)  # lift-off distance is kept
     crc = crc16_ccitt(buf[:253])
     buf[253:255] = crc.to_bytes(2, "big")
     return bytes(buf)
@@ -99,6 +118,8 @@ def write_onboard_slot(slot, expected_profile, *, dpi_steps=None, active_dpi=Non
         current = panel.inspect(mouse)
         if not current or current != expected_profile or slot not in current["enabled"]:
             raise ValueError("Read onboard profiles again before writing.")
+        if current["format"] != WRITE_FORMAT:
+            raise ValueError("Lanes cannot write this mouse's onboard profile format yet.")
         idx = current["index"]
         before = read_slot_sector(mouse, idx, slot)
         if not verify_profile_crc(before):
@@ -175,8 +196,9 @@ def remap_button(cid, target_cid=None, undo=False):
             target_cid = rec["before"]
         if type(target_cid) is not int or not 1 <= target_cid <= 0xFFFF:
             raise ValueError("Choose a valid target control ID.")
-        # fn3: setCtrlIdReporting(cid[2], flags[1]=0x08 remap valid, remap_cid[2])
-        payload = struct.pack(">HBH", cid, 0x08, 0 if target_cid == cid else target_cid)
+        # fn3: setCtrlIdReporting(cid, flags, remap). Flags 0 leaves diversion alone. A remap of 0 means "keep the
+        # current mapping", so a button goes back to normal by being mapped to itself.
+        payload = struct.pack(">HBH", cid, 0, target_cid)
         panel.packet(mouse, idx, 3, payload)
         rep_after = panel.packet(mouse, idx, 2, struct.pack(">H", cid))
         actual = int.from_bytes(rep_after[3:5], "big") or cid

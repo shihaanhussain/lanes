@@ -3,32 +3,33 @@
 Covers:
 - Lenovo battery charge limit (Conservation) and Rapid Charge via EnergyDrv IOCTL / WMI readback
 - Lenovo GPU switching (Hybrid / iGPU / Auto and dGPU G-Sync MUX) via LENOVO_GAMEZONE_DATA
-- Direct fan control: Legion LENOVO_FAN_METHOD custom fan table + NVML desktop GPU fan targets
+- Desktop GPU fan targets via NVML (Legion firmware fan curves are not written: no verified format or readback)
 - Multi-level keyboard backlight (LENOVO_LIGHTING_METHOD) and EC toggles (Win-key, Touchpad, Overdrive)
 
 Every write requires capability confirmation, read-before-write check, independent readback, and Undo support.
 """
-import ctypes, json, os, struct, threading
+import ctypes, os, threading, time
 from ctypes import wintypes as W
-import gpu, machine, store, system_tools, fan_design
+import gpu, machine, store, system_tools
 
 _LOCK = threading.RLock()
 
-# Documented Lenovo ACPI VPC / EnergyDrv IOCTLs for battery conservation & rapid charge
+# Lenovo EnergyDrv battery charge mode: one control code both reads (input 0xFF) and writes (input = command).
+# Same values as LenovoLegionToolkit (Drivers.cs, BatteryFeature.cs); the read is confirmed on a Legion 9 16IRX9.
+# Never send these commands to another EnergyDrv control code: 0x831020E8 is a different settings register.
 ENERGY_DEVICE = r"\\.\EnergyDrv"
-IOCTL_ENERGY_READ = 0x831020E8
-IOCTL_ENERGY_WRITE = 0x831020EC
-BATTERY_CMD_READ = 0x02
-# Command codes accepted by EnergyDrv battery feature write
+IOCTL_CHARGE_MODE = 0x831020F8
+CHARGE_READ = 0xFF
 CHARGE_CMDS = {
     "conservation_on": 0x03,
     "conservation_off": 0x05,
     "rapid_on": 0x07,
     "rapid_off": 0x08,
 }
-# Status bitmasks returned by EnergyDrv read (UINT32)
+# Bits of the returned UINT32
 BIT_RAPID = 1 << 2
 BIT_CONSERVATION = 1 << 5
+BIT_CHARGING = 1 << 9  # full charging allowed: set in normal and rapid, clear in conservation
 
 IGPU_MODES = {0: "Hybrid", 1: "Hybrid-iGPU", 2: "Hybrid-Auto"}
 SWITCHES = {
@@ -65,7 +66,7 @@ def _energy_ioctl(code, payload_u32):
         ok = k32.DeviceIoControl(
             handle, code, ctypes.byref(in_buf), 4, ctypes.byref(out_buf), 4, ctypes.byref(returned), None
         )
-        if not ok or returned.value < 4:
+        if not ok or (payload_u32 == CHARGE_READ and returned.value < 4):
             raise OSError("Lenovo Energy driver declined the battery request.")
         return out_buf.value
     finally:
@@ -77,12 +78,16 @@ def charge_state():
     if not is_legion():
         return dict(supported=False, conservation=None, rapid=None, mode="unsupported", undo=False)
     try:
-        bits = _energy_ioctl(IOCTL_ENERGY_READ, BATTERY_CMD_READ)
+        bits = _energy_ioctl(IOCTL_CHARGE_MODE, CHARGE_READ)
     except OSError:
         return dict(supported=False, conservation=None, rapid=None, mode="unavailable", undo=False)
-    conservation = bool(bits & BIT_CONSERVATION)
-    rapid = bool(bits & BIT_RAPID)
-    mode = "conservation" if conservation else ("rapid" if rapid else "normal")
+    if bits & BIT_CHARGING:
+        mode = "rapid" if bits & BIT_RAPID else "normal"
+    elif bits & BIT_CONSERVATION:
+        mode = "conservation"
+    else:  # a reply this code does not know: leave the controls off
+        return dict(supported=False, conservation=None, rapid=None, mode="unavailable", undo=False)
+    conservation, rapid = mode == "conservation", mode == "rapid"
     saved = store.get("charge_mode_undo")
     can_undo = bool(saved and saved.get("after") == mode)
     return dict(supported=True, conservation=conservation, rapid=rapid, mode=mode, undo=can_undo)
@@ -116,8 +121,12 @@ def set_charge_mode(target=None, undo=False):
         elif target == "rapid":
             steps.append(CHARGE_CMDS["rapid_on"])
         for cmd in steps:
-            _energy_ioctl(IOCTL_ENERGY_WRITE, cmd)
-        after = charge_state()
+            _energy_ioctl(IOCTL_CHARGE_MODE, cmd)
+        for _ in range(10):  # the firmware can take a moment to report the change
+            after = charge_state()
+            if after["mode"] == target:
+                break
+            time.sleep(0.05)
         if after["mode"] != target:
             raise RuntimeError("Firmware did not confirm the requested charge mode.")
         if undo:
@@ -341,67 +350,9 @@ $out | ConvertTo-Json -Compress
         return rows
 
 
-def encode_legion_fan_table(points):
-    """Validate and encode a 5-point Lanes fan curve into a 10-point monotonic Legion firmware byte payload."""
-    fan_design.validate(points)
-    # Interpolate 5 validated control points onto a 10-point curve (step-safe, monotonic).
-    temps = []
-    speeds = []
-    for i in range(10):
-        idx = i * (len(points) - 1) / 9
-        lo = int(idx)
-        hi = min(len(points) - 1, lo + 1)
-        frac = idx - lo
-        t = round(points[lo][0] + frac * (points[hi][0] - points[lo][0]))
-        s = round(points[lo][1] + frac * (points[hi][1] - points[lo][1]))
-        if temps and t <= temps[-1]:
-            t = min(100, temps[-1] + 1)
-        if speeds and s < speeds[-1]:
-            s = speeds[-1]
-        temps.append(int(t))
-        speeds.append(int(s))
-    # Header: version(1), size(10), followed by 10 temp bytes and 10 fan-percent bytes (checksummed).
-    body = bytes([1, 10] + temps + speeds)
-    checksum = sum(body) & 0xFF
-    return dict(temps=temps, speeds=speeds, payload=list(body + bytes([checksum])))
-
-
 def apply_legion_fan_curve(points=None, undo=False):
-    """Write a custom Legion fan curve via LENOVO_FAN_METHOD only when firmware is in Custom mode (255)."""
-    with _LOCK:
-        if not is_legion():
-            raise ValueError("Direct Legion fan curve writes require a supported Lenovo Legion.")
-        if undo:
-            saved = store.get("legion_fan_curve_undo")
-            if not saved or not isinstance(saved.get("points"), list):
-                raise ValueError("No saved previous fan curve to restore.")
-            points = saved["points"]
-        encoded = encode_legion_fan_table(points)
-        # Verify firmware mode is Custom (255) before writing fan table.
-        data = system_tools.legion()
-        if data.get("GetSmartFanMode") != 255:
-            raise ValueError("Switch Legion thermal mode to Custom (255) before writing a firmware fan curve.")
-        raw_before = system_tools.ps(r"""
-$u=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_FAN_METHOD)
-if($u.Count -ne 1){throw 'No fan method'}
-$t=Invoke-CimMethod -InputObject $u[0] -MethodName Fan_Get_Table -Arguments @{FanID=[byte]0; SensorID=[byte]0}
-@{fan=@($t.FanTable); sensor=@($t.SensorTable)} | ConvertTo-Json -Compress
-""")
-        payload_json = json.dumps(encoded["payload"])
-        system_tools.ps(r"""
-$u=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_FAN_METHOD)
-if($u.Count -ne 1){throw 'No fan method'}
-$bytes=[byte[]]@($env:LANES_FAN_BYTES | ConvertFrom-Json)
-[void](Invoke-CimMethod -InputObject $u[0] -MethodName Fan_Set_Table -Arguments @{FanTable=$bytes})
-'ok' | ConvertTo-Json
-""", env={**os.environ, "LANES_FAN_BYTES": payload_json})
-        if undo:
-            store.delete("legion_fan_curve_undo")
-        else:
-            prev_pts = store.get("legion_fan_curve_current") or fan_design.DEFAULT
-            store.put("legion_fan_curve_undo", dict(points=prev_pts, raw_before=raw_before))
-        store.put("legion_fan_curve_current", points)
-        return dict(applied=True, temps=encoded["temps"], speeds=encoded["speeds"], undo=not undo)
+    """Refuses: firmware fan tables need this model's own level table and a readback, and neither is verified."""
+    raise ValueError("Firmware fan curves are not available yet. Use the Legion thermal modes; nothing was changed.")
 
 
 def desktop_gpu_fan(percent=None, undo=False):

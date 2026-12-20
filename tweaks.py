@@ -173,6 +173,10 @@ def setup_admin():
     """Create the elevated task; Windows shows a UAC prompt the user answers. Returns True if it now exists."""
     if not can_admin():
         return False
+    if not getattr(sys, "frozen", False):
+        # From source the task would run Python files in the user's own folders as administrator, and any program
+        # can change those. An existing protected helper keeps working; a new one needs the packaged Lanes.exe.
+        return admin_ready(fresh=True)
     exe, *args = _self_cmd("--admin")
     q = lambda s: "'" + str(s).replace("'", "''") + "'"  # PowerShell single-quoted literal
     argline = " ".join(f'"{a}"' if " " in a else a for a in args)

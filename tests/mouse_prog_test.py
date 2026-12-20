@@ -14,12 +14,10 @@ class FakeHIDMouse:
         self.mode = 2
         self.slot = 1
         self.descriptor = bytes.fromhex("0108010501051000ff0a040000000000")
-        # Build a valid 255-byte sector with CRC
-        sec = bytearray(255)
-        sec[0] = 1  # 1000 Hz
-        sec[1] = 1  # active DPI step 1
-        for i, dpi in enumerate((800, 1600, 3200, 6400, 8000)):
-            struct.pack_into("<H", sec, 4 + 2 * i, dpi)
+        # First 48 bytes captured from a real PRO X3 SUPERSTRIKE (format 8): 1000 Hz, 800/1200/1600/2400/3200 DPI
+        sec = bytearray(b"\xff" * 255)
+        sec[:48] = bytes.fromhex("030300002003200302b004b004024006400602600960090280"
+                                 "0c800c020000000000ff00ffffff14080c14080c3c002c01")[:48]
         sec[253:255] = mp.crc16_ccitt(sec[:253]).to_bytes(2, "big")
         self.sectors = {1: bytes(sec)}
         self._write_buf = bytearray()
@@ -52,8 +50,9 @@ class FakeHIDMouse:
                 if sec == 0:
                     raw = bytes.fromhex("000101ff000200ff000300ff000400ff000500ff") + bytes(16)
                     return raw[off:off + 16]
-                raw = self.sectors[sec] + b"\x00"
-                return raw[off:off + 16]
+                if off > 239:  # the real mouse refuses a read that runs past the 255-byte sector
+                    return None
+                return self.sectors[sec][off:off + 16]
             if op == 6:
                 self._write_slot, _, _ = struct.unpack_from(">HHH", data, 0)
                 self._write_buf = bytearray()
@@ -75,7 +74,8 @@ class FakeHIDMouse:
                 return struct.pack(">HBH", cid, 0, self.remaps[cid]) + bytes(11)
             if op == 3:
                 cid, _, target = struct.unpack_from(">HBH", data, 0)
-                self.remaps[cid] = target
+                if target:  # 0 means keep the current mapping
+                    self.remaps[cid] = target
                 return bytes(16)
         raise AssertionError((idx, op))
 
@@ -89,18 +89,33 @@ class MouseProgTest(unittest.TestCase):
         m = FakeHIDMouse()
         with patch.object(mp.hid, "_mouse", return_value=m):
             prof = mp.panel.inspect(m)
+            original = m.sectors[1]
             res = mp.write_onboard_slot(1, prof, dpi_steps=[400, 800, 1600, 3200], active_dpi=2, hz=500)
             self.assertTrue(res["verified"])
             self.assertTrue(Path(res["backup"]).is_file())
-            self.assertEqual(m.sectors[1][0], 2)  # 500 Hz -> 2 ms
-            self.assertEqual(m.sectors[1][1], 2)  # active step 2
-            self.assertEqual(struct.unpack_from("<H", m.sectors[1], 4)[0], 400)
+            self.assertEqual(m.sectors[1][:4], bytes([2, 2, 2, 0]))  # 500 Hz index twice, default stage 2, shift kept
+            self.assertEqual([struct.unpack_from("<HHB", m.sectors[1], 4 + 5 * i) for i in range(5)],
+                             [(400, 400, 2), (800, 800, 2), (1600, 1600, 2), (3200, 3200, 2), (3200, 3200, 2)])
+            self.assertEqual(m.sectors[1][29:253], original[29:253])  # nothing else changed
             self.assertTrue(mp.verify_profile_crc(m.sectors[1]))
             # Restore original backup
             restored = mp.restore_onboard_backup(prof)
             self.assertTrue(restored["restored"])
-            self.assertEqual(m.sectors[1][0], 1)  # back to 1000 Hz
-            self.assertEqual(struct.unpack_from("<H", m.sectors[1], 4)[0], 800)
+            self.assertEqual(m.sectors[1], original)
+
+    def test_onboard_rejects_other_layouts(self):
+        m = FakeHIDMouse()
+        old = bytearray(m.sectors[1])
+        old[:14] = bytes.fromhex("010102002003b0044006600980 0c")  # the older 2-byte-per-stage layout
+        old[253:255] = mp.crc16_ccitt(old[:253]).to_bytes(2, "big")
+        with self.assertRaises(ValueError):
+            mp.patch_onboard_profile(bytes(old), hz=1000)
+        m.descriptor = bytes.fromhex("0107010501051000ff0a040000000000")
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            before = m.sectors[1]
+            with self.assertRaises(ValueError):
+                mp.write_onboard_slot(1, mp.panel.inspect(m), hz=500)
+            self.assertEqual(m.sectors[1], before)
 
     def test_onboard_rejects_corrupt_crc(self):
         bad = bytes(255)

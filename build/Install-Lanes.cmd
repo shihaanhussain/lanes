@@ -10,6 +10,6 @@ if errorlevel 1 (
     exit /b 1
 )
 echo.
-echo Lanes 1.47.0 installed cleanly via signed Python runtime.
+echo Lanes installed cleanly via signed Python runtime.
 echo Updated Desktop\Lanes.lnk, Start Menu\Lanes.lnk, and Settings ^> Apps (1.40.0 backup kept).
 exit /b 0
