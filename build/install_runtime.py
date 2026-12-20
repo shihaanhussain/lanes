@@ -4,7 +4,7 @@ Why: Windows 11 Smart App Control blocks newly compiled unsigned PyInstaller exe
 Launching through the Python Software Foundation-signed pythonw.exe keeps Smart App Control enabled
 and preserves the existing installed Lanes.exe (1.40.0) and Lanes.lnk completely untouched.
 """
-import ctypes, hashlib, os, shutil, subprocess, sys, winreg
+import ctypes, hashlib, os, shutil, subprocess, sys, uuid, winreg
 from pathlib import Path
 
 NOWIN = 0x08000000
@@ -57,6 +57,19 @@ def _ignore(_dir, names):
     return [n for n in names if n == "__pycache__" or n.endswith((".pyc", ".pyo", ".db", ".log", ".bak"))]
 
 
+def _rmtree(path):
+    def _clear_ro(fn, p, _err):
+        try:
+            os.chmod(p, 0o700)
+            fn(p)
+        except OSError:
+            pass
+    try:
+        shutil.rmtree(path, onexc=_clear_ro)
+    except OSError:
+        pass
+
+
 def install():
     py = Path(sys.executable).resolve()
     pyw = py.with_name("pythonw.exe")
@@ -77,10 +90,10 @@ def install():
                 raise RuntimeError("Backup verification of Lanes.exe failed.")
         legacy_info = dict(exe=str(legacy), sha256=digest, backup=str(backup))
 
-    # Stage clean runtime bundle outside OneDrive.
-    stage = INSTALL_ROOT / ".app-staging"
-    if stage.exists():
-        shutil.rmtree(stage)
+    # Stage clean runtime bundle outside OneDrive using a unique folder name.
+    for stale in INSTALL_ROOT.glob(".app-stag*"):
+        _rmtree(stale)
+    stage = INSTALL_ROOT / f".app-stage-{uuid.uuid4().hex[:8]}"
     stage.mkdir(parents=True)
     for item in SRC.iterdir():
         if item.is_file() and item.suffix.lower() in COPY_EXTS:
@@ -98,13 +111,11 @@ def install():
         cwd=stage, creationflags=NOWIN, timeout=45,
     )
     if probe.returncode != 42:
-        shutil.rmtree(stage, ignore_errors=True)
+        _rmtree(stage)
         raise RuntimeError(f"Installed runtime startup check failed (exit {probe.returncode}).")
 
-    # Swap staging -> app atomically with rollback if needed.
-    old = INSTALL_ROOT / ".app-previous"
-    if old.exists():
-        shutil.rmtree(old, ignore_errors=True)
+    # Swap staging -> app atomically with a unique rollback folder (never collides with locked stale folders).
+    old = INSTALL_ROOT / f".app-prev-{uuid.uuid4().hex[:8]}"
     try:
         if APP_DIR.exists():
             APP_DIR.rename(old)
@@ -114,8 +125,8 @@ def install():
             old.rename(APP_DIR)
         raise
     finally:
-        if old.exists():
-            shutil.rmtree(old, ignore_errors=True)
+        for stale in INSTALL_ROOT.glob(".app-prev*"):
+            _rmtree(stale)
 
     app_pyw = APP_DIR / "lanes_app.pyw"
     icon = APP_DIR / "lanes.ico"
