@@ -1,6 +1,19 @@
-## Local build and upgrade preference
+## Install preference
 
-Keep the verified 1.40.0 packaging process as the baseline. Use Python 3.14.11, PyInstaller 6.22.3, audio_vendor on PYTHONPATH and build/Lanes.spec. Build in a separate directory. Retain the exact last working executable and verify its saved SHA256 before rollback. Keep Smart App Control enabled. Test the candidate before closing the working copy. If Windows blocks it, keep the working installation. Verify an actual desktop shortcut launch and a responsive window after any successful upgrade before reporting success. Do not assume a successful build or self-test means Windows will allow later launches.
+Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
+
+# Lanes 1.47.1
+
+Corrects hardware code in 1.47.0 that passed simulated tests but did not match real hardware.
+
+- Battery charge mode used the wrong Lenovo control codes. It now uses 0x831020F8. Reading is confirmed on the Legion 9 16IRX9. Changing it is not yet tested on hardware.
+- Onboard mouse memory could not be read on the PRO X3 SUPERSTRIKE, and the write layout was for a different format. Reading now passes the checksum. Writing is limited to format 8 and is not yet tested on hardware.
+- Legion firmware fan curve writing is removed. It had an invented format and no readback. The curve designer is preview only.
+- Restoring a remapped button now maps it to itself. The PRO X3 does not offer this remap feature.
+- Lanes run from source no longer creates the administrator helper, because any program could change the files it would run. An existing helper in Program Files keeps working.
+- 34 source suites and 111 installed self-test checks passed. These are simulated or interface checks, not physical hardware results.
+
+Still open before 2.0.0: every item in ACCEPTANCE.md, real fan curve support, an administrator helper for the source install, and trusted signing.
 
 # Lanes 1.47.0 development source (signed Python side-by-side runner + 1.41–1.46 core modules)
 
