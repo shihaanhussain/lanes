@@ -1512,7 +1512,9 @@ class Api(controls.Controls):
         log = ""
         if CRASH_LOG.exists():
             entries = CRASH_LOG.read_text(encoding="utf-8", errors="replace").split("--- ")
-            log = "".join("--- " + e for e in entries[-3:] if e.strip())
+            # only this version's errors: older builds' crashes say nothing about the one being reported
+            mine = [e for e in entries if e.split(maxsplit=3)[2:3] == [VERSION]]
+            log = "".join("--- " + e for e in mine[-3:])
         text = (f"Lanes {VERSION}\n{w['name']} {w['release']} (build {w['build']})\nCPU: {cpu.strip()}\n"
                 f"Graphics: {cards}\nBoard: {b['maker']} {b['model']}, BIOS {b['bios']}\n")
         if log:
