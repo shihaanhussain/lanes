@@ -450,12 +450,15 @@ class Api(controls.Controls):
                 lanes.log(f"Everyday DPI: {exc!r}")
         import mode_devices
         import mode_eq
+        import mouse_prog
         if mode_eq.switch not in lanes.MODE_HOOKS:
             lanes.MODE_HOOKS.append(mode_eq.switch)
         if mode_devices.switch not in lanes.MODE_HOOKS:
             lanes.MODE_HOOKS.append(mode_devices.switch)
         if sound_modes.switch not in lanes.MODE_HOOKS:
             lanes.MODE_HOOKS.append(sound_modes.switch)
+        if mouse_prog.apply_mode_rgb not in lanes.MODE_HOOKS:
+            lanes.MODE_HOOKS.append(mouse_prog.apply_mode_rgb)
         if _look_hook not in lanes.MODE_HOOKS:
             lanes.MODE_HOOKS.append(_look_hook)
         try:
@@ -1771,6 +1774,7 @@ def quit_all():
     try:
         attempt("reconnect", endpoint_tools.cancel_all)
         attempt("devices", device_sessions.shutdown)
+        attempt("gpu_fan", lambda: store.get("nv_fan_override") and __import__("hardware_controls").desktop_gpu_fan(undo=True))
         attempt("wake", pc_platform.awake.update, 0)
         attempt("meter", controls.close_meter)
         attempt("temperatures", temps.save)

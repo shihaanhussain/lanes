@@ -1,14 +1,46 @@
 # Lanes
 
-A Windows optimizer that changes your PC only while you need it: a game, a render, a stream. Everything goes back when you stop.
+A Windows 11 desktop & laptop control hub that tunes your PC only while you need it — gaming, coding, rendering, streaming, or local AI — and restores every setting cleanly when you stop.
 
-- **Modes:** Gaming, Code, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Focus, Baseline.
-- **Gaming** turns on when any game starts and off when it closes. It pauses heavy apps, frees RAM, uses the fastest power plan, turns on Do Not Disturb, pauses Windows Update and calms CPU-hungry background apps.
-- **Proof:** frame rate and 1% lows measured with Intel PresentMon, so you can compare Gaming against Baseline per game.
-- **Safe:** never touches anti-cheat. If Lanes is closed or crashes, a watcher puts everything back.
+## Highlights (`v1.47.0` development source)
 
-## Install
+- **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.
+- **Anti-Cheat Safe by Design**: Zero game injection, zero custom kernel drivers, never modifies Vanguard, FACEIT, EAC, or BattlEye. Crash watcher restores every paused process, power setting, mouse/audio profile, and desktop GPU fan target automatically.
+- **Laptop & Desktop Hardware Controls**: Windows power plan/policy overrides, Lenovo Legion thermal presets, EnergyDrv Conservation (charge limit) & Rapid Charge, GPU MUX / iGPU switching, custom fan curve designer + Legion firmware table apply, NVML desktop GPU fan control, and keyboard lighting.
+- **Mouse & Keyboard Programming**: Logitech HID++ 2.0 DPI, polling rate, onboard profile backup & CRC-verified slot writes, button remapping (Left/Right click protected), Raw Accel curve management, anti-cheat-guarded macros, and per-mode Windows Dynamic Lighting (`LampArray`) RGB.
+- **GPU & Monitoring**: Intel PresentMon FPS & 1% lows, floating performance overlay, NVIDIA per-game DRS tuning (frame limit, Low Latency, Power Mode, Texture Quality), AMD ADL2 & Intel IGCL interfaces, display driver update verification, plus HWiNFO64 / LibreHardwareMonitor / ACPI sensors.
+- **System-Wide Audio & Native Tray Controls**: Per-mode audio routing & app mixer, managed Equalizer APO playback & capture DSP (10-band EQ, channel mix, spatial crossfeed, mic rumble/voice cut), plus native Windows Power Mode, Light/Dark theme, Display Refresh Rate (`Hz`), Do Not Disturb, and Taskbar controls.
+- **Cleanup & Local AI Queue**: Junk/duplicate/storage analyzer, privacy permission review, backup-first orphan task & Win32 service cleanup, local Ollama/LM Studio/CLI verification, multi-GPU VRAM budgeting, Ollama VRAM unload, and GGUF GPU layer recommendations.
 
-Download `Lanes.exe` from the [latest release](https://github.com/shihaanhussain/lanes/releases/latest) and run it. Lanes updates itself from this page.
+## Install & Run
 
-The exe isn't code-signed yet, so Windows SmartScreen may say "unknown publisher". Click *More info* > *Run anyway*.
+### Option 1 — Signed Python Runtime Install (Recommended on Windows 11 with Smart App Control)
+Windows 11 Smart App Control blocks unsigned standalone `.exe` builds. Launching Lanes through the official Python Software Foundation–signed `pythonw.exe` keeps Smart App Control fully enabled with zero blocks:
+
+```powershell
+# Install Python 3.14 (x64) from python.org, then:
+python -m pip install -r build/requirements.txt
+python -B build/install_runtime.py
+```
+
+### Option 2 — Latest Published Release (`v1.40.0`)
+Download from [GitHub Releases](https://github.com/shihaanhussain/lanes/releases/latest). Free trusted CA signing via [SignPath Foundation](https://signpath.org) is wired in [`.github/workflows/build-and-sign.yml`](.github/workflows/build-and-sign.yml) for signed `2.0` binary releases.
+
+## Testing
+
+```powershell
+# Run all 34 isolated Python source test suites
+python -B tests/run_checks.py
+
+# Run JS syntax checks and network watcher unit tests
+node --check web/app.js
+node --check web/controls_v2.js
+node tests/network_watch_test.cjs
+
+# Run full live WebView2 end-to-end self-test (uses throwaway temp profile)
+pythonw -B lanes_app.pyw --selftest report.json
+```
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

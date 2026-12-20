@@ -465,6 +465,22 @@ ConvertTo-Json -InputObject $d -Compress
         import mouse_prog
         return mouse_prog.macros(name,steps,delete)
 
+    def run_lanes_macro(self,name):
+        import mouse_prog, quick
+        def step(act):
+            if act=="show":
+                w=getattr(self,"_window",None)
+                if w: w.show()
+            elif act in ("media","next","previous"):
+                quick.media(dict(media="toggle",next="next",previous="previous")[act])
+            elif act=="meter":
+                self.performance_window()
+            elif act.startswith("mode:"):
+                self.activate(act.split(":",1)[1])
+            elif act=="off":
+                self.activate(None)
+        return mouse_prog.run_macro(name,step)
+
     def rgb_mode_profiles(self,mode=None,device_key=None,color=None):
         import mouse_prog
         return mouse_prog.rgb_profiles(mode,device_key,color)

@@ -2052,6 +2052,18 @@ def watch(pid):
                 mode_devices.switch(None,None)
         except Exception as e:
             log(f"watch desktop mouse: {e!r}")
+        try:
+            import mouse_prog
+            if store.get("rgb_mode_profiles"):
+                mouse_prog.apply_mode_rgb(old.get("profile"), None)
+        except Exception as e:
+            log(f"watch mode RGB: {e!r}")
+        try:
+            if store.get("nv_fan_override"):
+                import hardware_controls
+                hardware_controls.desktop_gpu_fan(undo=True)
+        except Exception as e:
+            log(f"watch GPU fan: {e!r}")
         recover(old)
         sess = old.get("session") if isinstance(old.get("session"), dict) else {}
         if sess.get("mouse"):  # the mode's mouse curve: back to the everyday one, or off

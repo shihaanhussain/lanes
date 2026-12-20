@@ -215,8 +215,16 @@
           <label class="small">Delay ms <input class="field num" id="macro-delay" type="number" min="10" max="5000" value="100" style="width:80px"></label>
           <button class="btn sm" id="macro-save">Save macro</button>
         </div>
-        <div id="macro-list" class="small muted"></div>
+        <div id="macro-list" class="small"></div>
         <div id="macro-status" class="small muted" role="status"></div>
+        <div class="toolrow">
+          <label class="small">Per-mode RGB <select class="field" id="rgb-mode-name"><option value="Gaming">Gaming</option><option value="Code">Code</option><option value="Focus">Focus</option><option value="Streaming">Streaming</option><option value="Music">Music</option><option value="Local AI">Local AI</option></select></label>
+          <input class="field" id="rgb-mode-dev" placeholder="Device key (from Dynamic Lighting)" style="width:170px">
+          <input aria-label="Mode RGB color" id="rgb-mode-color" type="color" value="#3e63dd">
+          <button class="btn sm" id="rgb-mode-save">Save mode RGB</button>
+          <button class="link" id="rgb-mode-clear">Clear</button>
+        </div>
+        <div id="rgb-mode-status" class="small muted" role="status"></div>
       </div>
               <div class="card">
           <div class="card-head"><h2>Mouse profile by activity</h2><button class="btn sm" id="slot-load">Refresh rules</button></div>
@@ -550,9 +558,9 @@
     <details id="gpu-v2-details"><summary>Per-game NVIDIA tuning, AMD/Intel &amp; driver verification</summary>
       <div class="toolrow">
         <label class="small">Low Latency <select class="field" id="nv-tune-low_latency"><option value="0">Off</option><option value="1">On</option><option value="2">Ultra</option></select></label>
-        <button class="btn sm" id="nv-tune-apply">Apply Low Latency</button>
+        <button class="btn sm" id="nv-tune-apply">Apply Low Latency</button><button class="link" id="nv-tune-undo">Undo</button>
         <label class="small">Power <select class="field" id="nv-tune-power_mode"><option value="0">Normal</option><option value="1">Max Performance</option></select></label>
-        <button class="btn sm" id="nv-tune-power-apply">Apply Power</button>
+        <button class="btn sm" id="nv-tune-power-apply">Apply Power</button><button class="link" id="nv-tune-power-undo">Undo</button>
       </div>
       <p class="small muted" id="nv-tune-status" role="status"></p>
       <div class="toolrow"><button class="btn sm" id="gpu-vendor-read">Check AMD / Intel GPUs</button><button class="btn sm" id="driver-verify-base">Capture driver baseline</button><button class="btn sm" id="driver-verify-check" disabled>Verify driver update</button></div>

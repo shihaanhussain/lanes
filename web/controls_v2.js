@@ -150,10 +150,51 @@ const ControlsV2 = (() => {
       const data = await call("lanes_macros");
       const box = byId("macro-list");
       if (!box) return;
+      box.replaceChildren();
       const keys = Object.keys(data);
-      box.textContent = keys.length ? "Saved macros: " + keys.join(", ") : "No saved macros yet.";
+      if (!keys.length) {
+        box.textContent = "No saved macros yet.";
+        return;
+      }
+      for (const name of keys) {
+        const row = document.createElement("div");
+        row.className = "toolrow";
+        const lbl = document.createElement("span");
+        lbl.textContent = `${name} (${data[name].length} step${data[name].length === 1 ? "" : "s"})`;
+        const runBtn = document.createElement("button");
+        runBtn.className = "btn sm"; runBtn.textContent = "Run";
+        runBtn.onclick = async () => {
+          try {
+            const ran = await call("run_lanes_macro", name);
+            msg("macro-status", `Ran "${name}": ${ran.join(", ") || "done"}.`);
+          } catch (e) { msg("macro-status", errText(e)); }
+        };
+        const delBtn = document.createElement("button");
+        delBtn.className = "link"; delBtn.textContent = "Delete";
+        delBtn.onclick = async () => {
+          try {
+            await call("lanes_macros", name, null, true);
+            msg("macro-status", `Deleted macro "${name}".`);
+            await refreshMacros();
+          } catch (e) { msg("macro-status", errText(e)); }
+        };
+        row.append(lbl, runBtn, delBtn);
+        box.append(row);
+      }
     } catch (e) {
       msg("macro-list", errText(e));
+    }
+  }
+
+  async function saveModeRGB(clear = false) {
+    try {
+      const mode = byId("rgb-mode-name")?.value || "Code";
+      const dev = (byId("rgb-mode-dev")?.value || "").trim();
+      const color = clear ? null : (byId("rgb-mode-color")?.value || "#3e63dd");
+      const r = await call("rgb_mode_profiles", mode, clear ? null : dev, color);
+      msg("rgb-mode-status", clear ? `Cleared RGB profile for ${mode}.` : `Saved ${color} for ${mode} (${Object.keys(r).length} mode(s) configured).`);
+    } catch (e) {
+      msg("rgb-mode-status", errText(e));
     }
   }
 
@@ -231,11 +272,12 @@ const ControlsV2 = (() => {
 
   async function applyNvidiaTune(setting, undo = false) {
     try {
-      const prog = byId("gpu-program")?.dataset?.path || byId("gpu-program")?.textContent || "";
+      const el = byId("gpu-program");
+      const prog = (el && (el.title || el.dataset?.path || el.textContent)) || "";
       if (!prog || !prog.toLowerCase().endsWith(".exe")) throw new Error("Choose a game executable first.");
       const val = undo ? null : parseInt(byId("nv-tune-" + setting)?.value || "0", 10);
       const r = await call("nvidia_game_tune", prog, setting, val, undo);
-      msg("nv-tune-status", `Updated ${r.profile}: ${setting} = ${r.values[setting] ?? "default"}`);
+      msg("nv-tune-status", `${undo ? "Restored" : "Updated"} ${r.profile}: ${setting} = ${r.values[setting] ?? "default"}`);
     } catch (e) {
       msg("nv-tune-status", errText(e));
     }
@@ -416,6 +458,8 @@ const ControlsV2 = (() => {
     on("onboard-restore", () => writeOnboardSlot(true));
     on("remap-read", loadMouseButtons);
     on("macro-save", saveMacro);
+    on("rgb-mode-save", () => saveModeRGB(false));
+    on("rgb-mode-clear", () => saveModeRGB(true));
 
     on("dsp-refresh", loadAudioDSP);
     on("dsp-attach-play", () => toggleDSPInclude("playback", true));
@@ -426,9 +470,23 @@ const ControlsV2 = (() => {
 
     on("gpu-vendor-read", loadGPUVendors);
     on("nv-tune-apply", () => applyNvidiaTune("low_latency", false));
+    on("nv-tune-undo", () => applyNvidiaTune("low_latency", true));
     on("nv-tune-power-apply", () => applyNvidiaTune("power_mode", false));
+    on("nv-tune-power-undo", () => applyNvidiaTune("power_mode", true));
     on("driver-verify-base", captureDriverBase);
     on("driver-verify-check", verifyDriverUpdate);
+
+    // Auto-load sections on expand for snappy zero-click-friction UX
+    const autoLoad = (id, fn) => {
+      const el = byId(id);
+      if (el && !el.dataset.v2Bound) {
+        el.dataset.v2Bound = "1";
+        el.addEventListener("toggle", () => { if (el.open) fn(); });
+      }
+    };
+    autoLoad("hw-v2-card", loadHardware);
+    autoLoad("dsp-v2-details", loadAudioDSP);
+    autoLoad("gpu-v2-details", loadGPUVendors);
 
     on("q-native-refresh", loadNativeTray);
     on("q-power-apply", async () => {
