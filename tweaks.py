@@ -1,0 +1,736 @@
+"""Windows tweaks a profile switches on and Lanes switches back off: power plan, Do Not Disturb, background
+updates, standby memory. apply(profile) returns an undo record; undo(record) puts everything back.
+
+Admin-only parts (pausing Windows Update / Delivery Optimization / BITS, clearing standby memory) run through a
+scheduled task, "Lanes Admin", that the user allows once with a UAC prompt (setup_admin). Lanes asks it to act by
+writing admin_cmd.json; the task can only do the fixed actions in admin_run(), nothing else.
+"""
+import ctypes, json, os, re, subprocess, sys, time
+from ctypes import wintypes
+from pathlib import Path
+
+HOME = Path(os.environ.get("LANES_HOME") or Path.home() / ".lanes")
+ADMIN_CMD, ADMIN_STATE, ADMIN_LOG = HOME / "admin_cmd.json", HOME / "admin_state.json", HOME / "admin_log.txt"
+ADMIN_Q = HOME / "admin_q"  # one file per request, done in order: a later request never overwrites an earlier one
+UNDO_CMDS = ("updates_on", "net_restore", "startup_set", "clean_scan")  # safe however late they run; the others go stale
+TASK = "Lanes Admin"
+HIGH_PERF = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+ULTIMATE = "e9a42b02-d5df-448d-aa00-03f14749eb61"
+UPDATE_SERVICES = ("wuauserv", "DoSvc", "BITS")  # Windows Update, Delivery Optimization, background downloads
+NOWIN = 0x08000000  # CREATE_NO_WINDOW
+
+
+def _run(*cmd, timeout=20):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, creationflags=NOWIN)
+
+
+# --- power plan ----------------------------------------------------------
+def power_get():
+    m = re.search(r"([0-9a-f-]{36})\s+\((.*)\)", _run("powercfg", "/getactivescheme").stdout)
+    return (m.group(1), m.group(2)) if m else (None, None)
+
+
+def power_plans():
+    return dict(re.findall(r"([0-9a-f-]{36})\s+\((.*?)\)", _run("powercfg", "/list").stdout))
+
+
+def power_best():
+    """Ultimate Performance if this PC has it, else High performance, else None."""
+    plans = power_plans()
+    for guid, name in plans.items():  # the name is in the PC's language; a copied plan keeps the English one
+        if guid == ULTIMATE or "ultimate" in name.lower():
+            return guid
+    return HIGH_PERF if HIGH_PERF in plans else None
+
+
+def power_set(guid):
+    return _run("powercfg", "/setactive", guid).returncode == 0
+
+
+# --- Do Not Disturb (Windows' quiet-hours state, the switch Focus / DND uses) --------
+_WNF_QUIET = ctypes.c_ulonglong(0x0D83063EA3BF1C75)  # WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED
+
+
+def dnd_get():
+    """0 = notifications on, 1 = priority only, 2 = alarms only (Do Not Disturb). None if unavailable."""
+    nt = ctypes.windll.ntdll
+    stamp, buf, size = wintypes.ULONG(), wintypes.DWORD(), wintypes.ULONG(4)
+    st = nt.NtQueryWnfStateData(ctypes.byref(_WNF_QUIET), None, None, ctypes.byref(stamp), ctypes.byref(buf),
+                                ctypes.byref(size))
+    return buf.value if st == 0 else None
+
+
+def dnd_set(level):
+    nt = ctypes.windll.ntdll
+    buf = wintypes.DWORD(level)
+    return nt.NtUpdateWnfStateData(ctypes.byref(_WNF_QUIET), ctypes.byref(buf), 4, None, None, 0, 0) == 0
+
+
+# --- admin helper ----------------------------------------------------------
+def _self_cmd(*args):
+    """How to start this app again: Lanes.exe, or pythonw + lanes_app.pyw when running from source."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *args]
+    here = Path(__file__).resolve().parent
+    return [str(Path(sys.executable).with_name("pythonw.exe")), str(here / "lanes_app.pyw"), *args]
+
+
+def elevate_target(*args):
+    """Executable, argument string and working folder for ShellExecuteW(..., 'runas', ...)."""
+    cmd = _self_cmd(*args)
+    exe = cmd[0]
+    params = " ".join(f'"{a}"' if " " in str(a) else str(a) for a in cmd[1:])
+    cwd = str(Path(exe).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent)
+    return exe, params, cwd
+
+
+def _program_files():
+    buf = ctypes.create_unicode_buffer(260)
+    try:  # asked from Windows, not from %ProgramFiles%: any program can change an environment variable
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x26, None, 0, buf) == 0 and buf.value:
+            return Path(buf.value)
+    except (OSError, AttributeError):
+        pass
+    return Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+
+
+# The elevated task runs this copy of Lanes.exe and PresentMon.exe. Only an administrator can write here, so a
+# normal program can't swap the file the task runs (it could when the task ran the exe from the user's own folders).
+ADMIN_DIR = _program_files() / "Lanes Admin"
+_ready = [0.0, False, False]  # when asked, the task exists, the task needs setting up again
+
+
+def _same_file(a, b):
+    try:
+        sa, sb = a.stat(), b.stat()
+        return sa.st_size == sb.st_size and abs(sa.st_mtime - sb.st_mtime) < 3
+    except OSError:
+        return False
+
+
+def _admin_query():
+    try:
+        r = subprocess.run(["schtasks", "/query", "/tn", TASK, "/xml"], capture_output=True, text=True,
+                           errors="replace", timeout=20, creationflags=NOWIN)
+        ok, out = r.returncode == 0, r.stdout or ""
+    except (OSError, subprocess.TimeoutExpired):
+        ok, out = False, ""
+    old = False
+    if ok and getattr(sys, "frozen", False):
+        m = re.search(r"<Command>(.*?)</Command>", out, re.S)
+        cmd = (m.group(1) if m else "").strip().strip('"').lower()
+        mine = ADMIN_DIR / "Lanes.exe"
+        # old: set up by a Lanes before 1.7 (runs an exe in a user folder), or this Lanes is newer than the copy
+        old = cmd != str(mine).lower() or not _same_file(mine, Path(sys.executable))
+    _ready[:] = [time.time(), ok, old]
+
+
+def admin_ready(fresh=False):
+    """Is the elevated task set up? Cached for a minute: Lanes asks every tick."""
+    if fresh or time.time() - _ready[0] > 60:
+        _admin_query()
+    return _ready[1]
+
+
+def admin_old():
+    """The task exists but should be set up again (one Windows prompt): it predates the protected folder, or
+    Lanes was updated since."""
+    return admin_ready() and _ready[2]
+
+
+def free_list_gb():
+    """Truly free RAM (Windows' Free & Zero page lists), not counting the standby cache. None if unreadable."""
+    pdh = ctypes.windll.pdh
+    q, c = wintypes.HANDLE(), wintypes.HANDLE()
+    if pdh.PdhOpenQueryW(None, None, ctypes.byref(q)):
+        return None
+    try:
+        if pdh.PdhAddEnglishCounterW(q, "\\Memory\\Free & Zero Page List Bytes", None, ctypes.byref(c)) \
+                or pdh.PdhCollectQueryData(q):
+            return None
+
+        class VAL(ctypes.Structure):
+            _fields_ = [("status", wintypes.DWORD), ("pad", wintypes.DWORD), ("value", ctypes.c_longlong)]
+        v = VAL()
+        if pdh.PdhGetFormattedCounterValue(c, 0x400, None, ctypes.byref(v)):  # PDH_FMT_LARGE
+            return None
+        return v.value / 1024 ** 3
+    finally:
+        pdh.PdhCloseQuery(q)
+
+
+def standby_low(free_gb=0.5, standby_gb=2.0):
+    """ISLC's rule: clear the standby cache only when free memory is under free_gb and the cache holds over
+    standby_gb. Clearing when there is no pressure just throws away useful cache."""
+    if not admin_ready():
+        return False
+    import psutil
+    free = free_list_gb()
+    return free is not None and free < free_gb and psutil.virtual_memory().available / 1024 ** 3 - free > standby_gb
+
+
+def setup_admin():
+    """Create the elevated task; Windows shows a UAC prompt the user answers. Returns True if it now exists."""
+    if not can_admin():
+        return False
+    exe, *args = _self_cmd("--admin")
+    q = lambda s: "'" + str(s).replace("'", "''") + "'"  # PowerShell single-quoted literal
+    argline = " ".join(f'"{a}"' if " " in a else a for a in args)
+    copy, run = "", q(exe)
+    if getattr(sys, "frozen", False):  # the task gets its own copy in Program Files, which only admins can change
+        pm = presentmon()
+        copy = f"""$ErrorActionPreference = 'Stop'
+$d = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Lanes Admin'
+New-Item -ItemType Directory -Force (Join-Path $d 'tools') | Out-Null
+Stop-ScheduledTask -TaskName {q(TASK)} -ErrorAction SilentlyContinue
+Copy-Item -LiteralPath {q(exe)} -Destination (Join-Path $d 'Lanes.exe') -Force
+"""
+        if pm and pm.parent != ADMIN_DIR / "tools":
+            copy += f"Copy-Item -LiteralPath {q(pm)} -Destination (Join-Path $d 'tools\\PresentMon.exe') -Force\n"
+        run = "(Join-Path $d 'Lanes.exe')"
+    sid = _my_sid()  # the prompt answered with someone else's account must not make a task this user can't run
+    guard = f"if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne '{sid}') {{ exit 1 }}\n" if sid else ""
+    _elevated(f"""{guard}{copy}$a = New-ScheduledTaskAction -Execute {run} -Argument {q(argline)}
+$p = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
+$s = New-ScheduledTaskSettingsSet -Priority 4 -MultipleInstances Parallel -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 12)
+Register-ScheduledTask -TaskName {q(TASK)} -Action $a -Principal $p -Settings $s -Force | Out-Null""")
+    return admin_ready(fresh=True)
+
+
+def _elevated(script):
+    """Run a PowerShell script as admin: Windows shows its UAC prompt, the user answers it.
+    The script travels on the command line, never as a file: a file could be swapped while the prompt is up."""
+    import base64
+    b64 = base64.b64encode(script.encode("utf-16-le")).decode()
+    try:
+        _run("powershell", "-NoProfile", "-Command",
+             f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "
+             f"'-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','{b64}'", timeout=180)
+    except (OSError, subprocess.TimeoutExpired):
+        pass  # declined, or the prompt was left open: the caller checks whether the task exists
+
+
+def remove_admin():
+    if admin_ready(fresh=True):
+        _elevated(f"Unregister-ScheduledTask -TaskName '{TASK}' -Confirm:$false\n"
+                  "$d = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Lanes Admin'\n"
+                  "if (Test-Path $d) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }")
+        admin_ready(fresh=True)
+
+
+def _task_busy():
+    """Is the admin task working through its queue right now? Asked of its own lock, not of schtasks' status
+    text, which is in the PC's language."""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenMutexW.restype = wintypes.HANDLE
+    k.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k.OpenMutexW(0x00100000, False, "Global\\LanesAdminQueue")  # SYNCHRONIZE
+    if h:
+        k.CloseHandle(h)
+        return True
+    return ctypes.get_last_error() == 5  # it exists, and belongs to the elevated task
+
+
+_CAN = []
+
+
+def can_admin():
+    """Can this Windows account answer the admin prompt itself? On a standard account the prompt asks for
+    another person's password, and the task would then belong to that person: it could never run for this one.
+    False only when Windows clearly says this is a standard account."""
+    if not _CAN:
+        ok = True
+        try:
+            if not ctypes.windll.shell32.IsUserAnAdmin():
+                adv, k32 = ctypes.WinDLL("advapi32"), ctypes.WinDLL("kernel32")
+                k32.GetCurrentProcess.restype = wintypes.HANDLE
+                k32.CloseHandle.argtypes = [wintypes.HANDLE]
+                adv.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+                adv.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                                    ctypes.POINTER(wintypes.DWORD)]
+                tok, kind, n = wintypes.HANDLE(), wintypes.DWORD(), wintypes.DWORD()
+                if adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0008, ctypes.byref(tok)):  # TOKEN_QUERY
+                    try:
+                        if adv.GetTokenInformation(tok, 18, ctypes.byref(kind), 4, ctypes.byref(n)):
+                            ok = kind.value != 1  # TokenElevationTypeDefault: no administrator token behind this one
+                    finally:
+                        k32.CloseHandle(tok)
+        except Exception:
+            ok = True
+        _CAN.append(ok)
+    return _CAN[0]
+
+
+def _my_sid():
+    try:
+        m = re.search(r"S-1-[0-9-]+", _run("whoami", "/user", "/fo", "csv", "/nh").stdout)
+        return m.group(0) if m else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def admin(cmd, wait=15, _cancel=False, **args):
+    """Queue cmd for the elevated task ('updates_off' | 'updates_on' | 'purge' | 'fps' | 'net_limit' | 'net_restore' |
+    'startup_set') and wait up to `wait` seconds for its result. None if it isn't done by then: it still runs later."""
+    if not admin_ready():
+        return None
+    ADMIN_Q.mkdir(parents=True, exist_ok=True)
+    stamp = time.time()
+    f = ADMIN_Q / f"{stamp:.6f}.json"
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"cmd": cmd, "t": stamp, **args}))
+    os.replace(tmp, f)  # the task never sees half a file
+    _run("schtasks", "/run", "/tn", TASK)  # ignored if it's already running: it reads the queue until it's empty
+    end, kick = time.time() + wait, time.time() + 5
+    while time.time() < end:
+        try:
+            res = json.loads(ADMIN_STATE.read_text()).get("results", {}).get(f"{stamp:.6f}")
+            if res:
+                return res
+        except (OSError, ValueError):
+            pass
+        if time.time() > kick:  # the task may have been finishing as we queued: start it again if it stopped
+            kick = time.time() + 5
+            if f.exists() and not _task_busy():
+                _run("schtasks", "/run", "/tn", TASK)
+        time.sleep(0.25)
+    if _cancel:  # no answer in time: take the request back, unless the task has already picked it up
+        try:
+            f.unlink()
+        except FileNotFoundError:
+            return {"t": stamp, "ok": None, "started": True}
+        except OSError:
+            pass
+    return None
+
+
+CLOUD_SYNC = ["onedrive.exe", "dropbox.exe", "googledrivefs.exe", "megasync.exe", "iclouddrive.exe", "box.exe"]
+NET_CAP_DEFAULT = ["steam.exe", "epicgameslauncher.exe", "battle.net.exe", "agent.exe", "eadesktop.exe", "upc.exe",
+                   "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", *CLOUD_SYNC]
+
+
+def _net_clear():
+    return ("Get-NetQosPolicy -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object Name -like 'Lanes *'"
+            " | Remove-NetQosPolicy -PolicyStore ActiveStore -Confirm:$false;")
+
+
+def _svc_running(name):
+    return "RUNNING" in _run("sc", "query", name).stdout
+
+
+def purge_standby():
+    """Empty Windows' standby list (cached memory). Needs admin. Returns True on success."""
+    class LUID(ctypes.Structure):
+        _fields_ = [("Low", wintypes.DWORD), ("High", wintypes.LONG)]
+
+    class TP(ctypes.Structure):
+        _fields_ = [("Count", wintypes.DWORD), ("Luid", LUID), ("Attr", wintypes.DWORD)]
+
+    adv, k32, nt = ctypes.WinDLL("advapi32"), ctypes.WinDLL("kernel32"), ctypes.WinDLL("ntdll")
+    k32.GetCurrentProcess.restype = wintypes.HANDLE  # 64-bit handles: without these, ctypes cuts them to 32 bits
+    adv.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    adv.AdjustTokenPrivileges.argtypes = [wintypes.HANDLE, wintypes.BOOL, ctypes.c_void_p, wintypes.DWORD,
+                                          ctypes.c_void_p, ctypes.c_void_p]
+    nt.NtSetSystemInformation.argtypes = [ctypes.c_int, ctypes.c_void_p, wintypes.ULONG]
+    nt.NtSetSystemInformation.restype = ctypes.c_long
+    tok, luid = wintypes.HANDLE(), LUID()
+    adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0020 | 0x0008, ctypes.byref(tok))  # ADJUST_PRIVILEGES | QUERY
+    adv.LookupPrivilegeValueW(None, "SeProfileSingleProcessPrivilege", ctypes.byref(luid))
+    tp = TP(1, luid, 2)  # SE_PRIVILEGE_ENABLED
+    adv.AdjustTokenPrivileges(tok, False, ctypes.byref(tp), 0, None, None)
+    k32.CloseHandle(tok)
+    what = ctypes.c_int(4)  # MemoryPurgeStandbyList
+    st = nt.NtSetSystemInformation(80, ctypes.byref(what), 4)  # SystemMemoryListInformation
+    return st == 0 or f"NTSTATUS 0x{st & 0xFFFFFFFF:08X}"
+
+
+def admin_run():
+    """Entry point of the elevated task: do every queued request, oldest first, until the queue is empty."""
+    # Task Scheduler starts tasks at below-normal priority: on a busy PC (a game, a training run) a request then
+    # waits minutes for CPU time. Run at normal priority, and fix the task itself once for every later run.
+    ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x20)  # NORMAL
+    flag = HOME / "admin_prio_set"
+    if not flag.exists():
+        r = _run("powershell", "-NoProfile", "-Command", f"$t = Get-ScheduledTask -TaskName '{TASK}'; "
+                 "$t.Settings.Priority = 4; Set-ScheduledTask -InputObject $t | Out-Null", timeout=120)
+        if r.returncode == 0:
+            flag.write_text("4")
+    # one run at a time, so requests happen in the order they were made (a cap, then its removal): a second run
+    # waits for the first to finish, then does whatever is still queued
+    k32 = ctypes.windll.kernel32
+    k32.CreateMutexW.restype = wintypes.HANDLE
+    lock = k32.CreateMutexW(None, False, "Global\\LanesAdminQueue")
+    if lock and k32.WaitForSingleObject(lock, 600_000) not in (0, 0x80):  # 0x80: the holder died, we own it now
+        return
+    try:
+        _admin_queue()
+    finally:
+        if lock:
+            k32.ReleaseMutex(lock)
+            k32.CloseHandle(lock)
+
+
+def _admin_queue():
+    for _ in range(100):
+        reqs = sorted(ADMIN_Q.glob("*.json")) if ADMIN_Q.exists() else []
+        if not reqs:
+            return
+        for f in reqs:
+            mine = f.with_suffix(f".{os.getpid()}")
+            try:
+                os.replace(f, mine)  # claim it: with two runs at once, only one does each request
+            except OSError:
+                continue
+            try:
+                req = json.loads(mine.read_text())
+            except (OSError, ValueError):
+                req = None
+            mine.unlink(missing_ok=True)
+            if isinstance(req, dict):
+                _admin_do(req)
+
+
+def _admin_do(req):
+    """One request. A change asked for over 5 minutes ago is dropped (the mode it was for has moved on);
+    putting things back always runs."""
+    state = {}
+    try:
+        state = json.loads(ADMIN_STATE.read_text())
+    except (OSError, ValueError):
+        pass
+    cmd, res = req.get("cmd"), {"t": req.get("t"), "ok": True}
+    stale = cmd not in UNDO_CMDS and time.time() - float(req.get("t") or 0) > 300
+    try:
+        if stale:
+            res.update(ok=False, why="request too old")
+        elif cmd == "updates_off":
+            if _svc_running("TrustedInstaller"):  # an update is installing right now: never interrupt that
+                res.update(ok=False, why="an update is installing")
+            else:
+                stopped = [s for s in UPDATE_SERVICES if _svc_running(s) and _run("sc", "stop", s).returncode == 0]
+                state["stopped"] = sorted(set(state.get("stopped", [])) | set(stopped))
+                res["stopped"] = stopped
+        elif cmd == "updates_on":
+            back = [s for s in state.get("stopped", []) if s in UPDATE_SERVICES]  # the file is user-writable
+            for s in back:
+                _run("sc", "start", s)
+            res["started"], state["stopped"] = back, []
+        elif cmd == "purge":
+            r = purge_standby()
+            res.update(ok=r is True, **({} if r is True else {"why": r}))
+        elif cmd == "fps":  # start the frame-time helper for one game; the name must be a plain exe name
+            name = str(req.get("game", ""))
+            if not GAME_EXE.fullmatch(name) or not presentmon():
+                res.update(ok=False, why="bad game name" if presentmon() else "PresentMon missing")
+            else:
+                subprocess.Popen(_self_cmd("--fps", name), creationflags=NOWIN | subprocess.DETACHED_PROCESS,
+                                 close_fds=True)
+        elif cmd == "net_limit":  # upload caps, in the ActiveStore only: they vanish at reboot whatever happens
+            apps = [a for a in req.get("apps", []) if isinstance(a, str) and GAME_EXE.fullmatch(a)]
+            bps = max(100_000, min(1_000_000_000, int(req.get("bps", 2_000_000))))
+            ps = _net_clear() + "".join(
+                f"New-NetQosPolicy -Name 'Lanes {a}' -AppPathNameMatchCondition '{a}' -ThrottleRateActionBitsPerSecond "
+                f"{bps} -PolicyStore ActiveStore -Confirm:$false | Out-Null;" for a in apps)
+            r = _run("powershell", "-NoProfile", "-Command", ps, timeout=240)
+            res.update(ok=r.returncode == 0, capped=apps, **({} if r.returncode == 0 else {"why": r.stderr[-300:]}))
+        elif cmd == "net_restore":
+            r = _run("powershell", "-NoProfile", "-Command", _net_clear(), timeout=240)
+            res.update(ok=r.returncode == 0)
+        elif cmd == "clean_scan":  # sizes of the cleanup places a user can't see into
+            import cleaner
+            ids = [i for i, c in cleaner.CATS.items() if c.get("admin")]
+            res["scan"] = cleaner.scan(ids=ids, elevated=True, budget=20)
+        elif cmd == "clean":  # cleaning can take many minutes (DISM): its own elevated process, so the queue moves on
+            import cleaner
+            ids = [i for i in req.get("ids", []) if isinstance(i, str) and cleaner.CATS.get(i, {}).get("admin")]
+            (HOME / "clean_job.json").write_text(json.dumps({"t": req.get("t"), "ids": ids}))
+            subprocess.Popen(_self_cmd("--clean"), creationflags=NOWIN | subprocess.DETACHED_PROCESS, close_fds=True)
+            res["ids"] = ids
+        elif cmd == "legion_read":
+            import system_tools
+            res["values"] = system_tools.legion()
+        elif cmd == "checkpoint":
+            import system_tools
+            res["created"] = system_tools.restore_point()
+        elif cmd == "disk_health":  # read-only: each drive's reliability readings (temperature, wear, hours, errors)
+            import disks
+            res["counters"] = disks.counters_here()
+        elif cmd == "startup_set":  # Task Manager's own enabled/disabled flag for an all-users startup entry
+            import startup
+            res.update(ok=startup.set_enabled(req.get("id", ""), bool(req.get("on")), elevated=True))
+        else:
+            res.update(ok=False, why="unknown command")
+    except Exception as e:  # the result file is the only place the user can see what went wrong
+        res.update(ok=False, why=repr(e))
+    state["result"] = res
+    results = state.get("results", {})
+    results[f"{float(req.get('t') or 0):.6f}"] = res
+    state["results"] = dict(sorted(results.items())[-30:])
+    ADMIN_STATE.write_text(json.dumps(state))
+    try:  # a short line per request (no scan tables); the log keeps its last 500 lines
+        if ADMIN_LOG.exists() and ADMIN_LOG.stat().st_size > 200_000:
+            ADMIN_LOG.write_text("".join(ADMIN_LOG.read_text(errors="replace").splitlines(True)[-500:]))
+    except OSError:
+        pass
+    with open(ADMIN_LOG, "a") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {cmd} {({k: v for k, v in res.items() if k != 'scan'})}\n")
+
+
+# --- frame times (Intel PresentMon, tools\PresentMon.exe) -------------------
+FPS_LIVE, FPS_STOP = HOME / "fps_live.json", HOME / "fps_stop"
+GAME_EXE = re.compile(r"[\w .()+\-]{1,100}\.exe", re.I)
+BIN = 0.05  # ms per histogram bin
+
+
+def presentmon():
+    """Path to PresentMon.exe. Looked for next to Lanes, then in the installed copy's folder. A Lanes run from
+    anywhere else (the Desktop copy, a download) has PresentMon inside its own exe: it is copied once to
+    HOME/tools, because the exe's unpack folder is deleted when Lanes closes."""
+    base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    inside = Path(getattr(sys, "_MEIPASS", base)) / "tools" / "PresentMon.exe"
+    try:
+        elevated = bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (OSError, AttributeError):
+        elevated = False
+    if elevated:  # running as admin: never a copy from a folder any program can write to
+        for f in (ADMIN_DIR / "tools" / "PresentMon.exe", base / "tools" / "PresentMon.exe", inside):
+            if f.exists():
+                return f
+        return None
+    for f in (ADMIN_DIR / "tools" / "PresentMon.exe", base / "tools" / "PresentMon.exe",
+              local / "Programs" / "Lanes" / "tools" / "PresentMon.exe", HOME / "tools" / "PresentMon.exe"):
+        if f.exists():
+            return f
+    if inside.exists():
+        try:
+            import shutil
+            (HOME / "tools").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(inside, HOME / "tools" / "PresentMon.exe")
+            return HOME / "tools" / "PresentMon.exe"
+        except OSError:
+            return inside
+    return None
+
+
+class FrameStats:
+    """Frame times kept as a histogram: hours of play in a few KB, exact enough for percentiles."""
+    def __init__(self, game):
+        self.game, self.hist, self.frames, self.ms = game, {}, 0, 0.0
+
+    def add(self, ms):
+        if 0 < ms < 5000:  # 5 s+ is a pause or a loading screen, not a frame
+            b = int(ms / BIN)
+            self.hist[b] = self.hist.get(b, 0) + 1
+            self.frames += 1
+            self.ms += ms
+
+    def pct(self, p):
+        """Frame time (ms) that p of frames are faster than."""
+        need, seen = self.frames * p, 0
+        for b in sorted(self.hist):
+            seen += self.hist[b]
+            if seen >= need:
+                return (b + 0.5) * BIN
+        return 0.0
+
+    def summary(self):
+        if self.frames < 100:
+            return None
+        fps = lambda ms: round(1000 / ms, 1) if ms else 0
+        return {"game": self.game, "frames": self.frames, "seconds": round(self.ms / 1000),
+                "avg_fps": fps(self.ms / self.frames), "low1": fps(self.pct(0.99)), "low01": fps(self.pct(0.999)),
+                "p99_ms": round(self.pct(0.99), 2)}
+
+
+def summarize(lines, game, on_progress=None):
+    """Read PresentMon CSV lines; returns FrameStats. on_progress(stats) is called about every 5 s."""
+    stats, col, last = FrameStats(game), None, time.time()
+    for line in lines:
+        cells = line.rstrip("\r\n").split(",")
+        if col is None:
+            col = next((cells.index(c) for c in ("MsBetweenPresents", "FrameTime", "msBetweenPresents") if c in cells),
+                       None)
+            continue
+        try:
+            stats.add(float(cells[col]))
+        except (ValueError, IndexError):
+            continue
+        if on_progress and time.time() - last > 5:
+            last = time.time()
+            on_progress(stats)
+    return stats
+
+
+def fps_capture(game):
+    """Runs elevated (started by the admin task): record the game's frame times until it exits or Lanes says stop."""
+    import threading
+    FPS_STOP.unlink(missing_ok=True)
+    write = lambda s, done=False: FPS_LIVE.write_text(json.dumps({"t": time.time(), "done": done,
+                                                                   **(s.summary() or {"game": game})}))
+    write(FrameStats(game))
+    p = subprocess.Popen([str(presentmon()), "--process_name", game, "--output_stdout", "--no_console_stats",
+                          "--v1_metrics", "--terminate_on_proc_exit", "--no_track_input", "--session_name", "Lanes",
+                          "--stop_existing_session"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                         creationflags=NOWIN)
+
+    def stopper():
+        while p.poll() is None:
+            if FPS_STOP.exists():
+                p.terminate()
+                return
+            time.sleep(1)
+    threading.Thread(target=stopper, daemon=True).start()
+    write(summarize(p.stdout, game, write), done=True)
+    FPS_STOP.unlink(missing_ok=True)
+    try:  # a PresentMon ended this way can leave its Windows trace session ("Lanes") recording
+        _run("logman", "stop", "Lanes", "-ets", timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def fps_start(game):
+    """Ask the admin task to start measuring. Returns None if started, else why not."""
+    if not presentmon():
+        return "PresentMon missing"
+    FPS_LIVE.unlink(missing_ok=True)
+    r = admin("fps", game=game)
+    return None if r and r.get("ok") else (r or {}).get("why", "admin tweaks not allowed")
+
+
+def fps_stop(wait=6):
+    """Stop measuring; returns the final summary (None if too few frames)."""
+    def read():
+        try:
+            return json.loads(FPS_LIVE.read_text())
+        except (OSError, ValueError):
+            return None
+    s = read()
+    if s is None:  # never started (no admin tweaks): nothing to wait for
+        return None
+    HOME.mkdir(exist_ok=True)
+    FPS_STOP.write_text("stop")
+    end = time.time() + wait
+    while time.time() < end and not (s and s.get("done")):  # the helper's last write says done
+        time.sleep(0.25)
+        s = read()
+    FPS_STOP.unlink(missing_ok=True)
+    return s if s and s.get("frames") else None
+
+
+def fps_live():
+    try:
+        s = json.loads(FPS_LIVE.read_text())
+        return s if s.get("frames") and time.time() - s["t"] < 15 else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+# --- profile on / off -------------------------------------------------------
+def apply(prof, rec=None, keep=None):
+    """Switch on what the profile asks for. Returns the undo record (also shown in the before/after list).
+    rec: the record to fill in. keep(): called with each change on record BEFORE it is made, so the caller can
+    save it: if Lanes is killed a moment later, the saved record still undoes that change."""
+    rec = {} if rec is None else rec
+    keep = keep or (lambda: None)
+    explicit = prof.get("power_plan")
+    if prof.get("power") or explicit:
+        old, old_name = power_get()
+        best = (explicit if isinstance(explicit,str) and explicit in power_plans() else None) if explicit else power_best()
+        if best and old and best != old:
+            rec["power"] = {"old": old, "old_name": old_name, "new": best,
+                            "new_name": power_plans().get(best, "High performance")}
+            keep()
+            if not power_set(best):
+                rec.pop("power")
+    if prof.get("power_policy"):
+        import power_policy
+        if explicit and power_get()[0]!=explicit:
+            import store
+            store.put("last_power_result","Saved power plan unavailable. Limits were skipped.")
+        else:
+            power_policy.mode_apply(prof["power_policy"],rec,keep)
+    if prof.get("energy_saver"):
+        import quick
+        quick.mode_saver(rec,keep)
+    if prof.get("dnd"):
+        old = dnd_get()
+        if old is not None and old != 2:
+            rec["dnd"] = {"old": old}
+            keep()
+            if not dnd_set(2):
+                rec.pop("dnd")
+    if prof.get("pause_updates"):
+        rec["updates"] = {"stopped": [], "asked": admin_ready(), "why": "still starting"}
+        keep()
+        r = admin("updates_off")
+        rec["updates"].update(stopped=r.get("stopped", []) if r and r.get("ok") else [],
+                              why=None if r and r.get("ok") else (r or {}).get(
+                                  "why", "still starting" if admin_ready() else "admin tweaks not allowed"))
+    if prof.get("limit_net"):
+        import store
+        apps = [a for a in (store.get("net_cap") or NET_CAP_DEFAULT) if isinstance(a, str) and GAME_EXE.fullmatch(a)]
+        # cloud-sync apps are upload-capped (never paused), whatever an older saved list holds
+        apps += [a for a in CLOUD_SYNC if a not in [x.lower() for x in apps]]
+        try:
+            mbps = float(store.get("net_cap_mbps") or 2)
+        except (TypeError, ValueError):
+            mbps = 2.0
+        rec["net"] = {"apps": [], "mbps": mbps, "asked": admin_ready(), "why": "still starting"}
+        keep()
+        r = admin("net_limit", apps=apps, bps=int(mbps * 1_000_000))
+        rec["net"].update(apps=apps if r and r.get("ok") else [],
+                          why=None if r and r.get("ok") else (r or {}).get(
+                              "why", "still starting" if admin_ready() else "admin tweaks not allowed"))
+    if prof.get("purge_standby"):
+        import psutil
+        before = psutil.virtual_memory().available
+        r = admin("purge")
+        rec["standby"] = {"ok": bool(r and r.get("ok")),
+                          "freed_gb": round(max(0, psutil.virtual_memory().available - before) / 1024 ** 3, 1)}
+    keep()
+    return rec
+
+
+def undo(rec):
+    """Put back everything apply() changed. Safe to call twice.
+    Returns what could not be put back, in plain words ([] when everything is back)."""
+    left = []
+    if not rec:
+        return left
+    # Only what is still as Lanes left it goes back. A power plan or Do Not Disturb setting the user changed
+    # themself while the mode was on is theirs and stays.
+    if rec.get("energy_saver"):
+        import quick
+        if not quick.restore_saver(rec["energy_saver"]):
+            left.append("energy saver threshold")
+    if rec.get("power_policy"):
+        import power_policy
+        if not power_policy.mode_restore(rec["power_policy"]):
+            left.append("processor and timeout settings")
+    p = rec.get("power")
+    if p and p.get("old"):
+        now = power_get()[0]
+        if (not p.get("new") or now is None or now == p["new"]) and not power_set(p["old"]):
+            left.append("power plan")
+    d = rec.get("dnd")
+    if d and d.get("old") is not None and dnd_get() in (2, None) and not dnd_set(d["old"]):
+        left.append("Do Not Disturb")
+    # asked = the request was queued; it may have run after apply() stopped waiting, so put it back regardless
+    if rec.get("updates", {}).get("stopped") or rec.get("updates", {}).get("asked"):
+        r = admin("updates_on")
+        if not (r and r.get("ok")) and rec["updates"].get("stopped"):
+            left.append("Windows Update")
+    if rec.get("net", {}).get("apps") or rec.get("net", {}).get("asked"):
+        r = admin("net_restore")
+        if not (r and r.get("ok")) and rec["net"].get("apps"):
+            left.append("upload limit")
+    return left
+
+
+if __name__ == "__main__":
+    print("power:", power_get(), "best:", power_best())
+    print("dnd:", dnd_get())
+    print("admin task:", admin_ready())
+    print("free list GB:", free_list_gb())

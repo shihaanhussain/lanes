@@ -1,0 +1,194 @@
+"""lanes.db: the one file that remembers what matters, kept in ~/.lanes whichever Lanes.exe runs.
+
+  settings  your modes, vibrance levels, theme, Raw Accel folder and saved mouse curves (key -> JSON)
+  sessions  every mode session: what was paused, peaks, and the frame-rate results the Smoothness tab compares
+
+Runtime hand-offs between Lanes' own processes (state.json, the queue, the admin task's command and result files,
+live frame times) stay as small files in ~/.lanes: they change every second and are not worth remembering.
+SQLite in WAL mode, a fresh connection per call, so the window, the engine thread and the watcher can share it.
+"""
+import json, os, sqlite3, sys, time
+from pathlib import Path
+
+HOME = Path(os.environ.get("LANES_HOME") or Path.home() / ".lanes")
+
+
+def db_path():
+    if os.environ.get("LANES_DB"):
+        return Path(os.environ["LANES_DB"])
+    return HOME / "lanes.db"  # one place for every copy of Lanes.exe: moving or installing the exe keeps settings
+
+
+def _adopt_old_db(dest):
+    """Before 1.7 the database sat next to Lanes.exe (a OneDrive Desktop folder for some). First run after:
+    copy the newest of those into ~/.lanes. The old file is left where it is."""
+    if dest.exists() or not getattr(sys, "frozen", False) or os.environ.get("LANES_HOME") or os.environ.get("LANES_DB"):
+        return
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    olds = [f for f in (Path(sys.executable).resolve().with_name("lanes.db"), local / "Programs" / "Lanes" / "lanes.db")
+            if f.exists()]
+    if not olds:
+        return
+    old = max(olds, key=lambda f: f.stat().st_mtime)
+    tmp = dest.with_suffix(".db.part")
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp.unlink(missing_ok=True)
+        src = sqlite3.connect(old.resolve().as_uri()+"?mode=ro", uri=True, timeout=15)
+        out = sqlite3.connect(tmp)
+        try:
+            src.backup(out)  # SQLite's own copy: includes what is still in the old file's write-ahead log
+        finally:
+            src.close(); out.close()
+        os.replace(tmp, dest)
+    except (OSError, sqlite3.Error):
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+DB = db_path()
+_adopt_old_db(DB)
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY, start REAL, end REAL, profile TEXT, game TEXT,
+                                     data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_game ON sessions (game, profile);
+"""
+_ready = False
+
+
+from contextlib import contextmanager, closing
+
+
+@contextmanager
+def _db():
+    global _ready
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(DB, timeout=15)
+    if not _ready:
+        con.execute("PRAGMA journal_mode=WAL")
+        con.executescript(SCHEMA)
+        _ready = True
+        _import_old_files(con)
+    with closing(con), con:
+        yield con
+
+
+def get(key, default=None):
+    with _db() as con:
+        row = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    try:
+        return json.loads(row[0]) if row else default
+    except ValueError:
+        return default
+
+
+def updated(key):
+    with _db() as con:
+        row = con.execute("SELECT updated FROM settings WHERE key=?", (key,)).fetchone()
+    return row[0] if row else 0.0
+
+
+def put(key, value):
+    with _db() as con:
+        con.execute("INSERT INTO settings VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+                    "updated=excluded.updated", (key, json.dumps(value), time.time()))
+
+
+def delete(key):
+    with _db() as con:
+        con.execute("DELETE FROM settings WHERE key=?", (key,))
+
+
+def add_session(rec):
+    fps = rec.get("fps") or {}
+    with _db() as con:
+        con.execute("INSERT INTO sessions (start, end, profile, game, data) VALUES (?,?,?,?,?)",
+                    (rec.get("start"), rec.get("end"), rec.get("profile"), fps.get("game") or rec.get("game"),
+                     json.dumps(rec)))
+
+
+def sessions(limit=None):
+    q = "SELECT data FROM sessions ORDER BY start" + (f" DESC LIMIT {int(limit)}" if limit else "")
+    with _db() as con:
+        rows = [json.loads(r[0]) for r in con.execute(q)]
+    return rows[::-1] if limit else rows
+
+
+def _import_old_files(con):
+    """First run after 1.3: bring in the JSON files earlier versions kept in ~/.lanes. Nothing is deleted."""
+    have = {r[0] for r in con.execute("SELECT key FROM settings")}
+    for key, name in (("profiles", "profiles.json"), ("vibrance", "vibrance.json"), ("ui", "ui.json")):
+        f = HOME / name
+        if key not in have and f.exists():
+            try:
+                con.execute("INSERT INTO settings VALUES (?,?,?)", (key, json.dumps(json.loads(f.read_text())),
+                                                                    f.stat().st_mtime))
+            except (OSError, ValueError):
+                pass
+    f = HOME / "rawaccel_dir.txt"
+    if "rawaccel_dir" not in have and f.exists():
+        con.execute("INSERT INTO settings VALUES (?,?,?)", ("rawaccel_dir", json.dumps(f.read_text().strip()),
+                                                            time.time()))
+    f = HOME / "sessions.jsonl"
+    if f.exists() and not con.execute("SELECT 1 FROM sessions LIMIT 1").fetchone():
+        for line in f.read_text().splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue  # a half-written line from a crash
+            fps = rec.get("fps") or {}
+            con.execute("INSERT INTO sessions (start, end, profile, game, data) VALUES (?,?,?,?,?)",
+                        (rec.get("start"), rec.get("end"), rec.get("profile"), fps.get("game") or rec.get("game"),
+                         json.dumps(rec)))
+    con.commit()
+
+
+def checkpoint():
+    """Fold the WAL into lanes.db so the single file is complete (before moving it on uninstall)."""
+    with _db() as con:
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
+KEEP_ON_RESTORE = ("rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo")  # which folder's DLL Lanes loads is never taken from a backup file
+
+
+def backup(dest):
+    """Copy every setting and all history into one .db file (SQLite's own online backup: safe while Lanes runs)."""
+    with _db() as src, closing(sqlite3.connect(dest)) as out:
+        src.backup(out)
+    return Path(dest)
+
+
+def restore(src):
+    """Replace settings and history with a backup made by backup(). Refuses a file that isn't a Lanes backup."""
+    other = sqlite3.connect(Path(src).resolve().as_uri()+"?mode=ro", uri=True)
+    try:
+        tables = {r[0] for r in other.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"settings", "sessions"} <= tables:
+            raise ValueError("not a Lanes backup")
+        # Row by row, never the file as a whole: only the two known tables, every value must be JSON, and
+        # settings that name a folder on the PC the backup came from stay as they are here.
+        settings = []
+        for key, value, when in other.execute("SELECT key, value, updated FROM settings"):
+            if not isinstance(key, str) or not isinstance(value, str) or key in KEEP_ON_RESTORE:
+                continue
+            json.loads(value)
+            settings.append((key, value, float(when or 0)))
+        sessions = []
+        for start, end, profile, game, data in other.execute("SELECT start, end, profile, game, data FROM sessions"):
+            if not isinstance(json.loads(data), dict):
+                raise ValueError("not a Lanes backup")
+            sessions.append((start, end, None if profile is None else str(profile),
+                             None if game is None else str(game), data))
+    finally:
+        other.close()
+    with _db() as con:  # one transaction: all of it or none
+        marks = ",".join("?" * len(KEEP_ON_RESTORE))
+        con.execute(f"DELETE FROM settings WHERE key NOT IN ({marks})", KEEP_ON_RESTORE)
+        con.execute("DELETE FROM sessions")
+        con.executemany("INSERT INTO settings VALUES (?,?,?)", settings)
+        con.executemany("INSERT INTO sessions (start, end, profile, game, data) VALUES (?,?,?,?,?)", sessions)
+

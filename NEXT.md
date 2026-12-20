@@ -1,0 +1,382 @@
+## Local build and upgrade preference
+
+Keep the verified 1.40.0 packaging process as the baseline. Use Python 3.14.11, PyInstaller 6.22.3, audio_vendor on PYTHONPATH and build/Lanes.spec. Build in a separate directory. Retain the exact last working executable and verify its saved SHA256 before rollback. Keep Smart App Control enabled. Test the candidate before closing the working copy. If Windows blocks it, keep the working installation. Verify an actual desktop shortcut launch and a responsive window after any successful upgrade before reporting success. Do not assume a successful build or self-test means Windows will allow later launches.
+
+# Lanes 1.47.0 development source (signed Python side-by-side runner + 1.41–1.46 core modules)
+
+- **Smart App Control diagnosis & ₹0 side-by-side runner**: Confirmed via `Microsoft-Windows-CodeIntegrity/Operational` (Event IDs 3077/3033, Policy `{0283ac0f-fff1-49ae-ada1-8a933130cad6}`) that SAC blocked unsigned PyInstaller builds of 1.40.1 and 1.40.2. Kept Smart App Control enabled and left the installed 1.40.0 `Lanes.exe` untouched (SHA256 `D629C3F26BEE757EDAA41629AA14E1E4C7D08E24006C549DBC58AF64053ACDFA`). Created `build/create_dev_shortcut.py` and Desktop shortcut `Lanes Dev.lnk` launching `lanes_app.pyw` through PSF-signed `pythonw.exe`. Fixed non-frozen `_self_cmd` (`lanes_app.pyw`) and elevated helper launchers (`tweaks.elevate_target`). Added `.github/workflows/build-and-sign.yml` for future $0 SignPath Foundation OSS signing.
+- **Core backend modules added (1.41–1.46)** and wired onto `controls.Controls` / `build/Lanes.spec`:
+  - `hardware_controls.py` (1.41): Lenovo EnergyDrv charge limit (Conservation) & Rapid Charge (live read verified on this Legion), Legion GPU MUX/iGPU switching, custom fan curve encoder/writer, NVML desktop GPU fan target, multi-level keyboard backlight & EC switches.
+  - `mouse_prog.py` (1.42): Backup-first CRC-verified Logitech HID++ `0x8100` onboard writes & restore, `0x1B04` button remapping (protecting Left/Right click), anti-cheat-guarded multi-step macros, per-mode `LampArray` RGB.
+  - `audio_dsp.py` (1.43): Equalizer APO managed `config.txt` include attach/detach with SHA-256 backup, 10-band EQ + channel mix + spatial crossfeed, capture/mic noise-cut & voice DSP, Windows Spatial Sound encoder discovery.
+  - `gpu_vendors.py` (1.44): Single-program NVIDIA DRS tuning (Low Latency, Power Mode, Texture Quality), AMD ADL2 & Intel IGCL (`ControlLib.dll` live-detected on this PC), display driver update verification, HWiNFO64 shared-memory & ACPI thermal zone sensors (wired into `local_tools.sensors()`).
+  - `native_tray.py` & `service_cleanup.py` (1.45): Native Windows Power Mode, Light/Dark theme, Display Refresh Rate (240 Hz live-verified), and DND controls; backup-first orphan Win32 service cleaner.
+  - `ai_manager.py` (1.46): Loopback Ollama/LM Studio/CLI verification, live multi-GPU VRAM budget (live-verified on RTX 4090), Ollama VRAM unload, and GGUF layer placement recommender.
+- **UI wiring completed**: Added `web/controls_v2.js` and wired all `1.41`–`1.46` UI panels into `web/index.html` (Direct hardware controls, Firmware fan curve apply, Onboard slot write/restore, HID++ button remapping & macros, System-wide Equalizer APO / Spatial / Mic DSP, Per-game NVIDIA tuning / AMD & Intel / Driver verification, Native Windows tray controls, Orphan service cleanup, AI providers & VRAM manager) plus Charge Mode & GPU MUX switching inside `thermal_panel.py`.
+- **Verification**: **34/34 source test suites passed** and **111/111 live WebView2 self-test checks passed** via signed `pythonw.exe` (`lanes_app.pyw --selftest`, 67.0 s, zero page errors, all new UI buttons verified wired, tray Quit verified).
+- **Still open before 2.0.0**: Run physical hardware/live tests (Bluetooth reconnect, dual-adapter outage, Equalizer APO live playback/mic, protected game match, non-Lenovo PCs, clean Windows PC), and activate trusted signing (SignPath Foundation via `.github/workflows/build-and-sign.yml` or Microsoft Store MSIX).
+
+# Lanes 1.40.2 development build
+
+Windows blocked the unsigned executable during launch verification (4551). Do not distribute or install this candidate. SHA256 52BEB00AAB0ABDF89AD8619CB66E21A38646F6FF92495827785BB179B5A9472A
+
+The wizard and 28 source suites passed. A disposable upgrade with a real Windows launch denial restored the prior executable and skipped registration. The new check runs before setup removes rollback files. It checks executable startup and imports, and cannot guarantee later Windows trust decisions. Packaged self-test could not run.
+
+Restored 1.40.0 after Windows blocked 1.40.1. The previous 1.40.0 executable passed 103 packaged checks. Its Desktop shortcut launched a responsive window. Keep it closed during any future upgrade. 1.40.1 Quit improvements remain in source.
+
+# Lanes 1.40.1
+
+Choose Quit from the tray or the main window to exit. The X still hides Lanes to the tray.
+
+The old installer could replace the file used by a running session. Loading additional code during shutdown then failed. Setup now asks compatible sessions to quit, waits for exit and refuses to replace an active executable. Close older sessions before upgrading.
+
+Tray Quit runs independently of queued actions. Lanes loads its shutdown dependencies at startup, guards against duplicate quit requests and logs individual cleanup errors while continuing to close.
+
+104 of 104 packaged checks and all 28 source suites passed. The packaged test hides the window, invokes the Quit menu callback and checks engine shutdown after the window loop returns. This personal build is unsigned.
+
+
+# Lanes 1.40.0
+
+If the older window is still running, choose Quit in Lanes and reopen it from Start. Look for v1.40.0 next to the logo.
+
+- Wi-Fi now reports Connected, Not connected or Off when Windows can confirm the state. Connected means a Wi-Fi network link exists. Ethernet may still carry internet traffic.
+- Click Sound for output and microphone controls.
+- Choose Compact layout to shrink mode tiles. Select a mode and click Pin mode to move it to the front.
+- Review settings shows saved preferences without activating a mode.
+- Click CPU, GPU, RAM or frame rate to inspect recent readings. FPS needs a measured session.
+- The heartbeat follows activity and system load. Use Settings > Heartbeat to disable it. Windows reduced motion takes priority.
+
+103 of 103 packaged checks and all 28 source suites passed. Edge interaction checks used sample dashboard data. This is an unsigned personal build. Hardware coverage and the remaining 2.0 work are unchanged.
+
+
+# Lanes 1.39.0 · Activity mouse settings and running version
+
+The gray version beside Lanes in the upper left identifies the running build. If an older session is open when Setup updates the installed file, quit it from the tray and reopen Lanes to use the new build.
+
+## Save a desktop mouse rule
+
+1. Open Mouse and find Mouse profile by activity. Select the activity.
+2. Choose Read desktop settings. The mouse must be in Desktop control and support DPI, polling and profile queries.
+3. Enter DPI, select one of the supported rates and choose Save for activity.
+4. Start that activity. End it to restore the prior values. If the mouse disconnects, reconnect it in Desktop control and select Retry restore after the activity ends.
+
+The rule replaces the selected activity's onboard slot rule. Both axes use the chosen DPI. Device matching uses the model and connection, so an identical replacement mouse can match. G HUB can override values. A manual change is preserved if the live value differs from the setting Lanes applied. No onboard memory is written.
+
+## Verification
+
+99 of 99 packaged checks and all 28 source suites passed. The isolated upgrade from 1.38.0 verified the payload, shortcuts and registry rollback. Elevated helper removal and delayed deletion were simulated.
+
+A temporary Code rule on the physical Logitech PRO X3 SUPERSTRIKE changed 1,600 DPI and 1,000 Hz to 1,500 DPI and 500 Hz. Both axes and polling returned to their starting values. No restore remained pending and the test did not modify saved user rules. Simulated tests covered disconnection, manual DPI changes, failed rate writes, invalid settings and journal recovery. The packaged checks cover the header text and controls.
+
+The build is unsigned. The desktop settings feature is separate from programming the device's onboard memory. The other outstanding 2.0 requirements still apply.
+
+# Lanes 1.38.0 · Windows upgrade fix
+
+## Updating over an existing installation
+
+Launch the new Lanes Setup file and choose Update. Setup uses the existing per-user Programs folder. It preserves mode settings, preferences and history and refreshes the Start menu shortcut. The desktop checkbox follows the current shortcut by default. No uninstall is needed.
+
+When the running version supports the new handoff, confirming Update asks Lanes to quit normally. The installer waits for the app and watcher processes to exit. It does not force-terminate them. Choose Open Lanes to restart after installation.
+
+Older versions such as 1.35.0 have no handoff listener. Setup can move their running image aside, install the verified replacement at the same path and let the old session finish. For this first update, select Quit from the old tray icon and open Lanes from Start or the desktop. The X hides the old window. The next launch cleans up retired files when Windows releases them.
+
+Setup retries transient locks, rejects an older version over a newer registered version and serializes replacement by compatible installers. Windows permissions or an exclusive lock can still prevent an update. Keep security protections enabled. This build is unsigned. Update behavior applies when you run a new installer. There is no background download or automatic release feed.
+
+## Verification
+
+97 of 97 packaged checks and all 27 source suites passed. A disposable Windows executable reproduced access denied during direct replacement. Tests covered replacement while the old process stayed alive, a temporary lock, rollback, a persistent lock and the new Windows quit signal. Isolated upgrades from 1.35.0 and 1.37.0 verified executable hashes, shortcut targets, uninstall registration and rollback after a forced registry error. Elevated helper removal and delayed deletion were simulated.
+
+# Lanes 1.37.0 · Private Windows build
+
+## Connection check
+
+- **Compare Ethernet and Wi-Fi** uses three IPv4 TCP connections per adapter and verifies the server certificate for www.microsoft.com. It also checks which adapter Windows uses without forcing a route. The timing is median TCP connection time. It excludes TLS handshake time and does not measure game latency or download speed. A failure may be specific to that site.
+- **Watch for 90 seconds** follows Windows routing. It checks the same site about every four seconds and records adapter changes, failed checks and the first successful check after a failure. The time between samples is an estimate of recovery time. Stop cancels future samples. The history stays in the panel until the next run or app exit.
+- **Check Wi-Fi and Ethernet failover** reports the gateway states and combined route costs when both adapters qualify. A stale neighbor entry alone does not trigger repair. The elevated repair checks Windows route selection and the specific alternate adapter's gateway. An unbound ping to a gateway shared by both adapters cannot identify which one answered.
+
+Use comparison only on trusted networks without a VPN. The tests are opt-in and make no connection changes. A repair has separate confirmation and can interrupt active connections.
+
+## Verification
+
+97 of 97 packaged checks and all 26 source suites passed. The network tests cover a changing route, ambiguous source addresses, connection failure, successful priority change and rollback using simulated route commands. A separate JavaScript test covered Ethernet loss, recovery over Wi-Fi, return to Ethernet, timeout and stopping during an outstanding request.
+
+An isolated upgrade from 1.36.0, shortcut verification, forced rollback and registry cleanup passed. Elevated helper removal and delayed deletion were simulated. The existing installation was left untouched. The installer remains unsigned.
+
+## Still open for 2.0
+
+A live outage and route repair have not been exercised. Pending work includes firmware fan curves, charging and GPU switching, mouse memory writes and hardware mapping, system-wide audio processing, physical Bluetooth reconnect, protected-game testing, additional GPU optimization, service cleanup, provider testing and clean-machine verification.
+
+## Live network results
+
+The new comparison verified 3/3 connections on each adapter. Ethernet had a 14.3 ms median TCP connection time and Wi-Fi had 21.7 ms. Windows selected Ethernet for all 23 checks during the 90-second backend run. Route priorities and adapter identities matched before and after. The final Wi-Fi neighbor entry was stale. No repair was indicated.
+
+# Lanes 1.36.0 · Private build and 2.0 readiness
+
+## Where to find Wi-Fi and Bluetooth
+
+Open Overview. The new Wi-Fi and Bluetooth buttons sit above Mode. Each opens Quick controls with the corresponding section highlighted. Opening the section leaves radio power unchanged. The status updates on focus and every 15 seconds while Overview is visible. Radio on means the adapter is enabled. Use the panel to see saved Wi-Fi profiles or paired devices. The original Quick controls button remains available.
+
+## Evidence for the next release
+
+| Work | Current evidence | Still needed |
+|---|---|---|
+| Firmware | Balanced was restored in the previous Legion test. The fan designer previews a curve and exports CSV. | A verified way to apply fan curves, charge limits, rapid charge and GPU switching. The separate cooling switch reported no support. |
+| Mouse | The physical slot backup and comparison matched. Explorer shortcut registration passed. | Safe device writes, hardware mapping, macros and live side-button checks. |
+| Audio | Windows mute status was readable. Channel mixing and EQ configuration passed isolated file tests. | Live system-wide playback, noise suppression and spatial processing. |
+| Network | Four TLS connections succeeded over Ethernet and four over Wi-Fi. Windows preferred Ethernet. Lanes correctly declined repair while both gateways were reachable. | A real failover and recovery test. The healthy-path check did not exercise automatic repair. |
+| Devices and games | Radio checks and protected process recognition passed. | Bluetooth reconnection with a paired device and in-game compatibility testing. |
+| Other features | Existing per-app GPU settings, cleanup and launcher checks passed their automated tests. | Additional GPU tuning, provider runs, native tray controls and service cleanup. |
+| Installer | 1.35.0 was verified running from its installed location. Its Desktop and Start shortcuts pointed to the matching executable. | Clean-machine verification. The current installer is unsigned. Signing and distribution are outside the private release target. |
+
+## Verification
+
+96 of 96 packaged checks and all 25 source suites passed. The two new packaged checks examine dashboard navigation. The isolated 1.35.0 upgrade exercises shortcut resolution, forced rollback, file copies and registry cleanup. Elevated helper removal and delayed deletion are simulated. The running copy has not been replaced.
+
+# Lanes 1.35.0 · Private Windows build
+
+**2.0 is still pending.** The checklist below separates verified functions from untested or unavailable controls. Automated passes only cover the checks listed.
+
+## Try the new controls
+
+- **Settings → Custom shortcuts → Mouse back or forward · File Explorer.** Assign up to six Lanes actions. Both the active window and the pointer must be in File Explorer. This replaces normal navigation there for every mouse. Remove both mappings to release the [Windows mouse hook](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelmouseproc). This is opt-in and does not write to the device.
+- **Device controls → Fan curve designer.** Enter five rising temperatures and nondecreasing fan percentages. Save per activity or export a CSV. The NVIDIA sample checks a sensor and estimates the requested fan percentage. Actual fan speeds stay under firmware control.
+- **Playback EQ → Playback channel mix.** Choose original stereo, headphone blend, mono or swap left and right. Save with the mode or export the configuration. These options require a configured [Equalizer APO playback device](https://sourceforge.net/p/equalizerapo/wiki/Configuration%20reference/). The browser preview does not process the channel mix.
+
+## Verification and 2.0 requirements
+
+| Area | What passed | Open requirement |
+|---|---|---|
+| Cooling | NVIDIA read 62 °C and the sample curve calculated 64%. The viewer parsed 15 curves from the previous elevated capture. | Actual curve writes and live RPM. This Legion reported zero support for the separate boost switch. |
+| Battery and graphics | Previous administrator check read the charge and iGPU codes. | Verified charge-limit, rapid-charge and GPU switching commands. Use Lenovo Vantage for these controls. |
+| Mouse | Live slot 1 backup and comparison matched. Desktop control, 1,600 DPI and 1,000 Hz stayed unchanged. Both Explorer bindings registered and released on a real Windows message loop. Scope and event handling used fixtures. | Physical side-button activation, device-specific remapping, macro storage and writing profiles to mouse memory. |
+| Audio | Temporary playback configurations verified all three mixes, mode changes and neutral restoration. Both default mute states were readable. | No default Equalizer APO installation or endpoint effects were detected. Live playback, system-wide suppression and spatial processing remain open. |
+| Network and devices | Ethernet up. Wi-Fi off. Bluetooth on with no paired endpoint. The repair logic declined to change a healthy single route. | Bluetooth reconnection skipped as agreed. No failed redundant route was available for live repair testing. |
+| Game protection | Three active Riot or Vanguard processes matched the protection rules. | A protected game was not running. In-match compatibility, frame limits and live GPU optimization remain unverified. |
+| Tray and cleanup | Regression suites passed. | Some controls still depend on Windows settings. Leftover service removal remains manual. |
+| Installation and recovery | Isolated 1.34.0 upgrade, shortcut and registry cleanup, forced rollback and disposable crash recovery passed. | No clean-machine installation. Elevated helper removal and delayed executable deletion were simulated. |
+
+## Build checks
+
+94 of 94 packaged checks and all 25 source suites passed. The tests used isolated settings. The installed app was left untouched. This build remains unsigned and may be blocked by Windows. Leave security protections enabled. Signing, public distribution and cross-brand certification are outside this release target.
+
+# Lanes 1.34.0 · Private Windows build
+
+## Results on this PC
+
+| Area | Verified | Remaining |
+|---|---|---|
+| Legion cooling | Elevated read found 20 tables. 15 had distinct increasing temperature points. Five had repeated 127 values and were excluded. The fan boost capability reported zero. | No supported boost switch or live RPM on this unit. Fan tables stay read-only. |
+| Thermal presets | Started Balanced. A read of Quiet triggered the restore path. The final read confirmed Balanced. Both writes returned a negative acknowledgement. | The updated logic uses independent readback. It passed a simulated replay of that response. It has not been retested with another physical write. |
+| Battery and graphics | Charge and iGPU status codes are readable in the administrator panel. | No verified charge-limit, rapid-charge or graphics switching commands. No changes made. |
+| Mouse and keyboard | PRO X3 slot 1 produced a 255-byte snapshot with valid checksum and matching repeat reads. Desktop mode, 1,600 DPI and 1,000 Hz remained unchanged. Windows registered and released F13 through F24. | Direct remapping, custom device macros, memory writing and physical side-button activation. |
+| Audio | Windows exposed microphone and speaker mute states. Simulated mute actions passed. | No endpoint effects exposed and no default Equalizer APO installation. System EQ, noise suppression and spatial processing remain unverified or unavailable. |
+| GPU and monitoring | RTX 4090 Laptop detected. Elevated CPU and GPU temperature reads returned 78 °C and 60 °C at the time of the check. | In-game testing, broader GPU controls and desktop fan control. |
+| Connectivity and tray | Bluetooth on, no paired endpoints returned. Wi-Fi off, no repair offered. | Live pairing, reconnection and route recovery. Some controls still open Settings. |
+| Cleanup and protection | Three running Riot or Vanguard processes recognized as protected. | No live game session or service deletion. |
+| Installation | Isolated upgrade from 1.33.0, shortcut resolution, forced rollback and registry cleanup passed. | Elevated helper removal and delayed deletion were simulated. No clean PC test. The installer remains unsigned. |
+
+## Using the changes
+
+- In **Mouse → Logitech onboard profiles**, read profiles, choose an enabled slot and select **Back up slot**. Compare with the latest backup checks the slot without switching. The binary file is a private copy of that slot only. Lanes cannot write it back.
+- In **Settings → Custom shortcuts**, assign up to six built-in actions. Microphone and speaker mute actions require a separate shortcut from mode changes. Side triggers work inside Lanes. Global keys require a device that sends the corresponding key.
+- In **Legion controls**, check the current preset before changing it. An independent read now checks the result even if the firmware setter returns false. If verification fails, refresh and check the actual mode.
+
+## Test scope
+
+93 of 93 packaged checks and all 24 source suites passed. A disposable worker survived its controller's forced exit. The watcher restored priority, cleared stale state and returned a temporary EQ file to neutral. No real audio processor was involved. The existing installation was left untouched. Keep Windows protections enabled.
+
+# Lanes 1.33.0 · Private Windows build
+
+## New controls
+
+- **Legion controls → Temperature boost** is available only when the firmware reports its extra cooling switch is off. The panel checks CPU and GPU temperatures about every 20 seconds. Either sensor can start boost at 80 °C by default. Both must fall to 65 °C or lower before release. You can adjust both thresholds. Stop and close requests restoration and verifies the switch when Lanes turned it on. A crash or unreadable sensor can leave extra cooling enabled. Check the firmware switch manually after an error. This feature does not set fan RPM.
+- **Settings → Custom shortcuts** supports Mouse back and Mouse forward inside the Lanes window. F13 through F24 work as global triggers while Lanes runs, including from devices already configured to send those keys. Assign up to three built-in actions. Remove releases the shortcut. No mouse memory is written.
+- **Playback EQ** saves ten bands and preamp headroom by mode. Use bands for mode writes Lanes-playback.txt in the default Equalizer APO config folder if writable. In the [Equalizer APO editor](https://sourceforge.net/p/equalizerapo/wiki/Configuration%20reference/), add one Include directive for Lanes-playback.txt under the intended playback device. Check playback EQ verifies the file only. Remove mode EQ clears that mode. Unassigned modes write a neutral file. If the folder is unavailable use manual export. Leave folder permissions intact. No processor is installed by Lanes.
+
+## Remaining work
+
+| Priority | Area | Still open |
+|---|---|---|
+| 1 | Hardware | This Legion was detected but the fan switch returned no state in the normal session. Live boost, custom fan curves on desktops and laptops, charge limits, rapid charge and GPU switching remain unverified or unavailable. |
+| 2 | Peripherals | Read-only PRO X3 check returned 1,600 DPI and 1,000 Hz. Physical side button and F-key testing, device remapping, macro programming and onboard writes remain open. |
+| 3 | Sound | No driver effect controls or default Equalizer APO configuration detected. Live audio, system noise suppression and spatial processing remain open. |
+| 4 | GPU | Live driver changes, in-game optimization and additional AMD and Intel controls. |
+| 5 | Tray | Some controls still use Windows settings. Verify physical Bluetooth reconnection and network recovery. |
+| 6 | Cleanup | Service deletion remains manual. Task removal needs an eligible real-world test. |
+| 7 | Recovery | Clean Windows installation, protected game compatibility and combined hardware recovery. |
+
+## Scope of verification
+
+92 of 92 packaged checks and 23 of 23 source suites passed, including six new cases. Simulated firmware, a temporary EQ configuration and mock shortcut registration were used. A real disposable process crash restored the test worker priority and neutral EQ. The first run could not locate the simulated configuration in the child process. The passing run explicitly directed both processes to that temporary location.
+
+The isolated 1.32.0 upgrade verified shortcuts, disposable registry cleanup and rollback after a forced error. Elevated helper removal and delayed executable deletion were simulated. The current installation was left in place. This build is unsigned and Windows may block it. Keep Windows security enabled.
+
+# Lanes 1.32.0 · Private Windows build
+
+**91 of 91 packaged checks and 22 of 22 source suites passed.** The scan exported 22 rows. The isolated upgrade from 1.31.0, forced rollback, shortcut resolution and registry cleanup passed. The test simulated elevated helper removal and delayed file deletion.
+
+## What changed
+
+- **PC → Device controls → GPU for a game or app → NVIDIA frame rate limit**. Choose an executable and check its existing [NVIDIA driver profile](https://docs.nvidia.com/nvapi/group__drsapi.html). Only single-program profiles are accepted. A limit of 20–1,000 FPS, Off or Undo is available when supported. Driver settings persist between modes and can affect matching copies of the program. A second read checks for outside edits. Restart the target app after a change.
+- **Quick controls → App volume mixer**. Refresh the playing apps, then adjust an individual session on the default output. Changing volume leaves mute unchanged. The [taskbar visibility control](https://learn.microsoft.com/en-us/windows/win32/shell/abm-setstate) can switch auto-hide on or off. This stays in Windows until reversed.
+- **Missing programs → Check tasks I can disable**. Review and disable a qualifying task first. Then **Back up and remove** offers a separate confirmation. Lanes checks the task again, saves and verifies an XML backup, and refuses deletion if anything changed. It only handles eligible non-elevated tasks for the current user with a missing executable. For restoration, inspect the XML and use Import Task in Task Scheduler. Keep the backup before uninstalling. No Windows service is deleted.
+
+## Development priorities and remaining tests
+
+| Priority | Area | Evidence and next requirement |
+|---|---|---|
+| 1 | Cooling, charging and GPU switching | The RTX 4090 Laptop reports GPU power but no measured fan RPM. Firmware tables require elevated access. The fan viewer is read-only. Custom curve writes, charge limits, rapid charge and graphics switching remain open. |
+| 2 | Mouse, keyboard and onboard memory | Live read confirmed PRO X3 desktop mode, 1,600 DPI, 1,000 Hz and slot 1 enabled out of five. Direct mapping, advanced macros and writing onboard profiles remain open. |
+| 3 | Audio processing | Silent-session volume adjustment and restoration passed. Default devices exposed no compatible tone or gain switches. Full system-wide EQ, noise suppression and spatial processing remain open. |
+| 4 | GPU optimization | NVIDIA profile reads, staging an 83 FPS cap and discarding it passed on two profiles. Fresh read confirmed no change to the Chrome profile. Persisting a cap, measuring in-game FPS and driver installation still require live tests. |
+| 5 | Windows tray | App mixer passed on a real silent audio session. Taskbar state read succeeded. Switching auto-hide was simulated. Some controls still open Windows settings. |
+| 6 | Leftover cleanup | Live scan found no eligible tasks. Simulated disabled-task deletion, backup verification and refusal on mismatched XML passed. Service cleanup remains review-only. |
+| 7 | Physical tests | See results below. No live Wi-Fi failure, headset, game session or separate Windows environment was available. |
+
+## Physical results
+
+- **Activity recovery**. A separate test process wrote a Code-mode recovery record and changed only a disposable worker's priority. After an abrupt exit, the Lanes watcher restored the original priority, kept the worker alive and cleared the stale state. This tests one real recovery path. A crash during combined display, audio and firmware changes remains unverified.
+- **Local AI**. The Lanes queue chose a CPU job first when the GPU memory threshold was unmet. A local test harness started both jobs in turn using Windows ML and a digest-verified [ONNX Model Zoo MNIST classifier](https://github.com/onnx/models/blob/main/validated/vision/classification/mnist/README.md). CPU completed 1,133 classifications in 60.05 seconds. DirectX high-performance completed 1,065 in 60.03 seconds. Both used one repeated synthetic digit and a 50 ms pause between calls. These counts show sustained execution, not comparative performance or LLM compatibility. No cloud model calls were made.
+- **Network and Bluetooth**. Ethernet was active, Wi-Fi off and no redundant route available. Lanes correctly withheld failover. Bluetooth was on with no paired devices or Classic playback endpoints. No connection or pairing was changed.
+- **Anti-cheat**. Vanguard's driver was running. Three live Riot or Vanguard processes were recognized as protected. No game was launched and no protection was disabled. Compatibility during a match remains untested.
+- **Installation**. Setup is private and unsigned. Keep Windows protections enabled. Choose Check this PC before installing. The existing installation stayed untouched.
+
+
+# Lanes 1.31.0 private build
+
+Added a capability-gated Legion fan-cooling switch and read-only firmware curve viewer. No custom fan table, GPU mode or charging writes. Live WMI reads were denied without administrative access. Never assume that WMI metadata proves control support.
+
+Per-mode audio now supports a named input's gain, communication roles and an initial volume ceiling for other apps. Automatic gain and loudness switches require supported hardware. Neither was reported on this PC. The real silent test session changed from 100% to 93% and restored to 100%. No ordinary playback session, microphone or default route was changed.
+
+Run tests/run_checks.py for isolated tests. tests/silent_session_smoke.py takes the source directory as its argument and plays silence in a new session to verify the mixer. tests/fan_view_smoke.py uses simulated firmware tables. Both should run from a temporary working directory. Earlier limitations still apply.
+
+# Lanes 1.30.0 private PC build
+
+New per-mode AC/DC system cooling, boost mode and energy preference controls. The Windows plan API round trip passed for all six new fields on an inactive clone, removed after testing. Added NVIDIA fan RPM queries, on-demand recent microphone, camera and location use and llama.cpp placement, context and headroom settings. This PC exposes zero NVML fan channels. No firmware writes and no automatic software installations. See the build notes for scope. Keep all prior limitations until independently verified.
+
+# Lanes 1.29.1 private build
+
+PRO X3 SUPERSTRIKE, format 8, one of five slots enabled. The device retained 800 DPI on return from onboard slot 1 to desktop control. The first test required explicit restoration of 1600 DPI. The fixed profile selector captures desktop X/Y DPI and supported polling rate, restores inherited values, and verifies them. The second live test confirmed automatic restoration to desktop mode at 1600 DPI on both axes and 1000 Hz. Polling stayed constant throughout. No profile programming, hardware button edits or firmware writes. Retry restore is available in Mouse profile by activity. This test covered direct slot selection and restoration, with activity transitions tested separately by simulation.
+
+Keep 2.x and 3.x reserved. ACCEPTANCE.md tracks physical test requirements. No signing or public release.
+
+# Lanes 1.29.0 private PC build
+
+## Mouse profile by activity
+
+In the Mouse tab, click **Read profiles**. Select an existing enabled slot, then choose a Lanes activity and **Use selected slot**. You do not need to press Switch to save a rule. Baseline stays excluded. When a mode ends, Lanes attempts to restore the previous selection if the current slot still matches what Lanes applied. If the mouse is disconnected, reconnect it, end the activity and choose **Retry restore**.
+
+Rules match model, connection and profile format. Identical devices can match. Changing slots can change buttons, DPI and polling. No new device profile or button assignment is written. Keep a second input device available. Check the slot in your device utility after an interrupted session.
+
+## EQ export
+
+Under **PC → Device controls → Equalizer preview**, adjust the ten bands or load a saved preview and click **Export for Equalizer APO**. Lanes writes a new text file with preamp headroom and a GraphicEQ line. To use this file outside Lanes, an existing Equalizer APO installation needs to be configured for the output. Review the [Equalizer APO configuration reference](https://sourceforge.net/p/equalizerapo/wiki/Configuration%20reference/) before importing the file in its editor. Lower playback volume first. Lanes does not install a processor or modify your audio configuration.
+
+## Verification limits
+
+The PRO X3 reported onboard profile support, but a later slot read failed while G HUB was running. No physical profile was switched. Simulated tests covered mode changes, manual override, failed switching, reconnection and recovery. File export was tested locally. System playback was not tested. The installer is unsigned. Physical cross-brand validation, custom fan curves, charge limits, wider peripheral programming, system-wide processing and trusted signing remain open. Keep public distribution out of scope.
+
+# Lanes 1.28.0 private PC build
+
+Keep 2.x and 3.x reserved. No public distribution.
+- Per-adapter DXGI identities and dedicated VRAM checks, per-card 30 second startup reservations and explicitly armed game rules for recording, light or normal Gaming. Queue checks do not bind the workload to a GPU.
+- Classic Bluetooth audio reconnection on compatible Windows drivers. A one-shot request needs a verified active endpoint. Optional retries expire on exit or five consecutive failures.
+- Speaker bass, midrange and treble when a compatible hardware path is present. Readback and conditional undo. Local EQ and microphone previews remain separate.
+- Binary keyboard switch in the approved Legion panel if driver metadata and readback support it. No charging, MUX or custom fan table writes.
+- Reversible task disabling only for eligible user-level tasks with missing executables. Services remain review-only.
+- Run tests/run_checks.py, tests/setup_smoke.py and tests/isolated_install.py with the two private builds. The last test uses an isolated key, links and directory. No physical cross-brand or clean-PC certification.
+- Continue tracking ACCEPTANCE.md, especially physical testing, firmware controls, peripheral profile writes, live driver and network recovery, system audio processing, application compatibility and signing.
+
+## Previous handoff
+# Lanes 1.27.0 internal build
+
+Keep public distribution out of scope. Reserve 2.x and 3.x until open work is complete.
+- PC > Device controls now saves separate plugged-in and battery maximum CPU state, screen idle and sleep values by activity mode. Blank means inherit. Changes are journaled before each write. Restore skips values changed manually.
+- Optional Battery Saver automation follows the next unplug event only if the engine is running and no mode is selected. A manual mode change releases automation ownership.
+- Battery readings and optional once-per-charge reminders. The reminder cannot cap charging. Firmware controls still depend on the maker app. The Lenovo Vantage link appears only if its Start entry is detected.
+- Native read, write and restore passed for all six settings on a disposable inactive Windows plan. The temporary copy was deleted. Physical power-source changes, sleep and firmware changes were not exercised.
+- Open work from the previous internal build still applies.
+- Chassis detection is independent of battery presence. The PC page and portable check identify tower, workstation, notebook and mini PC cases. UPS-equipped desktops keep AC controls.
+- Quick controls includes a 15-minute to four-hour idle sleep timer. System and display requests run on a dedicated thread and are released on cancellation or exit.
+- Read PC sensors queries existing LibreHardwareMonitor or OpenHardwareMonitor WMI providers when available. No sensor driver installation. See ACCEPTANCE.md for the full private checklist.
+
+## Previous handoff
+# Lanes 1.26.0 internal test build
+
+Keep public distribution out of scope. Reserve 2.x and 3.x until outstanding work is complete and verified.
+- Windows mouse and keyboard controls with conditional undo. Logitech format 7/8 onboard directory inspection and enabled slot selection only. No flash writes. Descriptor read live. Slot operations tested with stand-ins only.
+- Isolated elevated Legion thermal preset panel with manual confirmation and verification. No custom fan curves, charging or MUX writes. Firmware methods require a live test.
+- Optional queue VRAM threshold with 30 seconds of conservative startup headroom. Does not allocate GPU memory to a program.
+- Ten-band local EQ profiles and headphone spatial previews. Five second microphone suppression test when supported. No system-wide audio processor.
+- Verify missing startup targets again before disabling a selected current-user entry. No automatic task or service deletion.
+- Still outstanding: hardware and game verification, charge and lighting control, advanced mouse configuration, native system audio effects, broader driver tuning, Classic Bluetooth reconnect, multi-provider workloads and clean machine testing.
+
+## Previous handoff
+# Lanes 1.25.0 local preview
+
+- Select Check this PC from Setup to run a local scan before installation. The scanner uses a temporary profile and saves text only on request. A detected capability does not prove write support.
+- Settings now includes Ctrl+Shift+F1 through F8 shortcuts. Choose one to three Lanes actions per slot. No input injection, game macros or device firmware changes.
+- Setup stages files, checks executable hashes and restores prior copies on a failed upgrade. Registry recovery is best effort. Tests use temporary payloads and simulated registry writes.
+- No trusted signing, publishing or live installation. Still verify with a second PC. Keep the existing hardware utilities until each specific replacement works.
+
+## Earlier notes
+# Lanes 1.24.0 local preview
+
+- Per-app Windows GPU preference picker with undo. The preference persists outside modes. The game may override the preference.
+- Windows LampArray single-color lighting and GATT reconnect requests during the desktop session. No custom kernel components or input injection.
+- Per-mode volume checks newly opened audio sessions every five seconds. Driver effects open in Windows.
+- Local Ollama manifest memory estimates, disk health, available disk temperatures and Windows privacy review.
+- Optional Ethernet and Wi-Fi failover changes only a failed default route metric in ActiveStore after rechecking gateway states and obtaining consent. Verification failure triggers rollback. No live repair tested.
+- Expanded process exclusions and simulated uninstall coverage. Keep Windows security enabled.
+- Open work includes hardware testing, macros and onboard mouse profiles, native audio processing, full vendor graphics tuning, live provider and game testing, clean Windows installation lifecycle, trusted signing and release.
+
+## Earlier notes
+# Lanes 1.23.0 local preview
+
+- Quick controls includes brightness, supported player controls and reported Bluetooth battery charge.
+- Mode audio can adjust active app sessions and preserve manual volume changes on restore.
+- Network diagnostics include adapter details and saved targets. Missing service and task executables are reported for review only.
+- Hardware checks include available GPU power, Windows fan targets and local low-resource warnings. Logitech polling coverage requires a successful device query.
+- The queue estimates GGUF memory and detects Antigravity CLI separately from the desktop app.
+- Applicable Windows Update display drivers require elevation, confirmation, prior licence acceptance and a fresh verified restore point. Test only in a controlled environment. No automatic restart.
+- Unsigned. Hardware compatibility, live driver installation, real game sessions, Windows installation lifecycle and public release remain unverified.
+
+## Previous handoff (historical)
+
+# Lanes 1.22.0 development handoff
+
+This is an unsigned local preview. Neither installed nor published. The earlier build/dist folder can contain 1.20.0. Build in a separate output folder before testing.
+
+## Use and verify
+
+- Windows x64 with Python 3.14, WebView2 and the packages in build/requirements.txt. The audio_vendor folder contains pycaw, comtypes, Python/WinRT and typing_extensions including license files. The native WinRT binding targets 64-bit Python 3.14.
+- In source, run python -B tests/run_checks.py then python -B lanes_app.pyw --selftest report.json with a test Windows profile. Desktop tests use a throwaway Lanes profile. Do not run multiple self-tests together.
+- Build with python -m PyInstaller --noconfirm --distpath build/dist --workpath build/obj build/Lanes.spec. The same app binary named Lanes-Setup-1.22.0.exe opens the wizard. The release tool now checks Windows Authenticode and the self-test before any release upload. Never publish without verifying the signature and testing a fresh install, startup, update, rollback and uninstall on clean Windows. The GitHub workflow is local until the source is in the repository.
+- Quick controls opens from the header or tray. Test pairing and confirmed removal with a spare device. Verify Wi-Fi changes away from remote sessions, output and input changes with app defaults and calls, energy-saver undo on battery and polling rate readback. Lanes mode changes should restore audio and the previous power plan. Keep other keyboards and mice available before switching Bluetooth off.
+- Test the new helper on a signed install. Verify that Windows actually creates a restore point before maker app removal. Do not uninstall OEM apps to test local builds.
+
+## Remaining gaps
+
+- Lenovo WMI instance access was denied on this PC without admin. Only read-only sensor paths are implemented. Charge caps, rapid charging, firmware power/fan controls, GPU MUX and keyboard lighting still need supported hardware interfaces. Energy saver is a Windows setting, independent of charging.
+- Logitech polling and DPI do not cover onboard profiles, button maps, macros, EQ or RGB. The older Raw Accel driver readback failed with a newer loaded driver. Recheck after a restart. Other vendors require individual hardware tests.
+- Per-app graphics and optional driver installation open Windows settings. No universal driver deployment or automatic route repairs. Do not infer that a failed ping means a connection is down.
+- Keep actual microphone checks, radio switching, device removal, hardware changes and third-party launcher sessions opt-in. Multi-vendor, anti-cheat and live game tests, signing, beta distribution and a public download remain outstanding.
+
+The 15 presets include Battery Saver, Meetings, Local AI, Presenting and Photo Editing. Added custom mode creation and removal with tests. Battery Saver temporarily sets the Windows DC threshold on supported laptops. Check actual unplugged behavior and restoration before release.
+
+1.22.1 adds brightness and media controls. Project budget is zero. Keep builds and tests local. Do not buy subscriptions, signing or hosting. The display and player were queried read-only. Live playback and physical brightness writes remain unverified.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

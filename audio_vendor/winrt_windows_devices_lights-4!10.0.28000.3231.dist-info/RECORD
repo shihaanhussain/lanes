@@ -1,0 +1,11 @@
+winrt/windows/devices/lights/__init__.py,sha256=tlI4wl48iOhUuOSxFo3ClW1OlFuywBAClF-lSF1iZFo,320
+winrt/windows/devices/lights/__init__.pyi,sha256=4ne5Sb2RScHjOGSJLTqzfFxnqSzrFHQ2TIUPf5cSNmo,13996
+winrt/windows/devices/lights/__pycache__/__init__.cpython-314.pyc,,
+winrt/windows/devices/lights/_table.pywinrt,sha256=ylxGHkln8yLABULNqIPb01AMKGkw_puZuVfJRmxI-fk,20344
+winrt/windows/devices/lights/py.typed,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0
+winrt_windows_devices_lights-4!10.0.28000.3231.dist-info/INSTALLER,sha256=zuuue4knoyJ-UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg,4
+winrt_windows_devices_lights-4!10.0.28000.3231.dist-info/METADATA,sha256=iABn2F6RPmQgiqRrDK6kFr0okhtbRHuE06Pu-Ix0FIU,2164
+winrt_windows_devices_lights-4!10.0.28000.3231.dist-info/RECORD,,
+winrt_windows_devices_lights-4!10.0.28000.3231.dist-info/REQUESTED,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0
+winrt_windows_devices_lights-4!10.0.28000.3231.dist-info/WHEEL,sha256=2iZrJkDIkeDh0k9SikKMqFuRP-ua6mb4Ir1AsER4BEw,87
+winrt_windows_devices_lights-4!10.0.28000.3231.dist-info/licenses/LICENSE,sha256=dyVKOMqPV0fimbzMhqN3zpg6K6Y2OlekwrdfiZTBm8M,1225

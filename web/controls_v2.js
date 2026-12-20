@@ -1,0 +1,479 @@
+"use strict";
+/* 1.41–1.46 UI controls wired cleanly onto window.pywebview.api without disturbing existing modules. */
+const ControlsV2 = (() => {
+  const byId = id => document.getElementById(id);
+  const msg = (id, text) => { const el = byId(id); if (el) el.textContent = text; };
+  const errText = e => (e && e.message) ? e.message : String(e || "Request failed.");
+  const call = async (fn, ...args) => {
+    const a = window.pywebview && window.pywebview.api;
+    if (!a || typeof a[fn] !== "function") throw new Error("Lanes API unavailable.");
+    return await a[fn](...args);
+  };
+
+  let driverBase = null;
+  let lastOnboard = null;
+
+  // --- 1.41 Hardware controls -----------------------------------------------
+  async function loadHardware() {
+    try {
+      const s = await call("hardware_summary");
+      const ch = s.charge || {};
+      const chStatus = byId("hw-charge-status");
+      if (chStatus) {
+        chStatus.textContent = ch.supported
+          ? `Mode: ${ch.mode} (Conservation ${ch.conservation ? "on" : "off"} · Rapid ${ch.rapid ? "on" : "off"})`
+          : "Firmware charge controls unavailable on this PC.";
+      }
+      for (const id of ["hw-charge-normal", "hw-charge-cons", "hw-charge-rapid"]) {
+        const b = byId(id); if (b) b.disabled = !ch.supported;
+      }
+      const chUndo = byId("hw-charge-undo"); if (chUndo) chUndo.hidden = !ch.undo;
+
+      const gs = s.gpu_switch || {};
+      msg("hw-gpu-sw-status", gs.supported
+        ? `iGPU: ${gs.igpu_label || "—"} · G-Sync MUX: ${gs.gsync === null ? "—" : (gs.gsync ? "On" : "Off")}`
+        : "Firmware GPU switching requires elevated Legion controls or supported hardware.");
+
+      const gf = s.gpu_fan || {};
+      msg("hw-gpufan-status", gf.supported
+        ? `${gf.fans} desktop GPU fan(s) · current ${gf.speed ?? "—"}%`
+        : (gf.reason || "Desktop GPU fan control unavailable."));
+      const gfBtn = byId("hw-gpufan-apply"); if (gfBtn) gfBtn.disabled = !gf.supported;
+      const gfUndo = byId("hw-gpufan-undo"); if (gfUndo) gfUndo.hidden = !gf.undo;
+    } catch (e) {
+      msg("hw-charge-status", errText(e));
+    }
+  }
+
+  async function setCharge(mode, undo = false) {
+    try {
+      await call("charge_mode", undo ? null : mode, undo);
+      await loadHardware();
+    } catch (e) {
+      msg("hw-charge-status", errText(e));
+    }
+  }
+
+  async function applyDesktopFan(undo = false) {
+    try {
+      const pct = undo ? null : parseInt(byId("hw-gpufan-pct")?.value || "60", 10);
+      await call("desktop_gpu_fan", pct, undo);
+      await loadHardware();
+    } catch (e) {
+      msg("hw-gpufan-status", errText(e));
+    }
+  }
+
+  async function applyFirmwareFan(undo = false) {
+    try {
+      let pts = null;
+      if (!undo) {
+        const inputs = [...document.querySelectorAll("#fan-values input")].map(i => parseInt(i.value, 10));
+        pts = [];
+        for (let i = 0; i < inputs.length; i += 2) pts.push([inputs[i], inputs[i + 1]]);
+      }
+      const r = await call("apply_fan_curve", pts, undo);
+      msg("curve-note", undo ? "Restored previous firmware fan curve." : `Applied ${r.temps.length}-point firmware curve.`);
+      const u = byId("curve-fw-undo"); if (u) u.hidden = !r.undo;
+    } catch (e) {
+      msg("curve-note", errText(e));
+    }
+  }
+
+  // --- 1.42 Mouse & keyboard programming ------------------------------------
+  async function loadMouseButtons() {
+    try {
+      const r = await call("mouse_buttons");
+      const box = byId("remap-list");
+      if (!box) return;
+      box.replaceChildren();
+      if (!r.supported || !r.buttons.length) {
+        box.textContent = "No HID++ remappable mouse buttons reported.";
+        return;
+      }
+      for (const b of r.buttons) {
+        const row = document.createElement("div");
+        row.className = "toolrow";
+        const lbl = document.createElement("span");
+        lbl.className = "small";
+        lbl.textContent = `${b.label} → ${b.remap_label}${b.protected ? " (protected)" : ""}`;
+        row.append(lbl);
+        if (b.remappable) {
+          const sel = document.createElement("select");
+          sel.className = "field";
+          for (const [cid, name] of [[b.cid, b.label + " (default)"], [0x0052, "Middle Click"], [0x0053, "Back"], [0x0056, "Forward"], [0x00D7, "DPI Switch"], [0x00FD, "DPI Cycle"]]) {
+            const opt = document.createElement("option");
+            opt.value = String(cid); opt.textContent = name;
+            if (cid === b.remap) opt.selected = true;
+            sel.append(opt);
+          }
+          const btn = document.createElement("button");
+          btn.className = "btn sm"; btn.textContent = "Apply";
+          btn.onclick = async () => {
+            try {
+              await call("mouse_buttons", b.cid, parseInt(sel.value, 10), false);
+              await loadMouseButtons();
+            } catch (e) { msg("remap-status", errText(e)); }
+          };
+          row.append(sel, btn);
+        }
+        box.append(row);
+      }
+      msg("remap-status", `${r.buttons.length} button(s) read.`);
+    } catch (e) {
+      msg("remap-status", errText(e));
+    }
+  }
+
+  async function writeOnboardSlot(restore = false) {
+    try {
+      const info = await call("onboard_profiles");
+      lastOnboard = info && info.profile ? info.profile : lastOnboard;
+      if (!lastOnboard) throw new Error("Read onboard profiles first.");
+      if (restore) {
+        const r = await call("mouse_restore_slot", lastOnboard);
+        msg("backup-result", `Restored onboard slot ${r.slot} from backup.`);
+        return;
+      }
+      const slot = parseInt(byId("onboard-slot")?.value || "1", 10);
+      const dpi = parseInt(byId("onboard-write-dpi")?.value || "1600", 10);
+      const hz = parseInt(byId("onboard-write-hz")?.value || "1000", 10);
+      const r = await call("mouse_write_slot", slot, lastOnboard, [dpi], 0, hz);
+      msg("backup-result", `Wrote slot ${r.slot} (${dpi} DPI, ${hz} Hz). Backup saved: ${r.backup}`);
+    } catch (e) {
+      msg("backup-result", errText(e));
+    }
+  }
+
+  async function refreshMacros() {
+    try {
+      const data = await call("lanes_macros");
+      const box = byId("macro-list");
+      if (!box) return;
+      const keys = Object.keys(data);
+      box.textContent = keys.length ? "Saved macros: " + keys.join(", ") : "No saved macros yet.";
+    } catch (e) {
+      msg("macro-list", errText(e));
+    }
+  }
+
+  async function saveMacro() {
+    try {
+      const name = (byId("macro-name")?.value || "").trim();
+      const act = byId("macro-action")?.value || "show";
+      const delay = parseInt(byId("macro-delay")?.value || "100", 10);
+      await call("lanes_macros", name, [{ kind: "action", action: act }, { kind: "delay", ms: delay }], false);
+      msg("macro-status", `Saved macro "${name}". Paused automatically during protected games.`);
+      await refreshMacros();
+    } catch (e) {
+      msg("macro-status", errText(e));
+    }
+  }
+
+  // --- 1.43 System-wide audio DSP -------------------------------------------
+  async function loadAudioDSP() {
+    try {
+      const s = await call("audio_dsp_status");
+      const encoders = (s.windows_spatial || []).map(x => x.name).join(", ") || "None detected";
+      msg("dsp-status", s.apo_installed
+        ? `Equalizer APO found (${s.config_dir}) · Playback include: ${s.playback_attached ? "attached" : "detached"} · Capture include: ${s.capture_attached ? "attached" : "detached"} · Windows Spatial: ${encoders}`
+        : `Equalizer APO not installed. Windows Spatial encoders: ${encoders}.`);
+      const sp = byId("dsp-spatial"); if (sp && s.active_spatial) sp.value = s.active_spatial;
+      const mc = byId("dsp-mic-mode"); if (mc && s.active_mic) mc.value = s.active_mic;
+    } catch (e) {
+      msg("dsp-status", errText(e));
+    }
+  }
+
+  async function toggleDSPInclude(kind, enable) {
+    try {
+      await call("audio_dsp_attach", kind, enable);
+      await loadAudioDSP();
+    } catch (e) {
+      msg("dsp-status", errText(e));
+    }
+  }
+
+  async function applyPlaybackDSP() {
+    try {
+      const gains = [...document.querySelectorAll("#eq-bands input")].map(i => Number(i.value || 0));
+      const mix = byId("eq-mix")?.value || "stereo";
+      const spatial = byId("dsp-spatial")?.value || "off";
+      const r = await call("audio_dsp_playback", gains, mix, spatial);
+      msg("dsp-status", `Applied playback DSP (${r.spatial}, ${r.mix}) to ${r.path}`);
+    } catch (e) {
+      msg("dsp-status", errText(e));
+    }
+  }
+
+  async function applyCaptureDSP() {
+    try {
+      const mode = byId("dsp-mic-mode")?.value || "off";
+      const preamp = Number(byId("dsp-mic-preamp")?.value || 0);
+      const r = await call("audio_dsp_capture", mode, preamp);
+      msg("dsp-status", `Applied microphone DSP (${r.mode}, ${r.preamp_db} dB) to ${r.path}`);
+    } catch (e) {
+      msg("dsp-status", errText(e));
+    }
+  }
+
+  // --- 1.44 GPU multi-vendor, per-game tuning & driver verification ---------
+  async function loadGPUVendors() {
+    try {
+      const o = await call("gpu_vendors_overview");
+      const amd = o.amd?.available ? `AMD ADL ready (${o.amd.adapters.length})` : "AMD ADL unavailable";
+      const intel = o.intel?.available ? `Intel IGCL ready (${o.intel.adapters.length})` : "Intel IGCL unavailable";
+      msg("gpu-vendor-status", `${o.adapters.length} adapter(s) · ${amd} · ${intel}`);
+    } catch (e) {
+      msg("gpu-vendor-status", errText(e));
+    }
+  }
+
+  async function applyNvidiaTune(setting, undo = false) {
+    try {
+      const prog = byId("gpu-program")?.dataset?.path || byId("gpu-program")?.textContent || "";
+      if (!prog || !prog.toLowerCase().endsWith(".exe")) throw new Error("Choose a game executable first.");
+      const val = undo ? null : parseInt(byId("nv-tune-" + setting)?.value || "0", 10);
+      const r = await call("nvidia_game_tune", prog, setting, val, undo);
+      msg("nv-tune-status", `Updated ${r.profile}: ${setting} = ${r.values[setting] ?? "default"}`);
+    } catch (e) {
+      msg("nv-tune-status", errText(e));
+    }
+  }
+
+  async function captureDriverBase() {
+    try {
+      driverBase = await call("driver_baseline");
+      msg("driver-verify-status", `Captured baseline for ${driverBase.length} GPU(s): ` +
+        driverBase.map(d => `${d.name} (${d.version})`).join(" · "));
+      const vb = byId("driver-verify-check"); if (vb) vb.disabled = false;
+    } catch (e) {
+      msg("driver-verify-status", errText(e));
+    }
+  }
+
+  async function verifyDriverUpdate() {
+    try {
+      const r = await call("driver_verify", driverBase);
+      msg("driver-verify-status", r.verified
+        ? "Driver update verified healthy and version advanced."
+        : (r.healthy ? "Adapters healthy, no version change detected yet." : "Warning: adapter reported a PnP error."));
+    } catch (e) {
+      msg("driver-verify-status", errText(e));
+    }
+  }
+
+  // --- 1.45 Native Windows tray controls & orphan service cleanup -----------
+  async function loadNativeTray() {
+    try {
+      const st = await call("native_tray_state");
+      const pm = st.power_mode || {};
+      const pmSel = byId("q-power-mode");
+      if (pmSel && pm.current) { pmSel.value = pm.current; pmSel.disabled = !pm.supported; }
+      const pmApply = byId("q-power-apply"); if (pmApply) pmApply.disabled = !pm.supported;
+      const pmUndo = byId("q-power-undo"); if (pmUndo) pmUndo.hidden = !pm.undo;
+
+      const th = st.theme || {};
+      const thBtn = byId("q-theme-toggle");
+      if (thBtn) {
+        thBtn.textContent = th.current === "dark" ? "Switch Windows to Light" : "Switch Windows to Dark";
+        thBtn.dataset.next = th.current === "dark" ? "light" : "dark";
+        thBtn.disabled = false;
+      }
+      const thUndo = byId("q-theme-undo"); if (thUndo) thUndo.hidden = !th.undo;
+
+      const rr = st.refresh_rate || {};
+      const rrSel = byId("q-hz-select");
+      if (rrSel) {
+        rrSel.replaceChildren();
+        for (const hz of (rr.rates || [])) {
+          const o = document.createElement("option");
+          o.value = String(hz); o.textContent = `${hz} Hz`;
+          if (hz === rr.current) o.selected = true;
+          rrSel.append(o);
+        }
+        rrSel.disabled = !rr.supported;
+      }
+      const rrApply = byId("q-hz-apply"); if (rrApply) rrApply.disabled = !rr.supported;
+      const rrUndo = byId("q-hz-undo"); if (rrUndo) rrUndo.hidden = !rr.undo;
+
+      const dnd = st.dnd || {};
+      const dndBtn = byId("q-dnd-toggle");
+      if (dndBtn) {
+        dndBtn.textContent = dnd.enabled ? "Turn Do Not Disturb off" : "Turn Do Not Disturb on";
+        dndBtn.dataset.next = dnd.enabled ? "0" : "1";
+        dndBtn.disabled = !dnd.supported;
+      }
+      msg("q-native-status", `Power: ${pm.current || "—"} · Theme: ${th.current || "—"} · Display: ${rr.current || "—"} Hz`);
+    } catch (e) {
+      msg("q-native-status", errText(e));
+    }
+  }
+
+  async function scanOrphanServices() {
+    try {
+      const rows = await call("orphan_services");
+      const box = byId("svc-list");
+      if (!box) return;
+      box.replaceChildren();
+      const entries = Object.entries(rows || {});
+      if (!entries.length) {
+        box.textContent = "No eligible stopped orphan services found.";
+        return;
+      }
+      for (const [tok, row] of entries) {
+        const div = document.createElement("div");
+        div.className = "toolrow";
+        const span = document.createElement("span");
+        span.textContent = `${row.display || row.name} (${row.name}) — missing ${row.exe}`;
+        const btn = document.createElement("button");
+        btn.className = "btn sm"; btn.textContent = "Back up & remove";
+        btn.onclick = async () => {
+          try {
+            const res = await call("orphan_services", tok);
+            msg("svc-backup", `Removed ${res.removed}. Registry backup: ${res.backup}`);
+            await scanOrphanServices();
+          } catch (e) { msg("svc-backup", errText(e)); }
+        };
+        div.append(span, btn);
+        box.append(div);
+      }
+    } catch (e) {
+      msg("svc-backup", errText(e));
+    }
+  }
+
+  // --- 1.46 AI provider verification & VRAM manager -------------------------
+  async function loadAIProviders() {
+    try {
+      const p = await call("ai_providers", true);
+      const o = p.ollama?.online ? `Ollama online (${p.ollama.models.length} models, ${p.ollama.vram_gb} GB VRAM)` : "Ollama offline";
+      const l = p.lmstudio?.online ? `LM Studio online (${p.lmstudio.models.length} models)` : "LM Studio offline";
+      const clis = (p.tools || []).filter(t => t.exe).map(t => t.label).join(", ") || "None found";
+      msg("ai-provider-status", `${o} · ${l} · Detected: ${clis}`);
+    } catch (e) {
+      msg("ai-provider-status", errText(e));
+    }
+  }
+
+  async function loadAIVRAM() {
+    try {
+      const b = await call("ai_vram_budget");
+      const lines = (b.adapters || []).map(a =>
+        `${a.name}: ${a.usable_gb ?? "—"} GB usable / ${a.total_gb} GB total (load ${a.load_pct ?? "—"}%)`
+      );
+      msg("ai-vram-status", lines.join(" · ") || "No GPU VRAM telemetry available.");
+      const box = byId("ai-loaded-list");
+      if (box) {
+        box.replaceChildren();
+        for (const m of (b.ollama_loaded || [])) {
+          const row = document.createElement("div");
+          row.className = "toolrow";
+          const lbl = document.createElement("span");
+          lbl.textContent = `${m.name} (${m.vram_gb} GB VRAM)`;
+          const btn = document.createElement("button");
+          btn.className = "btn sm"; btn.textContent = "Unload from VRAM";
+          btn.onclick = async () => {
+            try {
+              const r = await call("ai_unload_ollama", m.name);
+              msg("ai-vram-status", r.unloaded ? `Unloaded ${r.model}.` : `Unload requested for ${r.model}.`);
+              await loadAIVRAM();
+            } catch (e) { msg("ai-vram-status", errText(e)); }
+          };
+          row.append(lbl, btn);
+          box.append(row);
+        }
+      }
+    } catch (e) {
+      msg("ai-vram-status", errText(e));
+    }
+  }
+
+  async function recommendGGUF() {
+    try {
+      const gb = parseFloat(byId("ai-rec-gb")?.value || "6");
+      const layers = parseInt(byId("ai-rec-layers")?.value || "32", 10);
+      const r = await call("ai_recommend_gguf", gb, layers, null, 1.5);
+      msg("ai-rec-result", `${r.placement.toUpperCase()} (${r.gpu_layers} GPU layers) — ${r.reason}`);
+    } catch (e) {
+      msg("ai-rec-result", errText(e));
+    }
+  }
+
+  function wire() {
+    const on = (id, fn) => { const el = byId(id); if (el) el.onclick = fn; };
+    on("hw-refresh", loadHardware);
+    on("hw-charge-normal", () => setCharge("normal"));
+    on("hw-charge-cons", () => setCharge("conservation"));
+    on("hw-charge-rapid", () => setCharge("rapid"));
+    on("hw-charge-undo", () => setCharge(null, true));
+    on("hw-gpufan-apply", () => applyDesktopFan(false));
+    on("hw-gpufan-undo", () => applyDesktopFan(true));
+    on("curve-fw-apply", () => applyFirmwareFan(false));
+    on("curve-fw-undo", () => applyFirmwareFan(true));
+
+    on("onboard-write", () => writeOnboardSlot(false));
+    on("onboard-restore", () => writeOnboardSlot(true));
+    on("remap-read", loadMouseButtons);
+    on("macro-save", saveMacro);
+
+    on("dsp-refresh", loadAudioDSP);
+    on("dsp-attach-play", () => toggleDSPInclude("playback", true));
+    on("dsp-detach-play", () => toggleDSPInclude("playback", false));
+    on("dsp-apply-play", applyPlaybackDSP);
+    on("dsp-attach-cap", () => toggleDSPInclude("capture", true));
+    on("dsp-apply-cap", applyCaptureDSP);
+
+    on("gpu-vendor-read", loadGPUVendors);
+    on("nv-tune-apply", () => applyNvidiaTune("low_latency", false));
+    on("nv-tune-power-apply", () => applyNvidiaTune("power_mode", false));
+    on("driver-verify-base", captureDriverBase);
+    on("driver-verify-check", verifyDriverUpdate);
+
+    on("q-native-refresh", loadNativeTray);
+    on("q-power-apply", async () => {
+      try { await call("native_power_mode", byId("q-power-mode").value, false); await loadNativeTray(); }
+      catch (e) { msg("q-native-status", errText(e)); }
+    });
+    on("q-power-undo", async () => {
+      try { await call("native_power_mode", null, true); await loadNativeTray(); }
+      catch (e) { msg("q-native-status", errText(e)); }
+    });
+    on("q-theme-toggle", async () => {
+      try { await call("native_theme", byId("q-theme-toggle").dataset.next, false); await loadNativeTray(); }
+      catch (e) { msg("q-native-status", errText(e)); }
+    });
+    on("q-theme-undo", async () => {
+      try { await call("native_theme", null, true); await loadNativeTray(); }
+      catch (e) { msg("q-native-status", errText(e)); }
+    });
+    on("q-hz-apply", async () => {
+      try { await call("native_refresh_rate", parseInt(byId("q-hz-select").value, 10), false); await loadNativeTray(); }
+      catch (e) { msg("q-native-status", errText(e)); }
+    });
+    on("q-hz-undo", async () => {
+      try { await call("native_refresh_rate", null, true); await loadNativeTray(); }
+      catch (e) { msg("q-native-status", errText(e)); }
+    });
+    on("q-dnd-toggle", async () => {
+      try { await call("native_dnd", byId("q-dnd-toggle").dataset.next === "1"); await loadNativeTray(); }
+      catch (e) { msg("q-native-status", errText(e)); }
+    });
+
+    on("svc-scan", scanOrphanServices);
+    on("ai-provider-check", loadAIProviders);
+    on("ai-vram-refresh", loadAIVRAM);
+    on("ai-rec-run", recommendGGUF);
+
+    const qBtn = byId("quick-button");
+    if (qBtn) qBtn.addEventListener("click", () => setTimeout(loadNativeTray, 150));
+  }
+
+  document.addEventListener("DOMContentLoaded", wire);
+  window.addEventListener("pywebviewready", () => {
+    wire();
+    refreshMacros();
+  });
+
+  return { loadHardware, loadAudioDSP, loadGPUVendors, loadNativeTray, loadAIProviders, loadAIVRAM };
+})();

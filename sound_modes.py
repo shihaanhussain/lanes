@@ -1,0 +1,314 @@
+"""Per-mode routing and output volume. No capture stream or microphone samples are saved."""
+import threading, time
+from contextlib import contextmanager
+import store
+from pathlib import Path
+import sys
+if not getattr(sys,"frozen",False):
+    vendor=Path(__file__).resolve().parent/"audio_vendor"
+    if vendor.is_dir():
+        sys.path.append(str(vendor))
+
+_LOCK = threading.RLock()
+
+@contextmanager
+def audio():
+    import comtypes
+    comtypes.CoInitialize()
+    try:
+        from pycaw.utils import AudioUtilities
+        yield AudioUtilities
+    finally:
+        comtypes.CoUninitialize()
+
+
+def devices(A):
+    out = []
+    for kind in (0, 1):
+        for d in A.GetAllDevices(data_flow=kind, device_state=1):
+            out.append(dict(id=d.id, name=d.FriendlyName or "Audio device", kind=kind))
+    return out
+
+
+def default(A, kind, role):
+    return A.GetDeviceEnumerator().GetDefaultAudioEndpoint(kind, role).GetId()
+
+
+def status():
+    from _ctypes import COMError
+    with audio() as A:
+        ds = devices(A)
+        result = {"undo": bool(store.get("audio_manual")), "devices": ds, "profiles":store.get("sound_profiles",{}), "pending":bool(store.get("sound_restore"))}
+        for kind, key in enumerate(("output","input")):
+            try:
+                result[key] = default(A,kind,1)
+            except (OSError,COMError):
+                result[key] = None
+        if result.get("output"):
+            result["volume"] = round(A.GetSpeakers().volume_percent)
+            result["mute"]=bool(A.GetSpeakers().EndpointVolume.GetMute())
+        if result.get("input"):
+            d=A.CreateDevice(A.GetMicrophone())
+            result["mic_mute"]=bool(d.EndpointVolume.GetMute())
+            result["gain"]=round(d.volume_percent)
+        return result
+
+
+def peak():
+    from pycaw.pycaw import IAudioMeterInformation
+    import comtypes
+    with audio() as A:
+        mic = A.GetMicrophone()
+        meter = mic.Activate(IAudioMeterInformation._iid_,comtypes.CLSCTX_ALL,None).QueryInterface(IAudioMeterInformation)
+        value = 0
+        for _ in range(60):
+            value = max(value,meter.GetPeakValue())
+            time.sleep(.05)
+        return round(value*100,1)
+
+
+def save(mode, output, mic, volume, gain=None, calls=False, ceiling=None):
+    import lanes
+    if mode not in lanes.profiles():
+        raise ValueError("Unknown mode")
+    for level in (volume,gain,ceiling):
+        if level is not None and (type(level) is not int or not 0 <= level <= 100):
+            raise ValueError("Choose a level between 0 and 100.")
+    if type(calls) is not bool or (calls and not (output or mic)):
+        raise ValueError("Choose a playback device or microphone for calls.")
+    if gain is not None and not mic:
+        raise ValueError("Choose a specific microphone before saving its gain.")
+    with _LOCK, audio() as A:
+        available = {(d["kind"],d["id"]) for d in devices(A)}
+        for kind, key in enumerate((output, mic)):
+            if key and (kind,key) not in available:
+                raise ValueError("The selected audio device disconnected.")
+        profiles = store.get("sound_profiles",{})
+        if output or mic or volume is not None or ceiling is not None:
+            profiles[mode] = dict(output=output,input=mic,volume=volume,gain=gain,calls=calls,ceiling=ceiling)
+        else:
+            profiles.pop(mode,None)
+        store.put("sound_profiles",profiles)
+
+
+def read(A, key):
+    if key.startswith("session:"):
+        control=session_volume(A,key)
+        return round(control.GetMasterVolume()*100) if control is not None else None
+    if key.startswith("mute:"):
+        return bool(A.CreateDevice(A.GetDeviceEnumerator().GetDevice(key[5:])).EndpointVolume.GetMute())
+    if key.startswith("volume:"):
+        endpoint = A.GetDeviceEnumerator().GetDevice(key[7:])
+        return round(A.CreateDevice(endpoint).volume_percent)
+    return default(A,*map(int,key.split(":")))
+
+
+def write(A, key, value):
+    if key.startswith("session:"):
+        control=session_volume(A,key)
+        if control is None:
+            return
+        control.SetMasterVolume(value/100,None)
+    elif key.startswith("mute:"):
+        A.CreateDevice(A.GetDeviceEnumerator().GetDevice(key[5:])).EndpointVolume.SetMute(int(value),None)
+    elif key.startswith("volume:"):
+        A.CreateDevice(A.GetDeviceEnumerator().GetDevice(key[7:])).volume_percent = value
+    else:
+        from pycaw.constants import ERole
+        try:
+            A.SetDefaultDevice(value,roles=[ERole(int(key.split(":")[1]))])
+        except (OSError,TypeError):
+            if read(A,key) != value:
+                raise
+    if read(A,key) != value:
+        raise RuntimeError("Windows could not confirm the audio change.")
+
+
+def restore(A, slot="sound_restore"):
+    changes = store.get(slot,[])
+    pending = []
+    for key, before, target in reversed(changes):
+        try:
+            # A manual adjustment made during a mode takes precedence.
+            if read(A,key) == target:
+                write(A,key,before)
+        except Exception:
+            pending.insert(0,[key,before,target])
+    store.put(slot,pending)
+    if pending:
+        raise RuntimeError("Reconnect the previous audio device and retry restoring audio.")
+
+
+_seen=set()
+_tracking=None
+
+def sync_sessions():
+    import lanes
+    with _LOCK:
+        if _tracking and _tracking==lanes.ON_MODE[0]:
+            with audio() as A:
+                mix(A,_tracking,_seen)
+
+def switch(old,new):
+    global _tracking
+    import lanes
+    with _LOCK:
+        if lanes.ON_MODE[0] != new:
+            return
+        _tracking=None
+        _seen.clear()
+        cfg = store.get("sound_profiles",{}).get(new)
+        app_levels=store.get("app_levels",{}).get(new)
+        if not cfg and not app_levels and not store.get("sound_restore"):
+            return
+        with audio() as A:
+            restore(A)
+            if cfg:
+                apply(A,cfg,"sound_restore")
+            if app_levels or (cfg and cfg.get("ceiling") is not None):
+                try:
+                    mix(A,new,_seen)
+                    _tracking=new
+                except Exception:
+                    restore(A)
+                    raise
+
+
+def manual(cfg):
+    with _LOCK, audio() as A:
+        if cfg.get("undo"):
+            return restore(A,"audio_manual")
+        for key in ("volume","gain"):
+            v=cfg.get(key)
+            if v is not None and (type(v) is not int or not 0<=v<=100):
+                raise ValueError("Select a volume from 0 to 100.")
+        apply(A,{"input":"","output":"","volume":None,**cfg},"audio_manual")
+
+
+def apply(A,cfg,slot):
+    available = {(d["kind"],d["id"]) for d in devices(A)}
+    targets = []
+    for kind, device in enumerate((cfg["output"], cfg["input"])):
+        if device:
+            if (kind,device) not in available:
+                raise ValueError("Audio device unavailable")
+            targets.extend((f"{kind}:{r}",device) for r in ((0,1,2) if cfg.get("calls") else (0,1)))
+    if cfg["volume"] is not None:
+        targets.append(("volume:"+(cfg["output"] or default(A,0,1)),cfg["volume"]))
+    for field,kind in (("mute",0),("mic_mute",1)):
+        if type(cfg.get(field)) is bool:
+            device=cfg.get("input" if kind else "output") or default(A,kind,1)
+            targets.append(("mute:"+device,cfg[field]))
+    if cfg.get("gain") is not None:
+        targets.insert(0,("volume:"+(cfg.get("input") or default(A,1,1)),cfg["gain"]))
+    # Read every role before changing any. Windows may link console and multimedia.
+    original = [(key,read(A,key),value) for key,value in targets]
+    log = []
+    try:
+        for key,before,value in original:
+            if before != value:
+                log.append([key,before,value])
+                store.put(slot,log)
+                write(A,key,value)
+    except Exception:
+        if log:
+            restore(A,slot)
+        raise
+
+
+def sessions(A):
+    """Enumerate user audio sessions on the selected Windows output only."""
+    from hashlib import sha256
+    import lanes, psutil
+    for s in A.GetAllSessions():
+        try:
+            p=s.Process
+            if p is None:
+                continue
+            name=p.name().lower()
+            if name.startswith(lanes.ANTICHEAT) or name in {"system","audiodg.exe","svchost.exe"}:
+                continue
+            key=sha256(s.InstanceIdentifier.encode("utf8")).hexdigest()
+            yield key,name,s.SimpleAudioVolume
+        except (psutil.Error, OSError, AttributeError):
+            continue
+
+
+def session_levels():
+    with _LOCK, audio() as A:
+        current={}
+        for _,name,v in sessions(A):
+            current[name]=round(v.GetMasterVolume()*100)
+        return {"current":current,"saved":store.get("app_levels",{})}
+
+
+def save_level(mode,name,level):
+    import lanes
+    if mode not in lanes.profiles():
+        raise ValueError("Unknown mode.")
+    with _LOCK:
+        profiles=store.get("app_levels",{})
+        d=profiles.setdefault(mode,{})
+        if level is None:
+            d.pop(name,None)
+        elif type(level) is int and 0<=level<=100 and name in session_levels()["current"]:
+            d[name]=level
+        else:
+            raise ValueError("Choose a running audio app and a volume from 0 to 100.")
+        store.put("app_levels",profiles)
+
+
+def session_volume(A,key):
+    target=key.split(":",1)[1]
+    return next((v for token,_,v in sessions(A) if token==target),None)
+
+
+def mix(A,mode,seen=None):
+    levels=store.get("app_levels",{}).get(mode,{})
+    ceiling=store.get("sound_profiles",{}).get(mode,{}).get("ceiling")
+    if type(ceiling) is not int or not 0<=ceiling<=100:
+        ceiling=None
+    if not levels and ceiling is None:
+        return
+    log=store.get("sound_restore",[])
+    for token,name,control in sessions(A):
+        explicit=name in levels
+        value=levels[name] if explicit else ceiling
+        if type(value) is not int or not 0<=value<=100:
+            continue
+        if seen is not None:
+            if token in seen:
+                continue
+            seen.add(token)
+        before=round(control.GetMasterVolume()*100)
+        if value==before or (not explicit and before<value):
+            continue
+        log.append(["session:"+token,before,value])
+        store.put("sound_restore",log)
+        control.SetMasterVolume(value/100,None)
+        if round(control.GetMasterVolume()*100)!=value:
+            raise RuntimeError("App volume not confirmed.")
+
+def quick_sessions(key=None,before=None,target=None):
+    """Change one identified session only. Volume rules remain untouched."""
+    with _LOCK,audio() as A:
+        result=[]
+        found=False
+        for token,name,v in sessions(A):
+            try:
+                level=round(v.GetMasterVolume()*100)
+                mute=bool(v.GetMute())
+            except (OSError,AttributeError):
+                continue
+            if token==key:
+                if type(before)!=int or before!=level or type(target)!=int or not 0<=target<=100:
+                    raise ValueError("Volume changed. Refresh the mixer.")
+                v.SetMasterVolume(target/100,None)
+                level=round(v.GetMasterVolume()*100)
+                if level!=target:
+                    raise RuntimeError("Volume change could not be confirmed.")
+                found=True
+            result.append(dict(key=token,name=name,volume=level,muted=mute))
+        if key is not None and not found:
+            raise ValueError("Session closed. Refresh the mixer.")
+        return sorted(result,key=lambda r:r["name"])

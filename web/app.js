@@ -1,0 +1,3328 @@
+// Lanes front end. Polls api.state() once a second; buttons call the other Api methods in lanes_app.pyw.
+// Motion has a job only: tab content enters, the segmented thumb slides, sparklines and the curve morph,
+// new rows flash once. Numbers are final on arrival (no count-up). Reduced motion turns it all off (style.css).
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const icon = id => `<svg class="i"><use href="#${id}"/></svg>`;
+let api = null, S = null, picked = null, tab = "overview";
+const HIST = { cpu: [], gpu: [], ram: [], fps: [] }, HMAX = 60;
+
+// ---------- small UI helpers ----------
+function toast(msg, ms = 3200) {
+  const t = document.createElement("div");
+  t.className = "toast"; t.textContent = msg;
+  $("#toasts").append(t);
+  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 260); }, ms);
+}
+function modal({ title, body = "", fields = [], ok = "OK", cancel = "Cancel", danger = false }) {
+  return new Promise(res => {
+    const bg = document.createElement("div");
+    bg.className = "modal-bg";
+    bg.innerHTML = `<div class="modal" role="dialog"><h3>${esc(title)}</h3>${body ? `<p>${esc(body)}</p>` : ""}
+      ${fields.map((f, i) => `<label class="lbl" style="margin-bottom:10px">${esc(f.label)}
+        ${f.type === "check" ? `<span style="display:flex;gap:8px;align-items:center;color:var(--ink)"><label class="switch"><input type="checkbox" data-f="${i}" ${f.value ? "checked" : ""}><span></span></label>${esc(f.hint || "")}</span>`
+        : `<span style="display:flex;gap:6px"><input class="field" data-f="${i}" value="${esc(f.value || "")}" placeholder="${esc(f.placeholder || "")}">
+           ${f.browse ? `<button class="btn sm" data-browse="${i}">Browse…</button>` : ""}</span>`}</label>`).join("")}
+      <div class="acts">${cancel ? `<button class="btn ghost" data-x>${esc(cancel)}</button>` : ""}
+        <button class="btn ${danger ? "danger" : "primary"}" data-ok>${esc(ok)}</button></div></div>`;
+    const close = v => { bg.remove(); document.removeEventListener("keydown", key); res(v); };
+    const vals = () => fields.map((f, i) => { const el = $(`[data-f="${i}"]`, bg); return f.type === "check" ? el.checked : el.value; });
+    // Enter confirms only from a text box. On a button the browser presses that button, so Enter on Cancel cancels.
+    const key = e => {
+      if (e.key === "Escape") close(null);
+      else if (e.key === "Enter" && !danger && e.target.matches && e.target.matches("input.field")) close(vals());
+    };
+    document.addEventListener("keydown", key);
+    bg.addEventListener("click", async e => {
+      if (e.target === bg || e.target.closest("[data-x]")) close(null);
+      else if (e.target.closest("[data-ok]")) close(vals());
+      const b = e.target.closest("[data-browse]");
+      if (b) { const v = await fields[+b.dataset.browse].browse(); if (v) $(`[data-f="${b.dataset.browse}"]`, bg).value = v; }
+    });
+    document.body.append(bg);
+    // a destructive box starts on Cancel: a stray Enter or Space must not delete or end anything
+    ((danger && $("[data-x]", bg)) || $("input.field", bg) || $("[data-ok]", bg)).focus();
+  });
+}
+function seg(el, value, onPick) {
+  const thumb = $(".thumb", el) || el.insertAdjacentElement("afterbegin", Object.assign(document.createElement("span"), { className: "thumb" }));
+  const place = () => {
+    const on = $$("button", el).find(b => b.dataset.v === el.dataset.value);
+    $$("button", el).forEach(b => b.classList.toggle("on", b === on));
+    thumb.style.opacity = on ? 1 : 0;
+    if (on) { thumb.style.left = on.offsetLeft + "px"; thumb.style.width = on.offsetWidth + "px"; }
+  };
+  el.dataset.value = value;
+  if (!el.dataset.wired) {
+    el.dataset.wired = 1;
+    el.addEventListener("click", e => { const b = e.target.closest("button"); if (b) { el.dataset.value = b.dataset.v; place(); onPick(b.dataset.v); } });
+    new ResizeObserver(place).observe(el);
+  }
+  place();
+}
+// a file or link dropped on the window must not open in it
+["dragover", "drop"].forEach(t => window.addEventListener(t, e => e.preventDefault()));
+const setVal = (el, v) => { if (el.dataset.v !== v) { el.dataset.v = v; el.innerHTML = v; } };
+const call = async (fn, ...a) => { try { return await api[fn](...a); } catch (e) { toast(`Something went wrong: ${e.message || e}`); throw e; } };
+const busy = async (btn, work) => { btn.disabled = true; try { return await work(); } finally { btn.disabled = false; } };
+
+// ---------- sparklines ----------
+function spark(svg, pts, max = 100) {
+  if (pts.length < 2) { $$("path",svg).forEach(p=>p.removeAttribute("d"));return; }
+  const step = 100 / (HMAX - 1), x0 = 100 - step * (pts.length - 1);
+  const y = v => 32 - 28 * Math.min(1, v / max);
+  const line = pts.map((v, i) => `${i ? "L" : "M"}${(x0 + i * step).toFixed(2)},${y(v).toFixed(2)}`).join("");
+  $(".line", svg).setAttribute("d", line);
+  $(".area", svg).setAttribute("d", `${line}L100,34L${x0.toFixed(2)},34Z`);
+}
+const push = (k, v) => { HIST[k].push(v ?? 0); if (HIST[k].length > HMAX) HIST[k].shift(); };
+
+// ---------- render ----------
+function renderHeader() {
+  $("#header-version").textContent=S.version?"v"+S.version:"";
+  const p = $("#pill"), txt = { on: `${S.armed} on`, waiting: "Waiting for game", stopped: "Lanes stopped", off: S.running ? "Running" : "Stopped" }[S.status];
+  p.className = "pill " + (S.status === "on" ? "accent" : S.running ? "on" : "");
+  setVal($("#engine-status"), esc(txt));
+  Dashboard.pulse(S);
+  setVal($("#startstop span"), S.running ? "Stop" : "Start");
+  $("#startstop").dataset.tip = S.running ? "Stops Lanes: everything a mode changed goes back" : "Starts Lanes";
+  const up = $("#upd-pill");
+  up.hidden = !S.update;
+  if (S.update) setVal($("span", up), esc(S.update_msg || `Update to ${S.update.version}`));
+}
+
+function renderKpis() {
+  const k = S.kpi, g = k.gpu;
+  push("cpu", k.cpu); push("ram", k.ram); if(g && Number.isFinite(g.load))push("gpu",g.load); else HIST.gpu.length=0;
+  const m = $("#k-mode");
+  m.classList.toggle("live", S.live);
+  const mv = $(".val", m);
+  mv.classList.toggle("off", !S.armed);
+  setVal(mv, esc(S.armed || "Off"));
+  setVal($(".sub", m), esc(S.armed ? { on: "on now", waiting: "waits for a game", stopped: "Lanes stopped" }[S.status] : "no mode"));
+  const kpi = (id, v, sub, hot, data, max) => {
+    const el = $(id);
+    el.classList.toggle("hot", !!hot);
+    setVal($(".val", el), v);
+    setVal($(".sub", el), esc(sub));
+    spark($("svg.spark", el), data, max);
+  };
+  const h = S.heat || {};
+  kpi("#k-cpu", `${Math.round(k.cpu)}<span class="u">%</span>`,
+      h.cpu_slowing ? `held at ${h.cpu_limit}% speed · heat or power` : `${k.threads} threads`, k.cpu >= 90 || h.cpu_slowing, HIST.cpu);
+  const gHot = h.gpu_hot || h.gpu_slowing;
+  kpi("#k-gpu", g ? `${Math.round(g.load)}<span class="u">%</span>` : "—",
+      g ? `VRAM ${g.vram_used.toFixed(1)}/${Math.round(g.vram_total)} GB${g.temp != null ? ` · ${g.temp}°C` : ""}${gHot ? " · slowing down" : ""}` : "No GPU readings",
+      g && (g.load >= 95 || gHot), HIST.gpu);
+  kpi("#k-ram", `${Math.round(k.ram)}<span class="u">%</span>`, `${k.ram_free.toFixed(1)} GB free of ${Math.round(k.ram_total)}`,
+      k.ram_free < k.reserve, HIST.ram);
+  const f = k.fps, fe = $("#k-fps");
+  if(f && Number.isFinite(f.avg_fps)){
+    if(renderKpis.game!==f.game)HIST.fps.length=0;
+    renderKpis.game=f.game;
+    push("fps",f.avg_fps);
+  }else HIST.fps.length=0;
+  $(".val", fe).classList.toggle("off", !f);
+  kpi("#k-fps", f ? `${Math.round(f.avg_fps)}<span class="u">fps</span>` : "—",
+      f ? `1% low ${Math.round(f.low1)} · ${esc(f.game)}` : S.live ? "measuring…" : "measured during games",
+      false, HIST.fps, Math.max(60, ...HIST.fps) * 1.1);
+}
+
+function renderTiles() {
+  const box = $("#tiles");
+  const ordered=Dashboard.order(S.modes);
+  const sig=JSON.stringify(ordered.map(m=>[m.name,m.icon,m.desc]));
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig;
+    box.innerHTML = ordered.map(m => `<button class="tile" data-name="${esc(m.name)}" data-tip="${esc(m.desc)}">
+      <span class="ti">${icon(m.icon)}</span><span class="tn">${esc(m.name)}</span><span class="tag"></span></button>`).join("");
+  }
+  if (!picked || !S.modes.some(m => m.name === picked)) picked = S.armed || S.modes[0]?.name;
+  if (S.armed) picked = S.armed;
+  $$(".tile", box).forEach(t => {
+    const armed = t.dataset.name === S.armed;
+    t.classList.toggle("armed", armed);
+    t.classList.toggle("sel", !S.armed && t.dataset.name === picked);
+    t.disabled = !!S.armed && !armed;
+    t.style.opacity = S.armed && !armed ? .45 : "";
+    setVal($(".tag", t), armed ? (S.live ? "● on" : "armed") : "");
+  });
+  Dashboard.modes(picked);
+  const m = S.modes.find(x => x.name === picked);
+  $("#remove-mode").hidden=!m?.custom || !!S.armed;
+  $("#new-mode").disabled=!!S.armed;
+  setVal($("#mode-desc"), esc(m?.desc || ""));
+  setVal($("#mode-look span"), m?.look ? `Look: ${esc(m.look)}` : "Look");
+  $("#mode-look").classList.toggle("set", !!m?.look);
+  setVal($("#activate"), S.armed ? "Deactivate" : `Activate ${esc(picked || "")}`);
+  $("#activate").className = "btn " + (S.armed ? "" : "primary");
+  const st = $("#mode-status");
+  st.hidden = !S.armed;
+  st.className = "pill " + (S.live ? "accent" : "");
+  setVal(st, `<span class="dot"></span>${esc({ on: "On now", waiting: "Turns on when a game starts", stopped: "Start Lanes to use it" }[S.status] || "")}`);
+}
+
+function rowsDiff(tbody, rows, key, html) {
+  const sig = JSON.stringify(rows);
+  if (tbody.dataset.sig === sig) return;
+  const old = new Set((tbody.dataset.keys || "").split("\u0001"));
+  tbody.dataset.sig = sig;
+  tbody.dataset.keys = rows.map(key).join("\u0001");
+  tbody.innerHTML = rows.map(r => html(r, !old.has(key(r)) && old.size > 1)).join("");
+}
+
+function renderOptimized() {
+  const o = S.optimized, h = o.head, facts = $("#opt-facts");
+  let f = "";
+  if (h) {
+    const fps = h.fps ? ` · <b>${Math.round(h.fps.avg_fps)}</b> fps · 1% low <b>${Math.round(h.fps.low1)}</b>` : "";
+    if (h.live) f = `<span class="pill accent"><span class="dot"></span>${esc(h.profile)} since ${h.start}</span>${h.game ? `<span><b>${esc(h.game)}</b></span>` : ""}<span>${fps.replace(/^ · /, "")}</span>`;
+    else {
+      const pk = h.peak ? ` · peak CPU <b>${h.peak.cpu}%</b> · GPU <b>${h.peak.gpu}%</b> · RAM <b>${Math.round(h.peak.ram_gb)} GB</b>` : "";
+      const ht = h.heat || {}, slow = (ht.gpu_slow_s || 0) + (ht.cpu_slow_s || 0);
+      const heat = (ht.gpu_max ? ` · GPU max <b>${ht.gpu_max}°C</b>` : "") + (slow >= 30 ? `</span><span class="chip warn" data-tip="Time the GPU or CPU ran slower to protect itself from heat or a power limit">${icon("thermo")}slowed ${Math.round(slow / 60) || 1} min by heat` : "");
+      f = `<span>Last: <b>${esc(h.profile)}</b>${h.game ? ` · ${esc(h.game)}` : ""} · ${h.start}–${h.end} (${h.mins} min)${fps}${pk}${heat}</span>${h.not_restored?.length
+        ? `<span class="chip warn" data-tip="Lanes asked Windows to put this back and didn't get a yes. Have a look in Windows Settings.">check: ${esc(h.not_restored.join(", "))}</span>`
+        : `<span class="chip ok">${icon("check")}everything restored</span>`}`;
+    }
+  }
+  setVal(facts, f);
+  rowsDiff($("#opt tbody"), o.rows, r => r.app + r.change, (r, fresh) => `<tr class="${fresh ? "enter" : ""}">
+    <td>${esc(r.app)}</td><td><span class="chip ${r.note ? "warn" : r.live ? "acc" : ""}">${esc(r.change)}</span></td>
+    <td class="ink2">${esc(r.before)}</td><td class="arrow">→</td>
+    <td>${r.live || r.note ? esc(r.after) : `<span class="chip ok">${icon("check")}${esc(r.after)}</span>`}</td></tr>`);
+  $("#opt-empty").hidden = o.rows.length > 0;
+  $("#opt").hidden = !o.rows.length;
+}
+
+function renderJobs() {
+  rowsDiff($("#jobs tbody"), S.jobs, j => j.id, (j, fresh) => `<tr class="${fresh ? "enter" : ""}" data-id="${j.id}">
+    <td><span class="chip ${j.state === "Running" ? "acc" : j.state.startsWith("Paused") ? "warn" : ""}">${esc(j.state)}</span>${j.heavy ? ` <span class="muted small">heavy</span>` : ""}</td>
+    <td>${esc(j.kind)}</td><td class="num">${esc(j.ram)}</td><td><div class="cmd" title="${esc(j.cmd)}">${esc(j.cmd)}</div></td>
+    <td><div class="row-actions">${j.running ? (j.state === "Paused" ? `<button class="btn sm icon" data-job="resume" data-tip="Resume">${icon("play")}</button>`
+      : `<button class="btn sm icon" data-job="pause" data-tip="Pause">${icon("pause")}</button>`) : ""}
+      <button class="btn sm icon danger" data-job="end" data-tip="${j.running ? "End it" : "Remove from queue"}">${icon("x")}</button></div></td></tr>`);
+  $("#jobs-empty").hidden = S.jobs.length > 0;
+  $("#jobs").hidden = !S.jobs.length;
+}
+
+function renderSettings() {
+  $("#s-boot").checked = S.boot;
+  $("#s-focus").checked = S.focus;
+  const a = $("#s-admin-pill");
+  a.className = "pill " + (S.admin_old ? "warn" : S.admin ? "on" : "");
+  a.dataset.tip = S.admin_old ? "Lanes now keeps its admin helper in a protected folder. Click Update once; Windows asks for permission." : "";
+  setVal(a, S.admin_old ? "Needs update" : S.admin ? `${icon("check")}On` : "Off");
+  setVal($("#s-admin"), S.admin_old ? "Update…" : S.admin ? "Remove" : "Allow…");
+  setVal($("#s-ver"), `Version ${esc(S.version)}`);
+  const u = $("#s-upd");
+  if (S.update) setVal(u, `<div class="banner"><div class="txt"><b>Lanes ${esc(S.update.version)}</b> is ready.
+    <span class="muted">${esc((S.update.notes || "").split("\n")[0])}</span></div>
+    <button class="btn primary sm" data-act="update">${icon("download")}${esc(S.update_msg || "Update now")}</button></div>`);
+}
+
+async function tick() {
+  try { S = await api.state(); } catch (e) { return setTimeout(tick, 2000); }
+  if (!tick.shiftSaid && S.shift_keys?.length) {
+    tick.shiftSaid=true;
+    for (const cell of $$("#shortcut-keys td:first-child")) {
+      const last=cell.lastElementChild;
+      if (last && S.shift_keys.includes(last.textContent)) last.insertAdjacentHTML("beforebegin","<kbd>Shift</kbd> ");
+    }
+    toast("Shortcuts in use. Add Shift to Ctrl+Alt for "+S.shift_keys.join(", ")+". See Settings.",8500);
+  }
+  if (!tick.keysSaid && S.hotkeys_off?.length) {  // once per run: hotkeys that aren't working, and why
+    tick.keysSaid = true;
+    const by = why => S.hotkeys_off.filter(h => h.why === why).map(h => h.key).join(", ");
+    const a = by("letter"), b = by("taken");
+    toast([a && `${a}: off, because on your keyboard that types a letter.`, b && `${b}: another app is using it.`,
+      "Modes still switch from the window and the tray."].filter(Boolean).join(" "), 9000);
+  }
+  renderHeader(); renderKpis(); Dashboard.chart(); renderVram(); renderTiles(); renderOptimized(); renderJobs(); renderSettings();
+  if (tab === "focus") renderPomo();
+  setTimeout(tick, 1000);
+}
+
+// ---------- mouse ----------
+// Curves go to Raw Accel's own driver through Lanes' bridge. The graph is Raw Accel's own maths (mouse_curve),
+// run in Lanes, never in the driver. The speed pad reads the mouse only inside Lanes, while you hold it there.
+let M = null;
+const RA = { ed: null, nowPts: null, newPts: null, timer: 0, ask: 0, hist: [], top: 60, drag: -1, live: null, peak: 0, map: null, frame: 0 };
+try { RA.hist = JSON.parse(localStorage.getItem("ra-hist") || "[]").filter(Number.isFinite).slice(-5000); } catch { RA.hist = []; }
+const raClone = o => JSON.parse(JSON.stringify(o));
+const raLabel = s => s.kind === "drawn" ? `drawn curve, ${s.points.length} points` : (M?.modes[s.mode]?.[0] || s.mode);
+const raAt = (pts, x) => {  // straight lines between points, flat past the ends: how Raw Accel joins a drawn curve
+  if (!pts || !pts.length) return 1;
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) { const [a, b] = [pts[i - 1], pts[i]]; return a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0] || 1); }
+  return pts[pts.length - 1][1];
+};
+function raTop() {  // the speed range shown: your fastest moves and the drawn points, at least 40 counts/ms
+  const h = [...RA.hist].sort((a, b) => a - b), p99 = h.length > 20 ? h[Math.floor(h.length * .99)] : 0;
+  const pts = RA.ed?.kind === "drawn" ? RA.ed.points.at(-1)[0] : 0;
+  return Math.ceil(Math.max(40, p99 * 1.3, pts * 1.05) / 10) * 10;
+}
+function raLocal(ed) { return Array.from({ length: 161 }, (_, i) => { const x = RA.top * i / 160; return [x, ed.sens * raAt(ed.points, x)]; }); }
+function raFields() {
+  const ed = RA.ed;
+  $("#ra-formula").hidden = ed.kind !== "formula";
+  $("#ra-draw").hidden = ed.kind !== "drawn";
+  if (document.activeElement !== $("#ra-sens")) $("#ra-sens").value = +(+ed.sens).toFixed(4);
+  if (ed.kind === "formula") {
+    seg($("#ra-mode"), ed.mode, m => { RA.ed.mode = m; raFields(); raChanged(); });
+    seg($("#ra-gain"), ed.gain ? "gain" : "vel", v => { RA.ed.gain = v === "gain"; raChanged(); });
+    $("#ra-gain").style.visibility = ed.mode === "noaccel" ? "hidden" : "";
+    $("#ra-params").innerHTML = M.modes[ed.mode][1].map(([k, l, lo, hi, d]) =>
+      `<label class="lbl">${esc(l)}<input class="field num" type="number" step="any" min="${lo}" max="${hi}" data-k="${k}" value="${ed.params[k] ?? d}"></label>`).join("");
+  } else $("#ra-npts").textContent = `${ed.points.length} of ${M.lut_max} points`;
+}
+function raChanged() {
+  $("#ra-err").textContent = "";
+  if (RA.ed.kind === "drawn") { RA.newPts = raLocal(RA.ed); $("#ra-npts").textContent = `${RA.ed.points.length} of ${M.lut_max} points`; return raDraw(); }
+  clearTimeout(RA.timer);
+  RA.timer = setTimeout(async () => {
+    const n = ++RA.ask, r = await call("mouse_curve", RA.ed, RA.top);
+    if (n !== RA.ask) return;
+    if (r.error) { $("#ra-err").textContent = r.error; return; }
+    RA.newPts = r.pts; raDraw();
+  }, 250);
+}
+function raSample() {  // the curve on screen as points to drag (without the sensitivity, which stays its own box)
+  const src = RA.newPts || RA.nowPts, sens = +RA.ed.sens || 1;
+  const xs = [...new Set([0.5, 2, 4, 7, 11, 16, 23, 32, 45, 60, 80, 110, 150].filter(x => x < RA.top).concat([RA.top]))];
+  return xs.map(x => [x, src ? +(raAt(src, x) / sens).toFixed(4) : 1]);
+}
+function raKind(k) {
+  if (k === RA.ed.kind) return;
+  if (k === "drawn") RA.ed = { kind: "drawn", sens: RA.ed.sens, points: raSample() };
+  else {
+    const f = M.spec?.kind === "formula" ? M.spec : { mode: "natural", gain: true, params: {} };
+    RA.ed = { kind: "formula", sens: RA.ed.sens, mode: f.mode, gain: f.gain, params: { ...f.params } };
+  }
+  raFields(); raChanged();
+}
+function raDraw() {
+  const svg = $("#ra-plot"), L = 46, R = 790, T = 12, B = 230, top = RA.top;
+  const ys = [...(RA.newPts || []), ...(RA.nowPts || [])].filter(p => p[0] <= top).map(p => p[1]).filter(Number.isFinite);
+  if (RA.ed?.kind === "drawn") RA.ed.points.forEach(p => ys.push(p[1] * RA.ed.sens));
+  const ymax = Math.max(1, ...ys) * 1.15;
+  const X = x => L + (R - L) * x / top, Y = y => B - (B - T) * y / ymax;
+  const path = pts => (pts || []).filter(p => p[0] <= top + 1e-9).map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
+  const bins = new Array(40).fill(0);
+  RA.hist.forEach(v => { if (v <= top) bins[Math.min(39, Math.floor(v / top * 40))]++; });
+  const bmax = Math.max(1, ...bins), bw = (R - L) / 40;
+  const hist = bins.map((c, i) => c ? `<rect class="rh" x="${(L + bw * i + 1).toFixed(1)}" y="${(B - 70 * c / bmax).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${(70 * c / bmax).toFixed(1)}" rx="2"/>` : "").join("");
+  const grid = [0, .25, .5, .75, 1].map(f => `<line class="grid-l" x1="${L}" x2="${R}" y1="${Y(ymax * f)}" y2="${Y(ymax * f)}"/><text class="ax" x="${L - 8}" y="${Y(ymax * f) + 4}" text-anchor="end">${+(ymax * f).toPrecision(2)}</text>`).join("")
+    + [0, .2, .4, .6, .8].map(f => `<text class="ax" x="${X(top * f)}" y="${B + 18}" text-anchor="middle">${+(top * f).toPrecision(3)}</text>`).join("")
+    + `<text class="ax" x="${R}" y="${B + 18}" text-anchor="end">${top} counts/ms</text>`;
+  const dots = RA.ed?.kind === "drawn" ? RA.ed.points.map((p, i) => `<circle class="pt${i === RA.drag ? " on" : ""}" data-i="${i}" cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1] * RA.ed.sens).toFixed(1)}" r="6"/>`).join("") : "";
+  const live = RA.live ? `<line class="lv-l" x1="${X(RA.live[0])}" x2="${X(RA.live[0])}" y1="${T}" y2="${B}"/><circle class="live" cx="${X(RA.live[0]).toFixed(1)}" cy="${Y(RA.live[1]).toFixed(1)}" r="5"/>` : "";
+  svg.innerHTML = `<g>${grid}</g>${hist}<path class="cnow" d="${path(RA.nowPts)}"/><path class="cl" d="${path(RA.newPts)}"/>${dots}${live}`;
+  RA.map = { L, R, T, B, ymax, top };
+}
+function raCurves() {
+  const c = M.curves || {};
+  $("#ra-curves").innerHTML = Object.keys(c).map(n => `<button class="chip acc" data-curve="${esc(n)}" data-tip="${esc(raLabel(c[n]))}. Click to edit it here; Apply to use it. Right-click to remove.">${esc(n)}</button>`).join("");
+}
+function raSpeed(out) {  // the pointer's speed is after the curve: work back to the speed of your hand on the driver's curve
+  const eff = RA.nowPts || [[0, 1]];
+  let lo = 0, hi = Math.max(out * 4, 1);
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (mid * raAt(eff, mid) < out) lo = mid; else hi = mid; }
+  const s = (lo + hi) / 2, at = raAt(RA.newPts || eff, s);
+  if (s > 0.3) { RA.hist.push(+s.toFixed(2)); if (RA.hist.length > 6000) RA.hist.splice(0, 1000); }
+  RA.peak = Math.max(RA.peak, s);
+  RA.live = [Math.min(s, RA.top), at];
+  $("#ra-spd").textContent = s.toFixed(1); $("#ra-peak").textContent = RA.peak.toFixed(1); $("#ra-at").textContent = "×" + at.toFixed(2);
+  if (!RA.frame) RA.frame = requestAnimationFrame(() => { RA.frame = 0; raDraw(); });
+}
+async function loadMouse() {
+  M = await call("mouse");
+  $("#ra-missing").hidden = !!M.dir;
+  $("#ra-dir").textContent = M.own ? "Lanes Mouse, built into Lanes" : M.dir || "Mouse driver folder not set";
+  const drv = $("#ra-driver");
+  const other = M.driver === "other" && M.own;  // another driver version, with Lanes' own files in use: they don't match
+  drv.hidden = !M.dir || !(M.driver === "missing" || other);
+  $(".txt", drv).textContent = M.installing
+    ? "Restart Windows to finish installing the Lanes Mouse driver. Your curves work after that."
+    : other
+    ? "This PC has a different version of the mouse driver than Lanes carries, so curves can't be sent. Install Lanes' own (signed), then restart."
+    : "Your mouse curves need the Lanes Mouse driver, installed once. Lanes carries it (signed by Microsoft). Windows asks first, then a restart finishes it.";
+  $("button", drv).hidden = !!M.installing;
+  const ev = $("#ra-every");
+  ev.className = "pill " + (M.everyday ? "on" : "");
+  ev.innerHTML = M.everyday ? `${icon("check")}Saved` : "Not saved";
+  $("#ra-saved").textContent = M.saved.length ? "Saved: " + M.saved.join(" · ") : "None saved";
+  $("#ra-prof").innerHTML = (S?.modes || []).map(m => `<option>${esc(m.name)}</option>`).join("");
+  $("#ra-faceit").hidden = !M.faceit;
+  $(".txt", $("#ra-faceit")).textContent = M.faceit_no;
+  $("#ra-apply").disabled = !M.spec || M.faceit;
+  if (!$("#ra-mode button")) $("#ra-mode").innerHTML = Object.entries(M.modes).map(([k, [l]]) => `<button data-v="${k}">${esc(l)}</button>`).join("");
+  raCurves();
+  $("#ra-now").textContent = M.error ? `Couldn't read the mouse driver: ${M.error}` : "";
+  if (!M.spec) { RA.ed = null; $("#ra-plot").innerHTML = ""; return; }
+  $("#ra-now").textContent = `In the driver: ${raLabel(M.spec)} · sens ×${+M.spec.sens.toFixed(3)}` + (M.spec.partly ? " · left-right and up-down have their own curves: Lanes sets the left-right one" : "");
+  RA.ed = raClone(M.spec); delete RA.ed.partly;
+  RA.top = raTop();
+  seg($("#ra-kind"), RA.ed.kind, raKind);
+  raFields();
+  const r = await call("mouse_curve", M.spec, RA.top);
+  RA.nowPts = r.pts || null;
+  RA.newPts = RA.ed.kind === "drawn" ? raLocal(RA.ed) : RA.nowPts;
+  raDraw();
+}
+async function loadDpi() {
+  const D = await call("dpi");
+  window.readRate().catch(()=>{});
+  $("#dpi-none").hidden = D.found;
+  $("#dpi-ctl").hidden = !D.found;
+  $("#dpi-name").textContent = D.found ? D.name || "Logitech mouse" : "";
+  $("#dpi-now").textContent = D.dpi ?? "—";
+  if (D.found && document.activeElement !== $("#dpi-val")) $("#dpi-val").value = D.dpi;
+  const ev = $("#dpi-every");
+  ev.className = "pill " + (D.everyday ? "on" : "");
+  ev.textContent = D.everyday ? `Everyday ${D.everyday}` : "";
+  ev.hidden = !D.everyday;
+  $("#dpi-forget").hidden = !D.everyday;
+  $("#dpi-presets").innerHTML = D.presets.map(p => `<button class="btn sm ghost${p === D.dpi ? " on" : ""}" data-dpi="${p}">${p}</button>`).join("");
+}
+function wireDpi() {
+  const set = async (v, every) => {
+    const err = await call("dpi_set", +v, every);
+    toast(err || (every ? `${v} DPI, kept as everyday` : `${v} DPI`), err ? 6000 : 2400);
+    loadDpi();
+  };
+  $("#dpi-presets").addEventListener("click", e => { const b = e.target.closest("[data-dpi]"); if (b) set(b.dataset.dpi, false); });
+  $("#dpi-apply").onclick = e => busy(e.currentTarget, () => set($("#dpi-val").value, false));
+  $("#dpi-save").onclick = e => busy(e.currentTarget, () => set($("#dpi-val").value, true));
+  $("#dpi-val").addEventListener("keydown", e => { if (e.key === "Enter") set(e.target.value, false); });
+  $("#dpi-forget").onclick = async () => { await call("dpi_forget"); toast("Lanes won't set DPI at start any more"); loadDpi(); };
+}
+function wireMouse() {
+  wireDpi();
+  $("#ra-sens").addEventListener("input", e => { const v = +e.target.value; if (RA.ed && v > 0) { RA.ed.sens = v; raChanged(); } });
+  $("#ra-params").addEventListener("input", e => { const k = e.target.dataset.k, v = e.target.value; if (RA.ed && k && v !== "" && isFinite(+v)) { RA.ed.params[k] = +v; raChanged(); } });
+  $("#ra-reset").onclick = loadMouse;
+  $("#ra-apply").onclick = e => busy(e.currentTarget, async () => {
+    if (!RA.ed) return;
+    if (M.faceit) return toast(M.faceit_no, 6000);
+    const err = await call("mouse_set", RA.ed);
+    toast(err ? `The mouse driver said no: ${err}` : "Applied. Save it as everyday or to a mode to keep it.", err ? 6000 : 3200);
+    if (!err) loadMouse();
+  });
+  $("#ra-from").onclick = () => { const f = M.spec?.kind === "formula" ? M.spec : null; RA.ed.points = f ? (RA.newPts = RA.nowPts, raSample()) : raSample(); raFields(); raChanged(); };
+  $("#ra-save-curve").onclick = async () => {
+    if (!RA.ed) return;
+    const v = await modal({ title: "Save curve", ok: "Save", body: "Keeps this curve in Lanes so you can come back to it. It is not sent to the driver until you Apply.",
+      fields: [{ label: "Name", value: "", placeholder: "Valorant" }] });
+    if (!v || !v[0].trim()) return;
+    const r = await call("mouse_curve_save", v[0], RA.ed);
+    if (r.error) return toast(r.error, 5000);
+    M.curves[r.name] = raClone(RA.ed); raCurves(); toast(`Saved ${r.name}.`);
+  };
+  $("#ra-curves").addEventListener("click", e => {
+    const b = e.target.closest("[data-curve]"); if (!b || !M.curves[b.dataset.curve]) return;
+    RA.ed = raClone(M.curves[b.dataset.curve]);
+    RA.top = raTop();
+    seg($("#ra-kind"), RA.ed.kind, raKind); raFields(); raChanged();
+    toast(`${b.dataset.curve} is in the editor. Apply to use it.`);
+  });
+  $("#ra-curves").addEventListener("contextmenu", async e => {
+    const b = e.target.closest("[data-curve]"); if (!b) return;
+    e.preventDefault();
+    if (!(await modal({ title: `Remove the curve ${b.dataset.curve}?`, ok: "Remove", danger: true, body: "The curve in the driver doesn't change." }))) return;
+    await call("mouse_curve_del", b.dataset.curve); delete M.curves[b.dataset.curve]; raCurves();
+  });
+  // drawing: click to add, drag to move, double-click to remove
+  const svg = $("#ra-plot");
+  const pos = e => {
+    const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+    const p = pt.matrixTransform(svg.getScreenCTM().inverse()), m = RA.map;
+    return [Math.min(m.top, Math.max(0.1, (p.x - m.L) / (m.R - m.L) * m.top)), Math.max(0, (m.B - p.y) / (m.B - m.T) * m.ymax / (+RA.ed.sens || 1))];
+  };
+  svg.addEventListener("pointerdown", e => {
+    if (RA.ed?.kind !== "drawn" || !RA.map || e.button !== 0) return;
+    const c = e.target.closest(".pt");
+    if (c) RA.drag = +c.dataset.i;
+    else {
+      if (RA.ed.points.length >= M.lut_max) return toast(`A drawn curve can have at most ${M.lut_max} points.`);
+      const [x, y] = pos(e), pts = RA.ed.points;
+      if (pts.some(p => Math.abs(p[0] - x) < 0.05)) return;
+      pts.push([+x.toFixed(3), +y.toFixed(4)]); pts.sort((a, b) => a[0] - b[0]);
+      RA.drag = pts.findIndex(p => p[0] === +x.toFixed(3));
+      raChanged();
+    }
+    svg.setPointerCapture(e.pointerId);
+  });
+  svg.addEventListener("pointermove", e => {
+    if (RA.drag < 0) return;
+    const pts = RA.ed.points, i = RA.drag, [x, y] = pos(e);
+    const lo = i ? pts[i - 1][0] + 0.01 : 0.1, hi = i < pts.length - 1 ? pts[i + 1][0] - 0.01 : RA.top;
+    pts[i] = [+Math.min(hi, Math.max(lo, x)).toFixed(3), +y.toFixed(4)];
+    raChanged();
+  });
+  const up = () => { if (RA.drag >= 0) { RA.drag = -1; raDraw(); } };
+  svg.addEventListener("pointerup", up); svg.addEventListener("pointercancel", up);
+  svg.addEventListener("dblclick", e => {
+    const c = e.target.closest(".pt"); if (!c || RA.ed?.kind !== "drawn") return;
+    if (RA.ed.points.length <= 2) return toast("A drawn curve needs at least 2 points.");
+    RA.ed.points.splice(+c.dataset.i, 1); raChanged();
+  });
+  // the speed pad: the pointer is held in Lanes while testing, nothing outside Lanes is read
+  const pad = $("#ra-pad");
+  let acc = { d: 0, t0: 0 }, idle = 0;
+  pad.onclick = async () => {
+    if (!RA.ed) return;
+    try { await pad.requestPointerLock({ unadjustedMovement: true }); } catch { try { await pad.requestPointerLock(); } catch { toast("Couldn't hold the pointer for the test."); } }
+  };
+  document.addEventListener("pointerlockchange", () => {
+    const on = document.pointerLockElement === pad;
+    pad.classList.toggle("on", on);
+    if (!on) { RA.live = null; acc = { d: 0, t0: 0 }; try { localStorage.setItem("ra-hist", JSON.stringify(RA.hist.slice(-5000))); } catch {} raDraw(); }
+  });
+  const move = "onpointerrawupdate" in window ? "pointerrawupdate" : "pointermove";
+  document.addEventListener(move, e => {
+    if (document.pointerLockElement !== pad) return;
+    if (!acc.t0) acc.t0 = e.timeStamp;
+    acc.d += Math.hypot(e.movementX, e.movementY);
+    const dt = e.timeStamp - acc.t0;
+    if (dt >= 16) { raSpeed(acc.d / dt); acc = { d: 0, t0: e.timeStamp }; }
+    clearTimeout(idle);
+    idle = setTimeout(() => { if (document.pointerLockElement === pad) { acc = { d: 0, t0: 0 }; $("#ra-spd").textContent = "0.0"; RA.live = null; raDraw(); } }, 120);
+  });
+  $("#ra-hclear").onclick = () => { RA.hist = []; RA.peak = 0; localStorage.removeItem("ra-hist"); $("#ra-peak").textContent = "—"; RA.top = raTop(); raChanged(); if (RA.ed?.kind !== "drawn") raDraw(); };
+}
+
+// ---------- vibrance ----------
+let V = null;
+const rangeFill = r => r.style.setProperty("--p", `${(r.value - r.min) / (r.max - r.min) * 100}%`);
+function renderVib(v) {
+  V = v;
+  $("#vib-on").checked = v.enabled;
+  const nv = $("#vib-nv");
+  nv.className = "pill " + (v.nvidia ? "warn" : "on");
+  nv.innerHTML = v.nvidia ? "No NVIDIA or AMD driver" : `${icon("check")}${esc(v.backend || "NVIDIA")}`;
+  nv.dataset.tip = v.nvidia ? "Vibrance needs an NVIDIA or AMD card. Intel's driver doesn't offer it to other apps."
+    : v.backend === "AMD" ? "Uses the Radeon driver's saturation setting" : "Uses NVIDIA's own driver setting";
+  const d = $("#vib-desk");
+  if (document.activeElement !== d) { d.value = v.desktop; rangeFill(d); $("#vib-desk-v").textContent = v.desktop + "%"; }
+  seg($("#vib-dmode"), v.desktop_mode, async m => renderVib(await call("vib_opts", null, null, m)));
+  $("#vib-desk-row").hidden = v.desktop_mode !== "custom";
+  seg($("#vib-scr"), v.screens, async s => renderVib(await call("vib_opts", s)));
+  $("#vib-full").checked = v.fullscreen_only;
+  $("#vib-scr-list").textContent = (v.displays || []).map(d => `${d.name}${d.primary ? " (main)" : ""}${d.now ? ` ${d.now.w}×${d.now.h} ${d.now.hz} Hz` : ""}`).join(" · ");
+  const resOpt = a => {
+    const cur = a.res ? `${a.res.w}x${a.res.h}x${a.res.hz}` : "";
+    const list = VIB_MODES.slice();
+    if (cur && !list.some(m => `${m.w}x${m.h}x${m.hz}` === cur)) list.unshift(a.res);
+    return `<select class="field sm" data-res><option value="">Screen's own</option>${list.map(m => { const k = `${m.w}x${m.h}x${m.hz}`;
+      return `<option value="${k}"${k === cur ? " selected" : ""}>${m.w}×${m.h} · ${m.hz} Hz</option>`; }).join("")}</select>`;
+  };
+  $("#vib-apps tbody").innerHTML = v.apps.map(a => { const p = a.pct ?? v.desktop; return `<tr data-app="${esc(a.app)}"><td>${esc(a.app)}</td>
+    <td><input type="range" min="50" max="100" value="${p}" style="--p:${(p - 50) * 2}%"></td>
+    <td class="num"><b>${a.pct != null ? a.pct + "%" : "—"}</b></td><td>${resOpt(a)}</td><td><div class="row-actions"><button class="btn sm icon danger" data-vib="rm" data-tip="Remove">${icon("x")}</button></div></td></tr>`; }).join("");
+  $("#vib-empty").hidden = v.apps.length > 0;
+  $("#vib-apps").hidden = !v.apps.length;
+}
+let VIB_MODES = [];
+async function loadVib() {
+  if (!VIB_MODES.length) { const r = await call("vib_modes"); VIB_MODES = (r.modes || []).filter(m => m.hz >= 50); }
+  renderVib(await call("vib"));
+  loadVibSuggest();
+}
+async function loadVibSuggest() {
+  const s = await call("vib_suggest");
+  const chip = (n, g) => `<button class="chip acc vib-add" data-run="${esc(n)}" data-tip="${g ? "A game you've played with Lanes" : "Open now"}">${icon(g ? "gamepad" : "plus")}${esc(n.replace(/\.exe$/i, ""))}</button>`;
+  const all = [...s.played.map(n => chip(n, true)), ...s.running.map(n => chip(n, false))];
+  $("#vib-run").innerHTML = all.length ? all.join("") : `<span class="small muted">Start a game and it shows here. Or pick its .exe.</span>`;
+}
+
+// ---------- smoothness ----------
+const pct = v => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(0)}%`;
+async function loadSmooth() {
+  const s = await call("smooth");
+  const need = $("#sm-need");
+  need.hidden = !s.need;
+  if (s.need) $(".txt", need).innerHTML = s.need === "admin"
+    ? `Frame-rate measuring needs admin tweaks. <button class="btn sm" data-act="admin" style="margin-left:8px">Allow…</button>` : esc(s.need);
+  $("#verdicts").innerHTML = s.verdicts.length ? s.verdicts.map(v => {
+    if (!v.ready) return `<div class="card verdict"><div class="card-head"><h2>${esc(v.game)}</h2></div><div class="muted">Play at least 5 minutes in each mode for a fair verdict.</div></div>`;
+    const cls = Math.abs(v.low1) < .03 ? "same" : v.low1 > 0 ? "up" : "down";
+    const word = cls === "same" ? "No real difference" : v.low1 > 0 ? "Smoother with Gaming" : "Rougher with Gaming";
+    const mx = Math.max(v.base, v.gaming) * 1.05;
+    return `<div class="card verdict"><div class="card-head"><h2>${esc(v.game)}</h2><div class="spacer"></div><span class="muted small">${word}</span></div>
+      <div class="big ${cls}" data-tip="Change in 1% low frame rate, Gaming vs Baseline. Under 3% is noise.">${cls === "same" ? "≈" : pct(v.low1)} <span class="muted small" style="font-weight:400">1% low · avg ${pct(v.avg)}</span></div>
+      <div class="bars"><span class="muted">Baseline</span><div class="bar"><i style="width:${v.base / mx * 100}%"></i></div><span class="num">${Math.round(v.base)}</span>
+      <span>Gaming</span><div class="bar acc"><i style="width:${v.gaming / mx * 100}%"></i></div><span class="num"><b>${Math.round(v.gaming)}</b></span></div></div>`;
+  }).join("") : `<div class="muted">No comparison yet. Play the same game once in Baseline and once in Gaming.</div>`;
+  const mins = s => s >= 3600 ? `${(s / 3600).toFixed(1)} h` : `${Math.max(1, Math.round(s / 60))} min`;
+  $("#sm tbody").innerHTML = s.rows.map(r => `<tr><td>${esc(r.game)}</td><td><span class="chip ${r.mode === "Gaming" ? "acc" : ""}">${esc(r.mode)}</span></td>
+    <td class="num">${mins(r.secs)}</td><td class="num">${Math.round(r.avg)}</td><td class="num"><b>${Math.round(r.low1)}</b></td><td class="num">${Math.round(r.low01)}</td><td class="num">${r.n}</td></tr>`).join("");
+  $("#sm-empty").hidden = s.rows.length > 0;
+  $("#sm").hidden = !s.rows.length;
+}
+
+// ---------- focus: big local clock + world clocks ----------
+const ZONES = [["Colombo", "Sri Lanka", "Asia/Colombo"], ["Tokyo", "Japan", "Asia/Tokyo"], ["New Delhi", "India", "Asia/Kolkata"],
+  ["Dubai", "UAE", "Asia/Dubai"], ["Singapore", "Singapore", "Asia/Singapore"], ["Shanghai", "China", "Asia/Shanghai"],
+  ["Sydney", "Australia", "Australia/Sydney"], ["London", "UK", "Europe/London"], ["Paris", "France · Central Europe", "Europe/Paris"],
+  ["New York", "US East", "America/New_York"], ["Los Angeles", "US West", "America/Los_Angeles"], ["São Paulo", "Brazil", "America/Sao_Paulo"]];
+const HOME_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const parts = (tz, d) => Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour12: false, year: "numeric", month: "2-digit",
+  day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(d).map(p => [p.type, p.value]));
+const wall = (tz, d) => { const p = parts(tz, d); return Date.UTC(+p.year, p.month - 1, +p.day, p.hour % 24, +p.minute); };
+let clockTimer = null;
+function renderFocus() {
+  const d = new Date(), hm = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+  $("#f-zone").textContent = `Your time · ${HOME_TZ.replace(/_/g, " ")}`;
+  const p = hm.formatToParts(d), period = p.find(x => x.type === "dayPeriod")?.value || "";
+  const core = p.filter(x => x.type !== "dayPeriod").map(x => x.value).join("").trim();
+  $("#f-time").innerHTML = `${esc(core)}<span class="sec">:${String(d.getSeconds()).padStart(2, "0")}${period ? " " + esc(period) : ""}</span>`;
+  $("#f-date").textContent = d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const home = wall(HOME_TZ, d);
+  const box = $("#clocks");
+  if (!box.children.length) box.innerHTML = ZONES.map(([c, n, tz]) => `<div class="card clock${tz === HOME_TZ ? " home" : ""}" data-tz="${tz}">
+    <div class="top"><span>${esc(c)}</span><svg class="i"><use href="#sun"/></svg></div><div class="t"></div><div class="d"></div><div class="d n">${esc(n)}</div></div>`).join("");
+  $$(".clock", box).forEach(el => {
+    const tz = el.dataset.tz, w = wall(tz, d), h = new Date(w).getUTCHours();
+    const diff = Math.round((w - home) / 60000), day = Math.floor(w / 864e5) - Math.floor(home / 864e5);
+    const off = diff === 0 ? "Same time as you" : `${diff > 0 ? "+" : "−"}${Math.floor(Math.abs(diff) / 60)}h${Math.abs(diff) % 60 ? ` ${Math.abs(diff) % 60}m` : ""}`;
+    const night = h < 6 || h >= 19;
+    el.classList.toggle("night", night); el.classList.toggle("day", !night);
+    $("use", el).setAttribute("href", night ? "#moon" : "#sun");
+    setVal($(".t", el), esc(new Intl.DateTimeFormat(undefined, { timeZone: tz, hour: "2-digit", minute: "2-digit" }).format(d)));
+    setVal($(".d", el), esc(off + (day > 0 ? " · tomorrow" : day < 0 ? " · yesterday" : "")));
+  });
+  if (S) {
+    const on = S.armed === "Focus";
+    const st = $("#f-state");
+    st.className = "pill " + (on && S.live ? "accent" : "");
+    setVal(st, `<span class="dot"></span>${on ? (S.live ? "Focus on" : "Focus armed") : S.armed ? `${esc(S.armed)} on` : "Focus off"}`);
+    setVal($("#f-toggle"), on ? "Turn Focus off" : S.armed ? "Switch to Focus" : "Turn Focus on");
+    $("#f-toggle").className = "btn " + (on ? "" : "primary");
+  }
+}
+
+// ---------- focus timer ----------
+const mmss = s => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+function renderPomo() {
+  const p = S?.pomo; if (!p) return;
+  const run = !!p.phase, t = $("#po-time");
+  t.classList.toggle("break", p.phase === "break");
+  setVal(t, run ? mmss(p.left) : mmss((+$("#po-work").value || 25) * 60));
+  const ph = $("#po-phase");
+  ph.className = "pill " + (p.phase === "work" ? "accent" : p.phase === "break" ? "on" : "");
+  setVal(ph, run ? `<span class="dot"></span>${p.phase === "work" ? "Focus on" : "Break"}` : "Not running");
+  $("#po-start").hidden = run; $("#po-stop").hidden = !run;
+  $("#po-work").disabled = $("#po-brk").disabled = run;
+  const week = (Array.isArray(p.week) ? p.week : []).map(n => +n || 0);  // numbers only: these come from saved settings
+  setVal($("#po-blocks"), String(+p.blocks || 0)); setVal($("#po-mins"), String(+p.mins || 0));
+  const mx = Math.max(4, ...week);
+  setVal($("#po-week"), week.map((n, i) => `<i class="${i === 6 ? "today" : ""}" style="height:${Math.max(4, n / mx * 100)}%" data-tip="${n} block${n === 1 ? "" : "s"}"></i>`).join(""));
+  setVal($("#po-week-l"), `${week.reduce((a, b) => a + b, 0)} blocks in 7 days`);
+}
+
+// ---------- history ----------
+let HI = null;
+async function loadHistory() {
+  HI = await call("history");
+  const games = Object.keys(HI).sort((a, b) => HI[b].length - HI[a].length);
+  const sel = $("#hi-game"), keep = sel.value;
+  sel.innerHTML = games.map(g => `<option>${esc(g)}</option>`).join("");
+  if (games.includes(keep)) sel.value = keep;
+  $("#hi-empty").hidden = games.length > 0; $("#hi-plot").style.display = games.length ? "" : "none";
+  $("#hi-game").hidden = !games.length;
+  drawHistory();
+}
+function drawHistory() {
+  const rows = HI?.[$("#hi-game").value] || [], svg = $("#hi-plot");
+  if (!rows.length) { $("#hi-facts").textContent = ""; return; }
+  const W = Math.max(300, svg.clientWidth || 800), H = 220, L = 40, R = W - 12, T = 10, B = 190;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.removeAttribute("preserveAspectRatio");
+  const top = Math.max(...rows.map(r => r.avg)) * 1.12 || 1;
+  const X = i => rows.length === 1 ? (L + R) / 2 : L + (R - L) * i / (rows.length - 1), Y = v => B - (B - T) * v / top;
+  const line = k => rows.map((r, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(r[k]).toFixed(1)}`).join("");
+  const grid = [0, .5, 1].map(f => `<line class="grid-l" x1="${L}" x2="${R}" y1="${Y(top * f)}" y2="${Y(top * f)}"/><text class="ax" x="${L - 6}" y="${Y(top * f) + 4}" text-anchor="end">${Math.round(top * f)}</text>`).join("");
+  const day = t => new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const xs = rows.length > 1 ? [0, rows.length - 1].map(i => `<text class="ax" x="${X(i)}" y="${H - 8}" text-anchor="${i ? "end" : "start"}">${day(rows[i].t)}</text>`).join("") : "";
+  const pts = rows.map((r, i) => `<circle class="pt ${r.mode === "Baseline" ? "base" : ""} ${r.slow_s >= 30 ? "hot" : ""}" cx="${X(i)}" cy="${Y(r.low1)}" r="4"
+    data-tip="${esc(`${day(r.t)} · ${r.mode} · ${r.mins} min — 1% low ${Math.round(r.low1)}, avg ${Math.round(r.avg)} fps${r.gpu_temp ? `, GPU max ${r.gpu_temp}°C` : ""}${r.slow_s >= 30 ? ", slowed by heat" : ""}`)}"></circle>`).join("");
+  svg.innerHTML = grid + xs + `<path class="avg" d="${line("avg")}"/><path class="low" d="${line("low1")}"/>` + pts;
+  const best = Math.max(...rows.map(r => r.low1)), hot = Math.max(0, ...rows.map(r => r.gpu_temp || 0));
+  $("#hi-facts").innerHTML = `${rows.length} session${rows.length > 1 ? "s" : ""} · best 1% low <b>${Math.round(best)}</b>${hot ? ` · hottest GPU <b>${hot}°C</b>` : ""}`;
+}
+
+// ---------- per game ----------
+let GAMES = [];
+async function loadGames() {
+  GAMES = await call("games");
+  const sel = $("#pg-game"), keep = sel.value;
+  sel.innerHTML = GAMES.map(g => `<option>${esc(g.game)}</option>`).join("");
+  if (GAMES.some(g => g.game === keep)) sel.value = keep;
+  renderGame();
+}
+function renderGame() {
+  const g = GAMES.find(x => x.game === $("#pg-game").value);
+  if (!g) return;
+  $("#pg-state").textContent = [g.mouse ? "own curve" : "mode's curve", g.vib != null ? `vibrance ${g.vib}%` : "desktop vibrance"].join(" · ");
+  const r = $("#pg-vib");
+  r.value = g.vib ?? (V?.desktop ?? 50); rangeFill(r);
+  $("#pg-vib-v").textContent = g.vib != null ? g.vib + "%" : "—";
+}
+
+// ---------- settings: network, startup, driver ----------
+async function loadNet(n) {
+  n = n || await call("net");
+  $$("[data-net]").forEach(c => { c.checked = !!n.modes[c.dataset.net]; c.closest(".setting").hidden = !(c.dataset.net in n.modes); });
+  if (document.activeElement !== $("#n-mbps")) $("#n-mbps").value = n.mbps;
+  if (document.activeElement !== $("#n-pause")) $("#n-pause").value = n.pause.join(", ");
+  if (document.activeElement !== $("#n-cap")) $("#n-cap").value = n.cap.join(", ");
+  const a = $("#n-admin");
+  a.className = "pill " + (n.admin ? "on" : "warn");
+  a.innerHTML = n.admin ? `${icon("check")}Ready` : "Upload caps need admin tweaks";
+}
+async function loadStartup() {
+  const r = await call("startup_apps"), on = r.apps.filter(a => a.on).length;
+  $("#su-facts").textContent = `${on} of ${r.apps.length} start with Windows`;
+  $("#su tbody").innerHTML = r.apps.map(a => `<tr data-id="${esc(a.id)}"><td><div>${esc(a.name)}</div><div class="cmd" title="${esc(a.command)}">${esc(a.command)}</div></td>
+    <td class="ink2">${esc(a.where)}</td><td>${a.locked ? `<span class="lockc" data-tip="Anti-cheat and Windows Security are never switched off by Lanes">${icon("lock")}${a.on ? "On" : "Off"}</span>`
+      : `<label class="switch" ${a.admin && !r.admin ? 'data-tip="All-users apps need admin tweaks"' : ""}><input type="checkbox" data-su ${a.on ? "checked" : ""} ${a.admin && !r.admin ? "disabled" : ""}><span></span></label>`}</td></tr>`).join("");
+}
+async function loadDriver(force = false) {
+  $("#dr-body").textContent = "Checking…";
+  loadCheckup(force);
+  const d = await call("driver", force);
+  $("#dr-checked").textContent = d.checked ? `Checked ${d.checked}` : "";
+  const rows = d.cards.map(c => `<div class="dr-row">${icon("gpu")}<span style="flex:1">${esc(c.name)} <span class="muted small">${c.vram_gb ? `${c.vram_gb} GB` : ""}</span></span>
+    <span class="muted small">${esc(c.vendor === "NVIDIA" && d.installed ? d.installed : c.driver)}</span></div>`).join("");
+  let st = "";
+  if (d.installed && d.latest) st = d.newer
+    ? `<div class="banner warn" style="margin-top:10px"><div class="txt">NVIDIA driver <b>${esc(d.latest.version)}</b> is out (${esc(d.latest.date)}). You have ${esc(d.installed)}.</div><button class="btn sm primary" data-link="${esc(d.latest.url)}">${icon("ext")}Get it</button></div>`
+    : `<div style="margin-top:10px"><span class="chip ok">${icon("check")}Up to date</span> <span class="muted small">${esc(d.installed)} is NVIDIA's newest Game Ready driver for this card</span></div>`;
+  else if (d.installed) st = `<div class="muted small" style="margin-top:10px">${esc(d.error || "NVIDIA doesn't list this card")}.</div>`;
+  else st = `<div class="muted small" style="margin-top:10px">The newest-driver check is for NVIDIA cards. AMD Software and Intel's Arc Control check their own drivers.</div>`;
+  $("#dr-body").innerHTML = (rows || `<div class="muted">No graphics card found</div>`) + st;
+}
+// BIOS, chipset, Windows Update and devices (checkup.py). Lanes only reads and links: it installs nothing.
+async function loadCheckup(force = false) {
+  const row = (ic, main, sub, right = "") => `<div class="dr-row ck-row">${icon(ic)}<span style="flex:1"><div>${main}</div>${sub ? `<div class="muted small">${sub}</div>` : ""}</span>${right}</div>`;
+  const link = (url, label) => `<button class="btn sm ghost" data-link="${esc(url)}">${icon("ext")}${esc(label)}</button>`;
+  const draw = (c, waiting) => {
+    const b = c.board, ch = c.chipset, w = c.windows;
+    let html = row("cpu", `BIOS <b>${esc(b.bios)}</b> <span class="muted small">${esc(b.date)}</span>`,
+      `${esc(b.maker)} ${esc(b.model)}. Lanes can't see the maker's newest version; their page lists it.`, link(b.url, `${b.maker || "Maker"}'s page`));
+    html += row("gauge", `${esc(ch.name)} <b>${esc(ch.version || "not installed")}</b>`,
+      ch.chip ? `For the ${esc(ch.chip)} chipset. Compare with the newest on ${esc(ch.vendor)}'s page.` : `Compare with the newest on ${esc(ch.vendor)}'s page.`,
+      link(ch.url, `${ch.vendor}'s page`));
+    let st;
+    if (waiting) st = `<span class="muted small"><span class="spin" style="display:inline-block;vertical-align:-3px;width:12px;height:12px"></span> Asking Windows Update…</span>`;
+    else if (c.error) st = `<span class="chip warn">${esc(c.error)}</span>`;
+    else {
+      const sw = (c.updates || []).filter(u => !u.driver), dr = (c.updates || []).filter(u => u.driver);
+      const chips = [];
+      if (!sw.length && !dr.length) chips.push(`<span class="chip ok">${icon("check")}Up to date</span>`);
+      if (sw.length) chips.push(`<span class="chip ${sw.some(u => u.security) ? "warn" : "acc"}" title="${esc(sw.map(u => u.title).join("\n"))}">${sw.length} update${sw.length > 1 ? "s" : ""} waiting</span>`);
+      if (dr.length) chips.push(`<span class="chip acc" title="${esc(dr.map(u => u.title).join("\n"))}">${dr.length} driver update${dr.length > 1 ? "s" : ""}${dr.every(u => u.optional) ? " (optional)" : ""}</span>`);
+      if (c.reboot) chips.push(`<span class="chip warn">Restart needed</span>`);
+      st = chips.join(" ");
+    }
+    const list = !waiting && c.updates?.length ? `<div class="ck-list">${c.updates.map(u => `<div>${esc(u.title)} <span class="muted">${u.mb} MB${u.driver ? " · driver" : ""}${u.optional ? " · optional" : ""}</span> ${u.display?`<button class="btn sm" data-display-update="${esc(u.uid)}" data-rev="${esc(u.revision)}" data-title="${esc(u.title)}">Install display driver</button>`:""}</div>`).join("")}</div>` : "";
+    html += row("monitor", `${esc(w.name)} ${esc(w.release)} <span class="muted small">build ${esc(w.build)}</span>`,
+      st + list, link("ms-settings:windowsupdate", "Windows Update"));
+    if (!waiting && c.devices?.length)
+      html += row("x", `<b>${c.devices.length} device${c.devices.length > 1 ? "s" : ""} with a problem</b>`,
+        c.devices.map(d => `${esc(d.name || d.cls)} <span class="muted">(code ${d.code})</span>`).join("<br>"), link("devmgmt.msc", "Device Manager"));
+    else if (!waiting) html += row("check", "No devices with problems", "", "");
+    $("#ck-body").innerHTML = html;
+  };
+  const quick = await call("checkup", false, false);
+  draw(quick, !quick.checked || force);
+  if (!quick.checked || force) draw(await call("checkup", force, true), false);
+}
+
+// ---------- disk cleanup ----------
+const CL = { scan: null, sel: null, result: null, busy: false };
+function fmtB(b) {
+  if (!b) return "0 MB";
+  if (b < 1024 ** 2) return "<1 MB";
+  if (b < 1024 ** 3) return `${Math.floor(b / 1024 ** 2)} MB`;
+  return `${(Math.floor(b / 1024 ** 3 * 10) / 10).toFixed(1)} GB`;  // never rounds up
+}
+// ---------- battery (laptops) ----------
+const BAT = { r: null, busy: false };
+const hm = s => { if (!s) return "—"; const h = Math.floor(s / 3600), m = Math.round(s % 3600 / 60); return h ? `${h} h ${m} min` : `${m} min`; };
+function batChart(hist) {
+  const h = hist.filter(x => x.design);
+  if (h.length < 2) return "";
+  const W = 600, H = 120, lo = Math.min(50, ...h.map(x => x.full / x.design * 100)) - 5;
+  const X = i => i / (h.length - 1) * W, Y = p => H - (p - lo) / (105 - lo) * H;
+  const pts = h.map((x, i) => `${X(i).toFixed(1)},${Y(x.full / x.design * 100).toFixed(1)}`).join(" ");
+  const swaps = h.map((x, i) => x.changed ? `<line class="swap" x1="${X(i)}" x2="${X(i)}" y1="0" y2="${H}"/>` : "").join("");
+  return `<div class="bat-chart"><div class="muted small">Capacity against new, week by week</div>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><line class="base" x1="0" x2="${W}" y1="${Y(100)}" y2="${Y(100)}"/><line class="base worn" x1="0" x2="${W}" y1="${Y(80)}" y2="${Y(80)}"/>${swaps}<polyline points="${pts}"/></svg>
+    <div class="bat-axis muted small"><span>${esc(h[0].start)}</span><span>80% line</span><span>${esc(h[h.length - 1].end)}</span></div></div>`;
+}
+function renderBattery() {
+  const r = BAT.r, card = $("#bat-card");
+  card.hidden = !r || !r.has;
+  if (!r || !r.has) return;
+  const L = r.live || {};
+  $("#bat-sub").textContent = `${L.pct}% · ${L.plugged ? "plugged in" : L.left ? `${hm(L.left)} left` : "on battery"}`;
+  if (r.error) { $("#bat-body").innerHTML = `<div class="muted small">${esc(r.error)}</div>`; return; }
+  const hl = r.health, lv = hl == null ? null : hl >= 80 ? ["Good", "done"] : hl >= 60 ? ["Worn", "warn"] : ["Replace soon", "bad"];
+  const note = hl == null ? "" : hl >= 80 ? "" : hl >= 60 ? "It holds noticeably less than when new. Windows and most makers count a battery below 80% as worn."
+    : "It holds well under two thirds of its first charge. A new battery would bring back the time away from the charger.";
+  const wh = v => v ? (v / 1000).toFixed(1) + " Wh" : "—";
+  $("#bat-body").innerHTML = `<div class="bat-top">
+      <div class="bat-big"><b>${hl ?? "—"}<small>%</small></b><span class="muted small">of its capacity when new</span>${lv ? `<span class="chip ${lv[1]}">${lv[0]}</span>` : ""}</div>
+      <div class="dh-m"><small>Full charge now</small><b>${wh(r.batteries.reduce((a, b) => a + b.full, 0))}</b><small class="muted">new: ${wh(r.batteries.reduce((a, b) => a + b.design, 0))}</small></div>
+      <div class="dh-m"><small>Charge cycles</small><b>${r.cycles ?? "—"}</b></div>
+      <div class="dh-m"><small>A full charge lasts</small><b>${hm(r.runtime_full)}</b>${r.runtime_new ? `<small class="muted">when new: ${hm(r.runtime_new)}</small>` : ""}</div>
+    </div>
+    ${note ? `<div class="muted small bat-note">${note}</div>` : ""}
+    ${batChart(r.history)}
+    <div class="muted small">From Windows' own battery report. Times are Windows' estimates for ordinary use; a game drains it faster.</div>`;
+}
+async function loadBattery(fresh = false) {
+  if (BAT.busy) return;
+  BAT.busy = true;
+  try { BAT.r = await call("battery", fresh); } finally { BAT.busy = false; }
+  renderBattery();
+}
+
+// ---------- drive health ----------
+const DH = { r: null, busy: false };
+const ago = t => { const s = Date.now() / 1000 - t; return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; };
+const hoursTxt = h => h == null ? "—" : h < 48 ? `${h} h` : h < 24 * 400 ? `${Math.round(h / 24)} days` : `${(h / 24 / 365).toFixed(1)} years`;
+function renderDisks() {
+  const r = DH.r, body = $("#dh-body");
+  if (!r) return;
+  if (r.error) { body.innerHTML = `<div class="muted small">${esc(r.error)}</div>`; return; }
+  const read = r.drives.map(d => d.read_at).filter(Boolean);
+  $("#dh-sub").textContent = DH.busy ? "Reading…" : read.length ? `Readings ${ago(Math.min(...read))}` : "";
+  const lv = { good: ["Good", "done"], watch: ["Watch", "warn"], bad: ["Failing", "bad"] };
+  const row = d => {
+    const c = d.c || {}, life = c.wear != null && d.media === "SSD" ? 100 - c.wear : null;
+    const h = d.hist.filter(p => p[1] != null);
+    const trend = h.length > 1 && life != null ? `${h[h.length - 1][1] - h[0][1]}% used since ${new Date(h[0][0] * 1000).toLocaleDateString()}` : "";
+    return `<div class="dh-row">
+      <div class="dh-name"><svg class="i"><use href="#${d.media === "HDD" ? "disc" : "hdd"}"/></svg><div><b>${esc(d.name)}</b>
+        <div class="muted small">${esc([d.bus, d.media].filter(x => x && x !== "Unspecified").join(" "))} · ${fmtB(d.size)}${d.letters.length ? " · " + d.letters.join(" ") : ""}</div></div></div>
+      <span class="chip ${lv[d.level][1]}" data-tip="${esc(`Windows says: ${d.health}`)}">${lv[d.level][0]}</span>
+      <div class="dh-m"><small>Life left</small>${life != null ? `<div class="dh-life"><i style="width:${life}%" class="${life < 30 ? "low" : ""}"></i></div><b>${life}%</b>` : `<b class="muted">${d.media === "HDD" ? "n/a" : "—"}</b>`}</div>
+      <div class="dh-m"><small>Temperature</small><b>${c.temp ? c.temp + " °C" : "—"}</b>${c.temp_max ? `<small class="muted">limit ${c.temp_max} °C</small>` : ""}</div>
+      <div class="dh-m"><small>Powered on</small><b>${hoursTxt(c.hours)}</b></div>
+      <div class="dh-m"><small>Errors</small><b>${d.c ? (c.read_err || 0) + (c.write_err || 0) : "—"}</b></div>
+      ${d.notes.length || trend ? `<div class="dh-notes muted small">${[...d.notes.map(esc), trend].filter(Boolean).join(" ")}</div>` : ""}
+    </div>`;
+  };
+  const need = !r.drives.some(d => d.c) || r.why;
+  const msg = { admin: r.admin_can === false ? "Temperature, wear and hours need a Windows administrator account." : `Temperature, wear and hours need admin tweaks. <button class="link" data-act="admin">Turn on admin tweaks</button>`,
+    update: `Lanes' admin helper is older than this version. Update it in Settings › Admin tweaks, then read again.`,
+    busy: "The admin helper didn't answer in time. Try Read again in a minute.", failed: "Windows didn't share the detailed readings this time." }[r.why];
+  body.innerHTML = (r.drives.length ? r.drives.map(row).join("") : `<div class="muted small">Windows didn't list any drives.</div>`)
+    + (need && msg ? `<div class="dh-need muted small">${msg}</div>` : "");
+}
+async function loadDisks(fresh = false) {
+  if (DH.busy) return;
+  DH.busy = true; renderDisks();
+  try { DH.r = await call("disk_health", fresh); } finally { DH.busy = false; }
+  renderDisks();
+}
+
+// ---------- PC tab: temperatures, network use, Windows events, installed apps, duplicate files ----------
+const PC = { tpH: 24, nu: "today", ev: "7d", harmless: false, iaSort: "size", iaFind: "", ia: null, iaTimer: 0, evR: null, du: null, duRes: null, duTimer: 0, duRoot: null, duDrives: [], duShow: 40 };
+const when = t => new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+async function pcIcons(rows, redraw) {
+  const need = [...new Set(rows.map(r => r.ico).filter(i => i && !(i in ICO)))];
+  if (!need.length) return;
+  const got = await call("app_icons", need) || {};
+  for (const i of need) ICO[i] = got[i] || "";
+  redraw();
+}
+function tpChart(r) {
+  const p = r.points;
+  if (p.length < 2) return `<div class="muted small">Lanes takes a reading every minute while it runs. The graph fills in from here.</div>`;
+  const W = 600, H = 150, t0 = p[0][0], t1 = p[p.length - 1][0];
+  const X = t => (t - t0) / Math.max(1, t1 - t0) * W, Yc = c => H - (Math.min(100, Math.max(20, c)) - 20) / 80 * H, Yp = v => H - Math.min(100, v) / 100 * H;
+  const line = (i, Y, cls) => { const s = p.filter(x => x[i] != null).map(x => `${X(x[0]).toFixed(1)},${Y(x[i]).toFixed(1)}`).join(" "); return s ? `<polyline class="${cls}" points="${s}"/>` : ""; };
+  const grid = [40, 60, 80].map(c => `<line class="grid" x1="0" x2="${W}" y1="${Yc(c)}" y2="${Yc(c)}"/>`).join("");
+  const held = p.filter(x => x[4] != null && x[4] < 90).map(x => `<rect class="held" x="${(X(x[0]) - 1).toFixed(1)}" y="${H - 6}" width="3" height="6"/>`).join("");
+  return `<div class="tp-chart"><div class="tp-y">${[100, 80, 60, 40, 20].map(c => `<span style="top:${Yc(c) / H * 100}%">${c}°</span>`).join("")}</div>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}<line class="hot" x1="0" x2="${W}" y1="${Yc(r.hot)}" y2="${Yc(r.hot)}"/>
+      ${line(1, Yp, "cpu")}${line(3, Yp, "gl")}${line(5, Yc, "zone")}${line(2, Yc, "gpu")}${held}</svg>
+    <div class="tp-axis"><span>${when(t0)}</span><span>${when(t1)}</span></div>
+    <div class="tp-legend">${r.has.gpu ? `<span class="gpu"><i></i>GPU °C</span>` : ""}${r.has.zone ? `<span class="zone"><i></i>Board sensor °C</span>` : ""}
+      ${r.has.load ? `<span class="gl"><i></i>GPU load %</span>` : ""}<span class="cpu"><i></i>CPU load %</span><span class="hotl"><i></i>${r.hot} °C: cards start slowing</span>
+      ${r.has.limit ? `<span class="heldl"><i></i>CPU held back</span>` : ""}</div></div>`;
+}
+async function loadTemps() {
+  const r = await call("temps", PC.tpH), n = r.now;
+  $("#tp-sub").textContent = r.gpu_name || "";
+  if (!n) { $("#tp-body").innerHTML = `<div class="muted small">Lanes takes a reading every minute while it runs. Come back in a few minutes.</div>`; return; }
+  const m = (label, val, tip, cls = "") => `<div class="dh-m ${cls}"${tip ? ` data-tip="${esc(tip)}"` : ""}><small>${label}</small><b>${val}</b></div>`;
+  const span = r.span >= 3600 ? `${Math.round(r.span / 3600)} h` : `${Math.max(1, Math.round(r.span / 60))} min`;
+  $("#tp-body").innerHTML = `<div class="tp-stats">
+      ${m("GPU now", n[2] != null ? `${n[2]} °C` : "—", r.has.gpu ? "" : "This graphics card doesn't report its temperature to Windows.")}
+      ${m(`GPU peak (${span})`, r.peak_gpu ? `${r.peak_gpu[0]} °C` : "—", r.peak_gpu ? `At ${when(r.peak_gpu[1])}` : "")}
+      ${m(`GPU at ${r.hot} °C or more`, `${r.hot_min} min`, "Around this temperature most cards lower their clocks to protect themselves.", r.hot_min ? "warn" : "")}
+      ${m("CPU held back", r.has.limit ? `${r.held_min} min` : "—", "Minutes Windows ran the CPU below 90% of its normal top speed, because of heat or power limits.", r.held_min > 10 ? "warn" : "")}
+      ${r.has.zone ? m("Board sensor now", n[5] != null ? `${n[5]} °C` : "—", "A temperature the PC's firmware reports (an ACPI thermal zone). On many PCs it sits near the CPU.") : ""}
+      ${m("CPU load now", `${n[1]}%`)}
+    </div>${tpChart(r)}
+    <div class="muted small">A reading every minute while Lanes runs, kept for 7 days. CPU core temperature needs a kernel driver, which Lanes never installs; Windows' own "CPU held back" shows when heat or power slowed it.</div>`;
+}
+async function loadNetUse(fresh = false) {
+  const body = $("#nu-body");
+  body.innerHTML = `<div class="muted small">Asking Windows…</div>`;
+  const r = await call("net_use", PC.nu, fresh);
+  if (r.error) { $("#nu-sub").textContent = ""; body.innerHTML = `<div class="muted small">${esc(r.error)}</div>`; return; }
+  $("#nu-sub").textContent = `↓ ${fmtB(r.total.down)} · ↑ ${fmtB(r.total.up)} all apps`;
+  const draw = () => {
+    const top = r.apps[0]?.total || 1;
+    body.innerHTML = (r.apps.length ? r.apps.slice(0, 30).map(a => `<div class="nu-row"${a.path ? ` title="${esc(a.path)}"` : ""}>${appIco(a)}<span class="st-n">${esc(a.name)}</span>
+        <span class="st-s" data-tip="Downloaded">↓ ${fmtB(a.down)}</span><span class="st-s" data-tip="Uploaded">↑ ${fmtB(a.up)}</span><i class="st-bar" style="width:${a.total / top * 100}%"></i></div>`).join("")
+      : `<div class="muted small">Windows has no data use recorded for this time.</div>`)
+      + (r.apps.length > 30 || r.more ? `<div class="muted small st-more">${r.apps.length - 30 + r.more} more apps used less</div>` : "")
+      + `<div class="muted small pc-foot">From Windows' own data-usage records, the same numbers as Settings › Network › Data usage. Every network adapter counted. Anti-cheat and Riot programs aren't listed.</div>`;
+  };
+  draw(); pcIcons(r.apps.slice(0, 30), draw);
+}
+const SEV = { serious: ["Serious", "bad"], check: ["Worth a look", "warn"], harmless: ["Harmless", ""] };
+function renderEvents() {
+  const r = PC.evR, body = $("#ev-body");
+  if (!r) return;
+  if (r.error) { body.innerHTML = `<div class="muted small">${esc(r.error)}</div>`; return; }
+  const c = r.counts;
+  $("#ev-sub").textContent = c.serious ? `${c.serious} serious · ${c.check} worth a look` : c.check ? `Nothing serious · ${c.check} worth a look` : "Nothing serious";
+  const gs = r.groups.filter(g => PC.harmless || g.sev !== "harmless");
+  body.innerHTML = (gs.length ? gs.slice(0, 60).map(g => `<div class="ev-row">
+      <span class="chip ${SEV[g.sev][1]}">${SEV[g.sev][0]}</span>
+      <div class="ev-t" data-tip="${esc(`${g.source}: ${g.sample || "no message"}`)}"><b>${esc(g.title)}</b><div class="muted small">${esc(g.what)}${g.fix ? ` <span class="ev-fix">${esc(g.fix)}</span>` : ""}</div></div>
+      <div class="dh-m"><small>Times</small><b>${g.n}</b></div><div class="dh-m"><small>Last</small><b>${ago(g.last)}</b></div></div>`).join("")
+    : `<div class="muted small">Windows logged no errors or warnings in this time.</div>`)
+    + (!PC.harmless && c.harmless ? `<div class="muted small st-more">${c.harmless} kinds of harmless notes hidden</div>` : "")
+    + (r.capped ? `<div class="muted small">Only the newest ${r.n.toLocaleString()} entries were read.</div>` : "");
+}
+async function loadEvents(fresh = false) {
+  $("#ev-body").innerHTML = `<div class="muted small">Reading Windows' event log…</div>`;
+  PC.evR = await call("win_events", PC.ev, fresh);
+  renderEvents();
+}
+const ymd = s => s ? new Date(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8)).toLocaleDateString() : "—";
+function renderInstalled() {
+  const r = PC.ia, body = $("#ia-body");
+  if (!r) return;
+  if (r.error) { body.innerHTML = `<div class="muted small">${esc(r.error)}</div>`; return; }
+  $("#ia-sub").textContent = `${r.apps.length} apps · ${fmtB(r.total)}${r.measuring ? ` · measuring ${r.measuring} folders` : ""}`;
+  const f = PC.iaFind.trim().toLowerCase();
+  let apps = r.apps.filter(a => !f || `${a.name} ${a.publisher}`.toLowerCase().includes(f));
+  apps = [...apps].sort(PC.iaSort === "name" ? (a, b) => a.name.localeCompare(b.name) : PC.iaSort === "date" ? (a, b) => (b.date || "").localeCompare(a.date || "") : (a, b) => (b.size || 0) - (a.size || 0));
+  const size = a => a.size ? `<span${a.how === "installer" ? ` data-tip="The size the app gave Windows when it installed"` : a.how === "partial" ? ` data-tip="At least this much: the folder was too big to measure fully"` : ` data-tip="Its folder, measured by Lanes"`}>${fmtB(a.size)}</span>` : a.folder && r.measuring ? `<span class="muted">measuring…</span>` : `<span class="muted" data-tip="The app didn't tell Windows its size or folder">—</span>`;
+  body.innerHTML = (apps.length ? apps.map(a => `<div class="ia-row">${appIco(a)}<div class="st-n"><b>${esc(a.name)}</b><div class="muted small">${esc([a.publisher, a.version].filter(Boolean).join(" · "))}</div></div>
+      <span class="st-s">${ymd(a.date)}</span><span class="st-s">${size(a)}</span>
+      <div class="acts">${a.riot ? `<span class="muted small" data-tip="Lanes never touches Riot's apps or files.">Left alone</span>` : `${a.folder ? `<button class="btn sm ghost" data-ia-dir="${esc(a.id)}" data-tip="Open its folder">${icon("folder")}</button>` : ""}
+        ${a.can_uninstall ? `<button class="btn sm ghost" data-ia-un="${esc(a.id)}">Uninstall</button>` : `<span class="muted small" data-tip="It has no uninstaller of its own. Windows Settings may still remove it.">—</span>`}`}</div></div>`).join("")
+    : `<div class="muted small">No app matches.</div>`)
+    + `<div class="muted small pc-foot">Store apps and some Windows parts are listed in Windows Settings. <button class="link" id="ia-settings">Open Installed apps</button></div>`;
+  pcIcons(apps.slice(0, 200), renderInstalledIcons);
+}
+function renderInstalledIcons() { if (tab === "pc") renderInstalled(); }
+async function loadInstalled() {
+  clearTimeout(PC.iaTimer);
+  PC.ia = await call("installed_apps");
+  renderInstalled();
+  if (PC.ia.measuring && tab === "pc") PC.iaTimer = setTimeout(loadInstalled, 4000);
+}
+function renderDupes() {
+  const body = $("#du-body"), s = PC.du, res = PC.duRes;
+  $("#du-go").innerHTML = s?.running ? `${icon("x")}Stop` : `${icon("search")}Find`;
+  $("#du-sub").textContent = PC.duRoot ? `In ${PC.duRoot}` : "";
+  if (s?.running) {
+    body.innerHTML = s.phase === "list" ? `<div class="st-prog"><span class="spin"></span><div><b>Listing files · ${s.files.toLocaleString()}</b><div class="muted small st-cur">${esc(s.current)}</div></div></div>`
+      : `<div class="st-prog"><span class="spin"></span><div><b>Comparing files that have the same size</b><div class="muted small">${fmtB(s.hashed)} of ${fmtB(s.to_hash)} read</div></div></div>
+         <div class="st-track"><i style="width:${s.to_hash ? Math.min(100, s.hashed / s.to_hash * 100) : 0}%"></i></div>`;
+    return;
+  }
+  if (!res) {
+    body.innerHTML = s?.error ? `<div class="muted small">${esc(s.error)}</div>`
+      : `<div class="muted small">Pick a drive or folder and press Find. Lanes compares file contents byte for byte, so only real copies are shown. It skips Windows' own folders, links, cloud files that aren't on this PC, and Riot's folders.</div>`;
+    return;
+  }
+  const st = res.status, gs = res.groups, extra = gs.reduce((a, g) => a + g.size * (g.files.filter(f => !f.gone).length - 1), 0);
+  const head = `<div class="du-sum"><b>${gs.length ? `${gs.length} sets of copies · ${fmtB(extra)} in extra copies` : "No duplicate files found"}</b>
+    <span class="muted small">${st.files.toLocaleString()} files checked in ${st.root}${st.cancelled ? " · stopped early" : ""}${st.cloud ? ` · ${st.cloud.toLocaleString()} online-only files skipped` : ""}</span></div>`;
+  const grp = (g, gi) => {
+    const left = g.files.filter(f => !f.gone).length;
+    return `<div class="du-group"><div class="du-gh"><b>${left} copies</b> · ${fmtB(g.size)} each · <span class="muted">${fmtB(g.size * (left - 1))} extra</span></div>
+      ${g.files.map(f => { const i = f.path.lastIndexOf("\\"); return `<div class="du-file${f.gone ? " gone" : ""}">${icon("file")}<span class="st-n" title="${esc(f.path)}">${esc(f.path.slice(i + 1))}<small class="muted"> ${esc(f.path.slice(0, i))}</small></span>
+        <span class="st-s" data-tip="Last changed">${new Date(f.mtime * 1000).toLocaleDateString()}</span>
+        <span class="acts">${f.gone ? `<span class="muted small">moved</span>` : `<button class="btn sm ghost" data-du-show="${esc(f.path)}" data-tip="Show in File Explorer">${icon("external")}</button>
+          <button class="btn sm ghost" data-du-bin="${esc(f.path)}" data-g="${gi}" ${left < 2 ? "disabled" : ""} data-tip="${left < 2 ? "The last copy always stays" : "Move this copy to the Recycle Bin"}">Recycle</button>`}</span></div>`; }).join("")}</div>`;
+  };
+  body.innerHTML = head + gs.slice(0, PC.duShow).map(grp).join("")
+    + (gs.length > PC.duShow ? `<button class="btn sm ghost" id="du-more">Show ${Math.min(40, gs.length - PC.duShow)} more</button>` : "")
+    + (st.more ? `<div class="muted small">${st.more} smaller sets not shown.</div>` : "")
+    + `<div class="muted small pc-foot">Recycle moves one copy to the Recycle Bin, where you can put it back. Lanes checks the copies still match first, and the last copy always stays.</div>`;
+}
+async function duPoll() {
+  clearTimeout(PC.duTimer);
+  PC.du = await call("dupes_status");
+  if (PC.du?.running) { renderDupes(); if (tab === "pc") PC.duTimer = setTimeout(duPoll, 700); return; }
+  PC.duRes = PC.du?.done && !PC.du.error ? await call("dupes_result") : null;
+  if (PC.du?.root) PC.duRoot = PC.du.root;
+  renderDupes();
+}
+async function loadDupes() {
+  const r = await call("storage_drives");
+  PC.duDrives = r.drives;
+  if (!PC.duRoot) PC.duRoot = (PC.duDrives.find(d => /^c:/i.test(d.root)) || PC.duDrives[0])?.root || null;
+  $("#du-drives").innerHTML = PC.duDrives.map(d => `<button data-v="${esc(d.root)}" data-tip="${esc(`${d.fs} · ${fmtB(d.used)} used`)}">${esc(d.root.replace(/\\$/, ""))}</button>`).join("");
+  seg($("#du-drives"), PC.duRoot, v => { PC.duRoot = v; renderDupes(); });
+  await duPoll();
+}
+async function confirmUninstall(id, name, protect=false) {
+    const ok = await modal({ title: `Uninstall ${name || "this app"}?`, body: protect ? "Lanes will first create and verify a new Windows restore point. If that fails, the uninstaller will not run." : "Its own uninstaller opens and asks its own questions. Windows may ask for permission first.", ok: "Uninstall", danger: true });
+    if (!ok) return;
+    const err = await call(protect ? "protected_remove" : "app_uninstall", id);
+    toast(err || `${name || "The app"}'s uninstaller is open. The list updates when you come back here.`, 4200);
+}
+async function detailedScan() {
+  const button = $("#dx-scan"), box = $("#dx-results");
+  button.disabled = true;
+  box.textContent = "Reading Windows diagnostics… This can take up to two minutes.";
+  try {
+    const sections = Object.entries(await call("dx_scan"));
+    box.innerHTML = sections.map(([title,rows]) => `<details><summary>${esc(title)} (${rows.length})</summary><ul>${rows.map(row => `<li>${esc(row)}</li>`).join("")}</ul></details>`).join("") || "DxDiag couldn't complete this scan. Try again later.";
+  } catch { box.textContent = "Windows diagnostics unavailable."; }
+  finally { button.disabled = false; }
+}
+function renderAdvice(m) {
+  const box = $("#pc-advice");
+  box.innerHTML = '<h3>Optimization suggestions</h3>' + (m.actions.map(([reason,label],i) =>
+    `<div class="maker-line"><span>${esc(reason)}</span><button class="btn sm" data-advice="${i}">${esc(label)}</button></div>`).join("") ||
+    '<div class="muted">No immediate memory, CPU or storage pressure in this sample.</div>') +
+    '<div class="small muted">Refresh to sample again. You choose which changes to apply.</div>';
+  box.onclick = e => {
+    const b = e.target.closest("[data-advice]");
+    if (b) { const [,,tab,sel] = m.actions[b.dataset.advice]; goTab(tab,sel); }
+  };
+}
+
+function renderMachine(m) {
+  renderAdvice(m);
+  $("#machine-sub").textContent = [m.chassis,m.maker,m.model].filter(Boolean).join(" · ");
+  const fields = [["Windows",m.windows],["Processor", m.cpu + " · " + m.threads + " threads · " + m.cpuLoad + "% in use"],
+    ["Memory",m.ram + " GB · " + m.load + "% in use"], ...m.disks.map(d => [d.drive,d.free + " GB free of " + d.size + " GB"]), ...m.gpus.map(g => ["Graphics", g.name + (g.vram_gb ? " · " + g.vram_gb + " GB" : "")]),
+    ["Motherboard",[m.board_maker,m.board].filter(Boolean).join(" ")],["BIOS", m.bios], ...m.devices.map(d => [d.kind, [d.maker, d.name].filter(Boolean).join(" ")])];
+  $("#machine-body").innerHTML = '<dl class="hardware">' + fields.filter(([,v]) => v).map(([k,v]) =>
+    `<div><dt class="small muted">${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("") + "</dl>" +
+    (m.devices.length ? "" : '<span class="small muted">No supported USB peripherals detected.</span>');
+}
+const verdictLabels = {replaced:"Replaced", turn_on:"Setup needed", partly:"Partial", keep:"Keep", needed:"Required", optional:"Optional"};
+function renderMakers({rows, summary:s}) {
+  $("#maker-sub").textContent = `${s.found} found · ${s.replaced} replaced · ${s.mb} MB in use`;
+  const box = $("#maker-body");
+  box.innerHTML = rows.map((r,i) => {
+    const startup = r.startup.map((a,j) => `<div class="maker-line small">Startup · ${esc(a.name)} · ${a.on ? "On" : "Off"}
+      ${a.locked || r.role === "needed" ? " (protected)" : `<button class="link" data-start="${j}">${a.on ? "Disable" : "Enable"} at startup${a.admin ? " (admin)" : ""}</button>`}</div>`).join("");
+    const services = r.services.map(a => esc(a.display || a.name) + (a.running ? " (running)" : " (stopped)")).join(", ");
+    return `<article class="maker-entry" data-row="${i}">
+      <div class="maker-line"><strong>${esc(r.name)}</strong><span class="pill ${r.verdict === "replaced" ? "on" : r.verdict === "partly" ? "accent" : ""}">${verdictLabels[r.verdict]}</span>
+      <span class="muted small">${esc(r.version)} · ${r.running ? r.mb+" MB" : "Not running"}</span></div>
+      <p>${esc(r.why)} ${esc(r.note)}</p>
+      ${services ? `<div class="muted small">Services · ${services}</div>` : ""}${startup}
+      <div class="maker-line">${r.covers.map((f,j) => `<button class="btn sm ghost" data-feature="${j}">${esc(f.label)}${f.ready ? "" : " (inactive)"}</button>`).join("")}
+      ${r.folder ? '<button class="btn sm" data-folder>Open folder</button>' : ""}
+      ${r.settings_app ? '<button class="btn sm" data-settings>Windows apps</button>' : ""}
+      ${r.uninstall_id && ["replaced","optional"].includes(r.verdict) ? '<button class="btn sm" data-remove>Uninstall</button>' : ""}</div>
+    </article>`;
+  }).join("") || '<p class="muted">No matching maker apps found.</p>';
+  box.dataset.loaded = "yes";
+  box.onclick = async e => {
+    const b = e.target.closest("button");
+    if (!b || b.disabled) return;
+    const r = rows[b.closest("article").dataset.row], d = b.dataset;
+    if ("feature" in d) { const f = r.covers[d.feature]; return goTab(f.tab, f.sel); }
+    if ("settings" in d) return call("apps_settings");
+    if ("folder" in d) { if (!await call("maker_folder", r.id)) toast("Folder unavailable."); return; }
+    if ("remove" in d) return busy(b,()=>confirmUninstall(r.uninstall_id, r.name,true));
+    if ("start" in d) {
+      const a = r.startup[d.start];
+      b.disabled = true;
+      try {
+        if (!await call("startup_set", a.id, !a.on)) toast("Windows didn't allow that change.");
+        loadStartup(); refreshInventory();
+      } finally { b.disabled = false; }
+    }
+  };
+}
+async function refreshInventory() {
+  const btn = $("#machine-refresh");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  await Promise.all([["machine",renderMachine],["maker",renderMakers]].map(async ([id,render]) => {
+    const box = $("#" + id + "-body");
+    try { render(await call(id === "machine" ? id : "maker_apps")); }
+    catch { box.textContent = "Unable to read this information. Try Refresh."; box.dataset.loaded = "no"; $("#" + id + "-sub").textContent = ""; }
+  }));
+  btn.disabled = false;
+}
+
+function loadPC() { window.loadControls(); refreshInventory(); loadTemps(); loadNetUse(); if (!PC.evR) loadEvents(); loadInstalled(); loadDupes(); }
+function wireControls() {
+  let audio, plans;
+  const add = (id, fn) => {
+    const b = $(id);
+    b.onclick = () => busy(b,fn).catch(e => toast(String(e.message || e),5000));
+  };
+  function drawEffects(items){
+    const box=$("#effects-body");
+    box.textContent=items.length?"":"No compatible effects found on the default input or output.";
+    for(const item of items){
+      const row=document.createElement("div");
+      row.className="toolrow";
+      row.append(item.label+(item.enabled?" · On":" · Off"));
+      for(const undo of (item.undo?[false,true]:[false])){
+        const btn=document.createElement("button");
+        btn.className="btn sm";
+        btn.textContent=undo?"Undo":item.enabled?"Turn off":"Turn on";
+        btn.onclick=()=>busy(btn,async()=>{
+          if(!await modal({title:item.label,body:"Lower the volume first. This change may affect other apps on the current device.",ok:btn.textContent}))return;
+          drawEffects(await call("hardware_effects",item.key,item.enabled,undo));
+          toast("Device setting verified.");
+        }).catch(e=>toast(String(e.message||e)));
+        row.append(btn);
+      }
+      box.append(row);
+    }
+  }
+  add("#effects-read",async()=>{
+    $("#effects-body").textContent="";
+    drawEffects(await call("hardware_effects"));
+  });
+  function drawTone(data) {
+    const box=$("#tone-body");
+    box.textContent=data.name || "Default output";
+    if(!Object.keys(data.rows).length) box.append(" · No adjustable hardware tone controls reported.");
+    for(const [label,band] of Object.entries(data.rows)) {
+      const row=document.createElement("div"), field=document.createElement("input");
+      row.className="toolrow";
+      field.type="number"; field.className="field"; field.style.width="90px";
+      field.required=true; field.min=band.low; field.max=band.high; field.step=band.step;
+      field.value=band.levels[0]; field.setAttribute("aria-label",label+" in dB");
+      row.append(label+" · "+band.levels.join(" / ")+" dB",field);
+      for (const undo of (band.undo?[false,true]:[false])) {
+        const b=document.createElement("button");
+        b.className="btn sm"; b.textContent=undo?"Undo":"Apply";
+        b.onclick=()=>busy(b,async()=>{
+          if(!undo && !field.reportValidity())return;
+          const v=Number(field.value);
+          if(!await modal({title:undo?"Restore "+label+"?":"Set "+label+" to "+v+" dB?",
+            body:"Turn down the volume first. This changes all channels on "+data.name+".",ok:b.textContent}))return;
+          drawTone(await call("speaker_tone",data.device,label,v,undo,band.levels));
+          toast("Output levels verified.");
+        }).catch(e=>toast(String(e.message||e),5000));
+        row.append(b);
+      }
+      box.append(row);
+    }
+  }
+  add("#tone-read",async()=>{ $("#tone-body").textContent="";drawTone(await call("speaker_tone")); });
+  add("#gpu-read",async()=>{
+    const box=$("#gpu-cards"), cards=await call("gpu_cards");
+    box.textContent=cards.length?"":"No physical adapter reported by Windows.";
+    for(const card of cards) {
+      const row=document.createElement("div");
+      row.className="toolrow";
+      row.textContent=card.name+" · "+(card.load==null?"Load unavailable":card.load+"% load")+" · "+
+        (card.used==null?"Usage unavailable":card.used.toFixed(2)+" GB used")+" · "+
+        card.total.toFixed(2)+" GB dedicated · "+card.shared.toFixed(2)+" GB shared limit";
+      box.append(row);
+    }
+  });
+  const mode = () => $("#tool-mode").value;
+  const options = (el, values) => el.replaceChildren(...values.map(([v,l]) => new Option(l,v)));
+  function choose() {
+    $("#tool-plan").value = plans?.selected[mode()] || "";
+    const saved = audio?.profiles?.[mode()] || {};
+    for (const [id,key] of [["#out-device","output"],["#in-device","input"]]) {
+      const el = $(id), v = saved[key] || "";
+      if (v && ![...el.options].some(o=>o.value===v)) el.add(new Option("Disconnected device",v));
+      el.value=v;
+    }
+    $("#out-vol").value = saved.volume ?? "";
+    $("#profile-gain").value = saved.gain ?? "";
+    $("#profile-ceiling").value = saved.ceiling ?? "";
+    $("#profile-calls").checked = !!saved.calls;
+  }
+  $("#tool-mode").onchange=choose;
+  async function readAudio() {
+    $("#audio-save").disabled = true;
+    $("#audio-note").textContent = "Checking audio devices…";
+    try {
+      audio = await call("audio_devices");
+      for (const [i,sel] of ["#out-device","#in-device"].entries()) {
+        const selected = i ? audio.input : audio.output;
+        options($(sel),[["","Keep current"], ...audio.devices.filter(d=>d.kind===i).map(d=>[d.id,d.name+(d.id===selected?" · current":"")])]);
+      }
+      $("#audio-undo").hidden=!audio.pending;
+      $("#audio-note").textContent = "Current output volume "+(audio.volume ?? "—")+"%. Lanes restores previous settings when the mode ends. Manual adjustments take priority.";
+      $("#audio-save").disabled = false;
+      choose();
+    } catch { $("#audio-note").textContent="Audio controls unavailable. Check Windows sound settings."; }
+  }
+  async function readPlans() {
+    $("#plan-save").disabled = true;
+    plans = await call("power_options");
+    options($("#tool-plan"),[["","Mode default"],...Object.entries(plans.plans)]);
+    $("#plan-note").textContent = "Current Windows plan · "+(plans.current || "Unavailable");
+    $("#plan-save").disabled = false;
+    choose();
+  }
+  function history(rows) {
+    const item = r => `<div class="toolrow"><b>${esc(r.host)}</b><span class="small muted">${esc(r.when)}</span><span>${!r.resolved?"Name resolution failed":r.mean==null?"No ICMP replies. Some hosts block ping.":`${r.mean} ms average · ${r.jitter ?? "—"} ms jitter · ${r.lost}/${r.sent} lost`}</span></div>`;
+    $("#net-samples").innerHTML = rows.length ? item(rows[0])+(rows.length>1 ? "<details><summary>Earlier tests</summary>"+rows.slice(1).map(item).join("")+"</details>" : "") : "";
+  }
+  const loadPower=wirePower(call,add,mode,toast);
+  window.loadControls = () => {
+    const old = mode();
+    options($("#tool-mode"),S.modes.map(m=>[m.name,m.name]));
+    $("#tool-mode").value = old || S.armed || S.modes[0].name;
+    loadPower();
+    readPlans().catch(()=>$("#plan-note").textContent="Windows power plans unavailable.");
+    readAudio();
+    call("connection_history").then(history);
+    call("server_book").then(servers);
+    renderMixer();
+  };
+  let gpuPath="";
+  const labels={gaming:"Full Gaming",capture:"Record or stream",light:"Light touch"};
+  const explainGame=()=>$("#game-explain").textContent={
+    "":"Remove the path rule. Normal Gaming triggers still work.",
+    gaming:"Use your Gaming settings when this exact program runs.",
+    capture:"Keep capture and background apps running. Skip memory trimming, network limits, CPU calming and update pauses.",
+    light:"Also leave the Gaming power boost, notifications, app priorities and queue alone. Your separate audio, power and display preferences still apply."
+  }[$("#game-preset").value];
+  $("#game-preset").onchange=explainGame;
+  async function listRules(remove=null){
+    const rules=await call("game_rules",remove), box=$("#game-rules");
+    box.textContent=Object.keys(rules).length?"":"No saved game rules.";
+    for(const [path,mode] of Object.entries(rules)){
+      const b=document.createElement("button"), row=document.createElement("div");
+      b.className="link";b.textContent="Remove";row.className="toolrow";row.style.overflowWrap="anywhere";
+      row.append(labels[mode]+" · "+path,b);box.append(row);
+      b.onclick=()=>busy(b,async()=>{
+        if(!await modal({title:"Remove game rule?",body:path,ok:"Remove"}))return;
+        await listRules(path);
+        if(path===gpuPath.toLowerCase()){$("#game-preset").value="";explainGame();}
+      }).catch(e=>toast(String(e.message||e)));
+    }
+  }
+  $("#game-rules").parentElement.ontoggle=e=>{if(e.target.open)listRules().catch(e=>toast(String(e.message||e)));};
+  add("#game-save",async()=>{
+    const path=gpuPath, preset=$("#game-preset").value;
+    if(!await modal({title:preset?"Use "+labels[preset]+"?":"Clear this rule?",body:path+" · This change also applies to a running Gaming session.",ok:"Save"}))return;
+    await call("game_rule",path,preset);
+    await listRules();toast(preset?"Game rule saved. Select Gaming to arm detection.":"Game rule cleared.");
+  });
+  let cap=null;
+  function showCap(r){
+    cap=r;
+    $("#cap-editor").hidden=!r;
+    $("#cap-status").textContent=r?r.profile+" · "+(r.fps==null?"Driver default":r.fps===0?"Limit off":r.fps+" FPS"):"";
+    $("#cap-value").value=r?.fps||"";
+    $("#cap-undo").hidden=!r?.undo;
+  }
+  add("#cap-read",async()=>{
+    const file=gpuPath;
+    showCap(null);
+    try{ const r=await call("nvidia_limit",file);if(file===gpuPath)showCap(r); }
+    catch(e){if(file===gpuPath)$("#cap-status").textContent=e.message||"Profile unavailable.";}
+  });
+  for(const name of ["save","off","undo"]){
+    add("#cap-"+name,async()=>{
+      const r=cap,file=gpuPath;
+      if(!r || (name==="save" && !$("#cap-value").reportValidity()))return;
+      const value=name==="save"?Number($("#cap-value").value):name==="off"?0:null;
+      const title=name==="save"?"Limit to "+value+" FPS?":name==="off"?"Turn off frame limit?":"Restore the previous limit?";
+      if(!await modal({title,body:"This saves a persistent NVIDIA driver setting for "+r.profile+" ("+r.app+"). Restart the application after changing it.",ok:"Confirm"}))return;
+      if(file!==gpuPath||r!==cap)return;
+      showCap(null);
+      const result=await call("nvidia_limit",file,r.token,value,name==="undo");
+      if(file===gpuPath)showCap(result);
+      toast("NVIDIA profile verified.");
+    });
+  }
+  function showGPU(item){
+    if(!item)return;
+    gpuPath=item.path;
+    showCap(null);
+      $("#game-preset").value=item.rule||"";explainGame();
+    $("#gpu-options").hidden=false;
+    $("#gpu-program").textContent=item.name;
+    $("#gpu-program").title=item.path;
+    $("#gpu-level").value=String(item.choice);
+    $("#gpu-revert-wrap").hidden=!item.undo;
+  }
+  add("#gpu-select",async()=>showGPU(await call("gpu_choose")));
+  for(const [btn,undo] of [["#gpu-write",false],["#gpu-revert",true]]){
+    add(btn,async()=>{
+      showGPU(await call("gpu_save",gpuPath,Number($("#gpu-level").value),undo));
+      toast(undo?"Previous preference restored":"Preference saved. Restart the selected app.");
+    });
+  }
+  function showLights(list){
+    const box=$("#lamp-list");
+    box.textContent=list.length?"":"No compatible RGB device reported by Windows.";
+    for(const item of list){
+      const row=document.createElement("div");
+      row.className="toolrow";
+      row.append(item.name);
+      for(const reset of item.held?[false,true]:[false]){
+        const b=document.createElement("button");
+        b.className=reset?"link":"btn sm";
+        b.textContent=reset?"Release to Windows":"Apply color";
+        b.onclick=()=>busy(b,async()=>showLights(await call("device_lights",item.id,reset?null:$("#lamp-color").value))).catch(e=>toast(e.message||String(e)));
+        row.append(b);
+      }
+      box.append(row);
+    }
+  }
+  add("#lamp-find",async()=>showLights(await call("device_lights")));
+  function servers(data){
+    options($("#server-list"),[["","Saved game servers"],...Object.entries(data).map(([n,h])=>[h,n])]);
+    $("#server-remove").disabled=true;
+  }
+  $("#server-list").onchange=e=>{
+    if(e.target.value)$("#net-host").value=e.target.value;
+    $("#server-remove").disabled=!e.target.value;
+  };
+  add("#server-save",async()=>{
+    const h=$("#net-host").value.trim();
+    const r=await modal({title:"Save server",body:"Enter a name for "+h+". A host may block ping even when the game is working.",fields:[{label:"Game and region"}],ok:"Save"});
+    if(r && r[0]) servers(await call("server_book",r[0],h));
+  });
+  add("#server-remove",async()=>{
+    const s=$("#server-list");
+    if(s.value) servers(await call("server_book",s.selectedOptions[0].textContent,"",true));
+  });
+  add("#path-test",async()=>{
+    const box=$("#path-results");
+    box.textContent="Checking both routes and verifying TLS…";
+    try{
+      const result=await call("compare_paths");
+      box.replaceChildren();
+      for(const path of result.paths){
+        const row=document.createElement("p");
+        row.textContent=path.name+" · "+path.passed+"/3 verified · "+(path.ms==null?"No timing":path.ms+" ms median TCP connect")+" · Route cost "+path.metric;
+        box.append(row);
+      }
+      box.append((result.default?"Windows used "+result.default+". ":"")+result.note);
+    }catch{
+      box.textContent="Could not compare stable paths. Check both adapters, DNS and VPN status, then retry.";
+    }
+  });
+  let watchId=0,watchTimer,watchEnd;
+  const stopWatch=()=>{
+    ++watchId;
+    clearTimeout(watchTimer);
+    clearTimeout(watchEnd);
+    $("#path-watch").disabled=false;
+    $("#path-stop").hidden=true;
+  };
+  $("#path-stop").onclick=()=>{
+    stopWatch();
+    $("#path-summary").append(" · Stopped");
+  };
+  $("#path-watch").onclick=()=>{
+    if($("#path-watch").disabled)return;
+    const id=++watchId,start=Date.now(),history=$("#path-history"),summary=$("#path-summary");
+    let count=0,passed=0,last=null,failedAt=null;
+    history.replaceChildren();
+    summary.textContent="Checking the Windows route…";
+    $("#path-watch").disabled=true;
+    $("#path-stop").hidden=false;
+    watchEnd=setTimeout(()=>{
+      if(watchId!==id)return;
+      stopWatch();
+      summary.textContent=count?passed+"/"+count+" verified · Watch complete":"No checks completed.";
+    },90000);
+    async function sample(){
+      let r;
+      try{r=await call("observe_path");}catch{r=null;}
+      if(id!==watchId)return;
+      const t=Date.now(),elapsed=Math.floor((t-start)/1000);
+      const path=!r?"Check unavailable":r.online?(r.name||"Connected · adapter unknown"):"Test site unreachable";
+      count++;
+      if(r?.online)passed++;
+      let detail="";
+      if(r?.online && failedAt!==null){
+        detail=" · First successful check after "+Math.round((t-failedAt)/1000)+" s";
+        failedAt=null;
+      }else if(r && !r.online && failedAt===null)failedAt=t;
+      if(path!==last || detail){
+        const line=document.createElement("p");
+        line.textContent=elapsed+" s · "+path+detail;
+        history.prepend(line);last=path;
+      }
+      summary.textContent=passed+"/"+count+" verified · "+path+(r?.online?" · "+r.ms+" ms TCP":"")+" · "+Math.max(0,90-elapsed)+" s left";
+      watchTimer=setTimeout(sample,4000);
+    }
+    sample();
+  };
+  window.addEventListener("pagehide",stopWatch);
+  add("#route-check",async()=>{
+    const box=$("#route-status");
+    box.textContent="Checking active gateways...";
+    try {
+      const r=await call("check_failover");
+      box.textContent=r.note;
+      if(r.ready && await modal({title:"Change temporary route priority?",body:r.note+" Windows will ask again. Active connections may drop. Avoid during VPN or remote access.",ok:"Review repair",danger:true})){
+        box.textContent=(await call("check_failover",true)).note;
+      }
+    } catch(e){box.textContent="Unable to verify routes. Check Windows network settings.";}
+  });
+  add("#adapter-check",async()=>{
+    const list=await call("link_details"), box=$("#adapter-list");
+    const gateways=list.flatMap(a=>a.gateway);
+    const duplicate=gateways.some((g,i)=>g && gateways.indexOf(g)!==i);
+    box.innerHTML=(duplicate?"<p>Two interfaces use the same gateway. Check priority and VPN settings before changing a route.</p>":"")+
+      list.map(a=>`<p><b>${esc(a.adapter)}</b> · ${esc(a.speed)} · MTU ${esc(a.mtu)} · metric ${esc(a.metric)}<br>Gateway ${esc(a.gateway.join(", ")||"unavailable")} · DNS ${esc(a.dns.join(", ")||"unavailable")}</p>`).join("") || "No active IPv4 interfaces.";
+  });
+  const privacyBox=$("#privacy-events");
+  let privacyRead=0;
+  function hideHistory(){privacyRead++;privacyBox.replaceChildren();}
+  $("#privacy-hide").onclick=hideHistory;
+  privacyBox.parentElement.ontoggle=e=>{if(!e.target.open)hideHistory();};
+  add("#privacy-read",async()=>{
+    const n=++privacyRead;
+    privacyBox.replaceChildren();
+    const groups=await call("recent_access");
+    if(n!==privacyRead)return;
+    for(const group of groups){
+      const heading=document.createElement("h4");
+      heading.textContent=group.label;
+      privacyBox.append(heading);
+      if(!group.entries.length)privacyBox.append(group.available?"No recent records found.":"History unavailable.");
+      for(const item of group.entries){
+        const row=document.createElement("p");
+        row.style.overflowWrap="anywhere";
+        row.textContent=item.start+" · "+item.app+(item.ended?"":" · No end recorded");
+        privacyBox.append(row);
+      }
+    }
+  });
+  add("#permission-check",async()=>{
+    const settings=["microphone","webcam","location","contacts","calendar","appdiagnostics"];
+    const data=await call("privacy_report");
+    const box=$("#permission-details");
+    box.replaceChildren();
+    for(const [i,label] of ["Microphone","Camera","Location","Contacts","Calendar","App diagnostics"].entries()){
+      const row=document.createElement("div"), link=document.createElement("button");
+      row.className="toolrow";
+      link.className="link";
+      link.dataset.link="ms-settings:privacy-"+settings[i];
+      link.textContent="Review in Windows";
+      row.append(label+" · "+data[label],link);
+      box.append(row);
+    }
+  });
+  wireStudio(call,mode,add);
+  function showStale(rows){
+    const box=$("#stale-list");
+    box.textContent=rows.length?"":"No missing startup programs found in the local folders checked.";
+    for(const item of rows){
+      const row=document.createElement("div"),b=document.createElement("button");
+      row.className="toolrow";b.className="btn sm";b.textContent="Disable startup";
+      b.onclick=()=>busy(b,async()=>{
+        if(!await modal({title:"Disable startup for "+item.name+"?",body:"The referenced program appears to be missing. You can reverse this in Settings under Startup. No files will be deleted.",ok:"Disable"}))return;
+        showStale(await call("startup_leftovers",item.token));
+        toast("Disabled startup for "+item.name);
+      }).catch(()=>{});
+      row.append(item.name,b);box.append(row);
+    }
+  }
+  add("#stale-check",async()=>showStale(await call("startup_leftovers")));
+  async function orphanTasks(token=null) {
+    const box=$("#task-list");
+    box.textContent="Verifying tasks…";
+    try {
+      const list=await call("stale_tasks",token);
+      box.textContent=list.length?"":"No eligible tasks found.";
+      for (const t of list){
+        const row=document.createElement("div"), b=document.createElement("button");
+        row.className="toolrow";row.style.overflowWrap="anywhere";
+        b.className="btn sm";b.textContent=t.enabled?"Disable":"Undo disable";
+        row.append(t.name+" · "+t.exe,b);box.append(row);
+        if(!t.enabled){
+          const remove=document.createElement("button");
+          remove.className="btn sm danger";remove.textContent="Back up and remove";
+          remove.onclick=()=>busy(remove,async()=>{
+            if(!await modal({title:"Remove disabled task "+t.name+"?",danger:true,ok:"Back up and remove",
+              body:"Lanes will verify an XML backup first. This deletes the scheduled task. Restoration requires importing the XML in Task Scheduler. Program files stay untouched."}))return;
+            const path=await call("delete_disabled_task",t.token);
+            $("#task-backup").textContent="Removed "+t.name+". Backup saved to "+path;
+            await orphanTasks();
+          }).catch(e=>toast(String(e.message||e),5000));
+          row.append(remove);
+        }
+        b.onclick=()=>busy(b,async()=>{
+          if(!await modal({title:(t.enabled?"Disable ":"Re-enable ")+t.name+"?",
+            body:t.enabled?"Lanes will keep the task and stop it running. No files will be removed.":"The task can run again on schedule if its program returns. Only continue if you trust the path.",ok:b.textContent}))return;
+          await orphanTasks(t.token);
+          toast(t.enabled?"Task disabled.":"Task re-enabled.");
+        }).catch(e=>toast(String(e.message||e),5000));
+      }
+    }catch(e){box.textContent="Could not verify task status. Check Windows Task Scheduler.";throw e;}
+  }
+  add("#task-scan",()=>orphanTasks());
+  add("#left-scan",async()=>{
+    const box=$("#left-results");box.textContent="Checking registered paths…";
+    try {
+      const rows=await call("inspect_leftovers");
+      box.innerHTML=rows.map(r=>`<p><b>${esc(r.kind)}</b> · ${esc(r.name)}</p>`).join("")||"No missing executable found in the local paths checked.";
+    } catch {box.textContent="Windows did not return the full list. Nothing changed.";}
+  });
+  let mixer;
+  function renderMixer(){
+    if(!mixer)return;
+    const saved=mixer.saved[mode()]||{}, apps=[...new Set([...Object.keys(mixer.current),...Object.keys(saved)])].sort();
+    const box=$("#mix-apps");
+    box.innerHTML=apps.map((name,i)=>`<label class="toolrow"><span>${esc(name)}</span>
+      <span class="small muted">${mixer.current[name]==null?"Not playing":"Now "+mixer.current[name]+"%"}</span>
+      <input type="number" min="0" max="100" step="1" aria-label="${esc(name)} volume" class="field" style="width:84px" placeholder="Keep" value="${saved[name]??""}">
+      <button class="btn sm" data-mix="${i}">Save</button></label>`).join("") || "Play audio in an app and refresh the list.";
+    box.onclick=async e=>{
+      const b=e.target.closest("[data-mix]");if(!b)return;
+      const field=b.previousElementSibling;
+      if(!field.reportValidity())return;
+      const name=apps[+b.dataset.mix],m=mode(),value=field.value===""?null:Number(field.value);
+      await busy(b,async()=>{await call("mix_save",m,name,value);const prefs=mixer.saved[m]??={}; if(value==null) delete prefs[name]; else prefs[name]=value;toast("Mixer saved for "+m);renderMixer();});
+    };
+  }
+  add("#mix-refresh",async()=>{mixer=await call("mix_apps");renderMixer();});
+  $("#tool-mode").addEventListener("change",renderMixer);
+  $("#ck-body").addEventListener("click",async e=>{
+    const b=e.target.closest("[data-display-update]");if(!b)return;
+    const ok=await modal({title:"Install this display driver?",body:b.dataset.title+". Close games and save your work. The display may go blank and a restart may be required. Lanes checks Windows Update again and requires a new restore point.",ok:"Continue",danger:true});
+    if(ok) await busy(b,async()=>toast(await call("install_display",b.dataset.displayUpdate,Number(b.dataset.rev)),7000));
+  });
+
+  add("#plan-save",async()=>{
+    const v=$("#tool-plan").value, m=mode();
+    await call("power_save",m,v); plans.selected[m]=v; toast("Power plan saved for "+m);
+  });
+  add("#audio-save",async()=>{
+    const m=mode(), fields=["#out-vol","#profile-gain","#profile-ceiling"].map(id=>$(id));
+    if(!fields.every(field=>field.reportValidity()))return;
+    const [vol,gain,ceiling]=fields.map(field=>field.value===""?null:Number(field.value));
+    const output=$("#out-device").value, mic=$("#in-device").value, calls=$("#profile-calls").checked;
+    if(gain!==null && !mic)return toast("Select a microphone for this gain.");
+    if(calls && !mic && !output)return toast("Choose a device for calls.");
+    if((gain!==null||calls||ceiling!==null) && !await modal({title:"Save audio for "+m+"?",body:"The next time this activity starts, these changes may affect calls and other playing apps. The microphone mute state stays unchanged.",ok:"Save"}))return;
+    await call("audio_save",m,output,mic,vol,gain,calls,ceiling);
+    await readAudio(); toast("Audio saved for "+m);
+  });
+  add("#audio-refresh",readAudio);
+  add("#audio-undo",async()=>{await call("audio_retry"); await readAudio();});
+  add("#mic-test",async()=>{
+    const note=$("#mic-result");
+    note.textContent="Speak into your current Windows microphone. No recording is saved.";
+    try {
+      const v=await call("microphone_peak");
+      note.textContent=v ? "Peak level · "+v+"%" : "No signal detected. Check mute and Windows mic permissions.";
+    } catch {note.textContent="The microphone meter is unavailable.";}
+  });
+  add("#link-run",async()=>{
+    const note=$("#route-note");
+    note.textContent="Checking routes and sending pings…";
+    try {
+      const r=await call("connection",$("#net-host").value);
+      note.textContent=(r.routes.length>1?"Multiple default routes can be normal with VPNs. ":"")+(r.routes.map(d=>d.adapter+" via "+d.gateway+" (metric "+d.metric+")").join(" · ") || "No default IPv4 route found.");
+      history(r.history);
+    } catch {note.textContent="Could not finish the test. Check the hostname and connection.";}
+  });
+  add("#dns-clear",async()=>{
+    if(await modal({title:"Clear Windows DNS cache?",body:"Windows will look up cached names again. Adapter and DNS server settings stay unchanged.",ok:"Clear cache"}))
+      toast(await call("dns_flush")?"DNS cache cleared. Retest the connection.":"Windows could not clear the DNS cache.");
+  });
+  call("thermal_panel").then(ok=>$("#thermal-panel").hidden=!ok).catch(()=>{});
+  add("#thermal-open",async()=>{await call("thermal_panel",true);});
+  function renderInput(r){
+    const box=$("#input-fields");
+    box.replaceChildren();
+    for(const [key,label] of Object.entries({primary:"Primary button",lines:"Wheel scroll",repeat:"Key repeat speed",delay:"Key repeat delay"})){
+      const row=document.createElement("div"), select=document.createElement("select");
+      row.className="toolrow";
+      select.className="field";
+      select.setAttribute("aria-label",label);
+      let items=key==="primary"?["Left","Right"]:key==="delay"?["Shortest","Short","Long","Longest"]:Array.from({length:key==="repeat"?32:101},(_,n)=>String(n)+(key==="lines"?" lines":""));
+      items.forEach((name,n)=>select.add(new Option(name,String(n))));
+      if(key==="lines")select.add(new Option("One page","4294967295"));
+      select.value=String(r.values[key]);
+      if(!select.value)select.add(new Option(String(r.values[key]),String(r.values[key]),true,true));
+      row.append(label,select);
+      for(const undo of r.undo.includes(key)?[false,true]:[false]){
+        const b=document.createElement("button");
+        b.className=undo?"link":"btn sm";
+        b.textContent=undo?"Undo":"Apply";
+        b.onclick=()=>busy(b,async()=>{
+          if(key==="primary" && !await modal({title:"Switch primary button?",body:"This changes which button clicks and selects throughout Windows. Use your new primary button for Undo.",ok:"Switch"}))return;
+          renderInput(await call("input_options",key,Number(select.value),undo));
+        }).catch(()=>{});
+        row.append(b);
+      }
+      box.append(row);
+    }
+  }
+  add("#input-read",async()=>renderInput(await call("input_options")));
+  let onboard, rules;
+  function showRule(){
+    if(!rules)return;
+    const mode=$("#slot-mode").value, item=rules.saved[mode];
+    $("#slot-clear").disabled=!item;
+    $("#slot-retry").hidden=!rules.pending;
+    $("#slot-state").textContent=(item?item.device[2]+(item.desktop?" · "+item.dpi+" DPI · "+item.hz+" Hz":" · Slot "+item.slot):"No saved rule for "+mode)+
+      (rules.pending?" · Restore pending until activity ends.":"")+" "+rules.note;
+  }
+  let desktopTarget=null;
+  function resetDesktop(){
+    desktopTarget=null;
+    for(const id of ["dpi","hz","save"])$("#desktop-"+id).disabled=true;
+    $("#desktop-dpi").value="";
+    $("#desktop-hz").replaceChildren();
+  }
+  $("#slot-mode").onchange=()=>{resetDesktop();showRule();};
+  add("#desktop-read",async()=>{
+    resetDesktop();
+    const mode=$("#slot-mode").value;
+    const result=await call("onboard_profiles");
+    drawProfiles(result);
+    if(result.profile?.mode!==2)return toast("Choose Desktop control above and switch first.");
+    const values=await call("desktop_rule",mode,result.profile);
+    if(mode!==$("#slot-mode").value)return;
+    desktopTarget=result.profile;
+    const saved=rules?.saved?.[mode];
+    $("#desktop-dpi").value=saved?.desktop?saved.dpi:values.dpi;
+    options($("#desktop-hz"),values.choices.map(n=>[String(n),n+" Hz"]));
+    $("#desktop-hz").value=String(saved?.desktop?saved.hz:values.hz);
+    for(const id of ["dpi","hz","save"])$("#desktop-"+id).disabled=false;
+    showRule();
+    $("#slot-state").append(" · Current mouse: "+values.dpi+" DPI · "+values.hz+" Hz");
+  });
+  add("#desktop-save",async()=>{
+    const mode=$("#slot-mode").value, target=desktopTarget;
+    const dpi=$("#desktop-dpi").valueAsNumber,hz=Number($("#desktop-hz").value);
+    if(!target||!Number.isInteger(dpi)||!hz)return toast("Read the mouse and select both values.");
+    if(await modal({title:"Save desktop settings for "+mode+"?",body:target.device[2]+" will use "+dpi+" DPI and "+hz+" Hz next time this activity starts. This replaces the activity’s previous mouse rule.",ok:"Save rule"})){
+      await loadRules("desktop_rule",mode,target,dpi,hz);
+    }
+  });
+  async function loadRules(action="slot_rules",...args){
+    const sel=$("#slot-mode"), current=sel.value;
+    rules=await call(action,...args);
+    if(action!=="desktop_rule")resetDesktop();
+    options(sel,rules.modes.map(m=>[m,m]));
+    if(rules.modes.includes(current))sel.value=current;
+    showRule();
+  }
+  add("#slot-load",()=>loadRules());
+  add("#slot-clear",()=>loadRules("slot_rules",$("#slot-mode").value));
+  add("#slot-retry",async()=>{await loadRules("slot_restore");drawProfiles(await call("onboard_profiles"));});
+  add("#slot-save",async()=>{
+    const slot=Number($("#onboard-slot").value), m=$("#slot-mode").value, selected=onboard;
+    if(!selected?.enabled?.includes(slot))return toast("Read profiles and select an enabled onboard slot first.");
+    if(await modal({title:"Use slot "+slot+" for "+m+"?",body:"This can change buttons, DPI and polling rate when the activity starts. Keep a backup input device available.",ok:"Save rule"}))
+      await loadRules("slot_rules",m,slot,selected);
+  });
+  loadRules().catch(()=>$("#slot-state").textContent="Refresh to check rules.");
+  function drawProfiles(r){
+    resetDesktop();
+    onboard=r.profile;
+    $("#onboard-options").hidden=!onboard.mode;
+    $("#onboard-undo-wrap").hidden=!r.undo;
+    $("#onboard-note").textContent=onboard.mode?onboard.enabled.length+" enabled of "+onboard.count+" slots · "+(onboard.mode===1?"Slot "+onboard.slot:"Desktop control")+" active":"No supported profile directory found. Keep your mouse software for this device.";
+    if(!onboard.mode)return;
+    options($("#onboard-slot"),[["0","Desktop control"],...onboard.enabled.map(n=>[String(n),"Onboard slot "+n])]);
+    $("#onboard-slot").value=String(onboard.slot||0);
+  }
+  for(const [id,compare] of [["#slot-backup",false],["#slot-compare",true]]){
+    add(id,async()=>{
+      const slot=Number($("#onboard-slot").value);
+      if(!onboard?.enabled?.includes(slot))return toast("Select an enabled slot first.");
+      const out=$("#backup-result");
+      out.textContent="Reading the slot twice and checking its checksum…";
+      try{
+        const r=await call("mouse_snapshot",onboard,slot,compare);
+        out.textContent="Slot "+r.slot+" · "+(compare?(r.same?"Matches backup":"Different from backup"):"Backup verified")+" · "+r.path;
+      }catch(e){out.textContent="Could not verify slot "+slot+". Read profiles and check the backup.";throw e;}
+    });
+  }
+  add("#onboard-read",async()=>{
+    $("#onboard-options").hidden=true;
+    $("#onboard-note").textContent="Reading onboard memory…";
+    try{ drawProfiles(await call("onboard_profiles")); }
+    catch{ $("#onboard-note").textContent="Could not confirm profiles. Close other mouse utilities and refresh."; }
+  });
+  for(const [id,undo] of [["#onboard-apply",false],["#onboard-undo",true]]){
+    add(id,async()=>{
+      const n=Number($("#onboard-slot").value);
+      if(!await modal({title:"Switch mouse profile?",body:"Existing settings may change your buttons, DPI and polling rate. Have another input device available. No profile data will be rewritten.",ok:undo?"Undo":"Switch"}))return;
+      drawProfiles(await call("onboard_profiles",onboard,n?1:2,n||null,undo));
+      await window.readRate();
+    });
+  }
+  add("#check-sensors",async()=>{
+    $("#sensor-grid").replaceChildren();
+    $("#sensor-note").textContent="Reading PC sensors…";
+    let d;
+    try{ d=await call("platform_sensors"); }
+    catch{ $("#sensor-note").textContent="Could not read sensors. Refresh and try again.";return; }
+    const rows=Object.entries(d);
+    const hasRpm=rows.some(([key,value])=>!key.toLowerCase().includes("target") && /\bRPM\b/i.test(value));
+    $("#sensor-note").textContent=rows.length?(hasRpm?"Current readings · Fan targets are requested speeds.":"Measured fan RPM unavailable. Fan targets are requested speeds."):"No readings available from the current drivers or local sensor providers.";
+    $("#sensor-grid").innerHTML=rows.map(([k,v])=>"<div><dt class='small muted'>"+esc(k)+"</dt><dd>"+esc(v)+"</dd></div>").join("");
+  });
+  add("#float-perf",()=>call("performance_window"));
+  $$("[data-native]").forEach(b=>b.onclick=()=>call("open_link",b.dataset.native));
+  function rate(r) {
+    $("#poll-box").hidden=!r.current;
+    if(!r.current) return;
+    options($("#poll-rate"),r.choices.map(hz=>[hz,hz+" Hz"]));
+    $("#poll-rate").value=r.current;
+    $("#poll-undo").hidden=!r.undo;
+    $("#poll-now").textContent=r.current+" Hz";
+  }
+  window.readRate=async()=>{ $("#poll-box").hidden=true; rate(await call("polling_rate")); };
+  add("#poll-set",async()=>rate(await call("polling_rate",Number($("#poll-rate").value))));
+  add("#poll-undo",async()=>rate(await call("polling_rate",null,true)));
+}
+
+function wirePC() {
+  wireControls();
+  $("#dx-scan").onclick = detailedScan;
+  $("#machine-refresh").onclick = refreshInventory;
+  seg($("#tp-span"), String(PC.tpH), v => { PC.tpH = +v; loadTemps(); });
+  seg($("#nu-span"), PC.nu, v => { PC.nu = v; loadNetUse(); });
+  seg($("#ev-span"), PC.ev, v => { PC.ev = v; loadEvents(); });
+  seg($("#ia-sort"), PC.iaSort, v => { PC.iaSort = v; renderInstalled(); });
+  $("#ev-harmless").onchange = e => { PC.harmless = e.target.checked; renderEvents(); };
+  $("#ev-open").onclick = () => call("event_viewer");
+  $("#ia-find").addEventListener("input", e => { PC.iaFind = e.target.value; renderInstalled(); });
+  $("#ia-body").addEventListener("click", async e => {
+    if (e.target.closest("#ia-settings")) return call("apps_settings");
+    const d = e.target.closest("[data-ia-dir]");
+    if (d) { if (!(await call("app_folder", d.dataset.iaDir))) toast("That folder isn't there any more."); return; }
+    const u = e.target.closest("[data-ia-un]");
+    if (!u) return;
+    const a = PC.ia.apps.find(x => x.id === u.dataset.iaUn);
+    return confirmUninstall(u.dataset.iaUn, a?.name);
+  });
+  $("#du-pick").onclick = async () => { const p = await call("pick_folder"); if (p) { PC.duRoot = p; loadDupes(); } };
+  $("#du-go").onclick = async () => {
+    if (PC.du?.running) { await call("dupes_cancel"); return; }
+    if (!PC.duRoot) return toast("Pick a drive or folder first.");
+    const r = await call("dupes_start", PC.duRoot, +$("#du-min").value);
+    if (r?.error) return toast(r.error);
+    PC.duRes = null; PC.duShow = 40; PC.du = r; duPoll();
+  };
+  $("#du-body").addEventListener("click", async e => {
+    if (e.target.closest("#du-more")) { PC.duShow += 40; return renderDupes(); }
+    const sh = e.target.closest("[data-du-show]");
+    if (sh) { if (!(await call("dupes_reveal", sh.dataset.duShow))) toast("That file isn't there any more."); return; }
+    const b = e.target.closest("[data-du-bin]");
+    if (!b || b.disabled) return;
+    const p = b.dataset.duBin, name = p.slice(p.lastIndexOf("\\") + 1);
+    const ok = await modal({ title: `Move ${name} to the Recycle Bin?`, body: `${p}\n\nThe other copies stay. You can put this one back from the Recycle Bin.`, ok: "Recycle", danger: true });
+    if (!ok) return;
+    const err = await call("dupes_recycle", p);
+    if (err) return toast(err, 4200);
+    toast(`${name} is in the Recycle Bin.`);
+    PC.duRes = await call("dupes_result"); renderDupes();
+  });
+}
+
+// ---------- storage map ----------
+const ST = { drives: [], root: null, parts: [], view: null, scans: {}, timer: 0 };
+function squarify(vals, x, y, w, h) {
+  const total = vals.reduce((a, b) => a + b, 0), out = [];
+  if (!total || w <= 0 || h <= 0) return out;
+  const areas = vals.map(v => v * w * h / total);
+  let i = 0;
+  while (i < areas.length) {
+    const short = Math.min(w, h), row = [areas[i]];
+    const worst = r => { const s = r.reduce((a, b) => a + b, 0); return Math.max(short * short * Math.max(...r) / (s * s), s * s / (short * short * Math.min(...r))); };
+    let j = i + 1;
+    while (j < areas.length && worst([...row, areas[j]]) <= worst(row)) row.push(areas[j++]);
+    const s = row.reduce((a, b) => a + b, 0);
+    if (w >= h) { const cw = s / h; let cy = y; row.forEach(a => { out.push([x, cy, cw, a / cw]); cy += a / cw; }); x += cw; w -= cw; }
+    else { const rh = s / w; let cx = x; row.forEach(a => { out.push([cx, y, a / rh, rh]); cx += a / rh; }); y += rh; h -= rh; }
+    i = j;
+  }
+  return out;
+}
+const stName = d => `${d.root.replace(/\\$/, "")}${d.label ? ` (${d.label})` : ""}`;
+function renderStorage() {
+  const body = $("#st-body"), d = ST.drives.find(x => x.root === ST.root), sc = ST.scans[ST.root], v = ST.view;
+  if (!d) { body.innerHTML = `<div class="muted small">No drives found.</div>`; return; }
+  $("#st-sub").textContent = `${fmtB(d.used)} used of ${fmtB(d.total)} · ${fmtB(d.free)} free`;
+  const scanning = sc && sc.running;
+  $("#st-scan").innerHTML = scanning ? `<svg class="i"><use href="#x"/></svg>Stop` : `<svg class="i"><use href="#activity"/></svg>${v ? "Scan again" : "Scan"}`;
+  if (scanning) {
+    body.innerHTML = `<div class="st-prog"><span class="spin"></span><div><b>${sc.files.toLocaleString()} files · ${fmtB(sc.bytes)}</b><div class="muted small st-cur">${esc(sc.current)}</div></div></div>
+      <div class="st-track"><i style="width:${Math.min(100, sc.bytes / Math.max(1, d.used) * 100)}%"></i></div>`;
+    return;
+  }
+  if (!v) {
+    body.innerHTML = sc?.error ? `<div class="muted small">${esc(sc.error)}</div>`
+      : `<div class="st-empty"><div class="st-track big"><i style="width:${d.used / d.total * 100}%"></i></div><div class="muted small">Scan ${esc(stName(d))} to see which folders and files fill it. Lanes only reads the folder lists; nothing is changed. Riot, Vanguard and Valorant folders are skipped.</div></div>`;
+    return;
+  }
+  const items = v.items.filter(it => it.size > 0), small = v.size * 0.003;
+  const tiles = items.filter(it => it.size >= small).slice(0, 60);
+  const restSize = v.size - tiles.reduce((a, t) => a + t.size, 0);
+  const vals = [...tiles.map(t => t.size), ...(restSize > v.size * 0.002 ? [restSize] : [])];
+  const rects = squarify(vals, 0, 0, 100, 100);
+  const crumbs = [stName(d), ...v.parts].map((p, i) => i === v.parts.length ? `<b>${esc(p)}</b>` : `<button class="link" data-st-up="${i}">${esc(p)}</button>`).join(`<span class="muted">›</span>`);
+  const tile = (r, it, i) => {
+    const big = r[2] * r[3] > 60 && r[2] > 9 && r[3] > 7;
+    const cls = !it ? "rest" : it.flag === "riot" ? "riot" : it.dir ? "dir" : "file";
+    const tip = it ? `${it.name} · ${fmtB(it.size)}${it.dir ? ` · ${it.files.toLocaleString()} files` : ""}` : `Smaller items · ${fmtB(restSize)}`;
+    return `<div class="st-t ${cls}" style="left:${r[0]}%;top:${r[1]}%;width:${r[2]}%;height:${r[3]}%"${it && it.dir ? ` data-st-in="${i}"` : ""} title="${esc(tip)}">${big ? `<span>${esc(it ? it.name : "Smaller items")}</span><small>${fmtB(it ? it.size : restSize)}</small>` : ""}</div>`;
+  };
+  const row = (it, i) => `<div class="st-row${it.dir && it.flag !== "riot" ? " in" : ""}"${it.dir && it.flag !== "riot" ? ` data-st-in="${i}"` : ""}>
+      <svg class="i"><use href="#${it.dir ? "folder" : "file"}"/></svg><span class="st-n">${esc(it.name)}</span>
+      <span class="st-s">${it.flag === "riot" ? `<span class="muted">not read</span>` : fmtB(it.size)}</span>
+      <i class="st-bar" style="width:${v.size ? it.size / v.size * 100 : 0}%"></i>
+      ${it.flag === "riot" ? "" : `<button class="btn sm ghost st-show" data-st-show="${esc(it.name)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button>`}</div>`;
+  body.innerHTML = `<div class="st-crumbs">${crumbs}<span class="spacer"></span><span class="muted small">${fmtB(v.size)} · ${v.files.toLocaleString()} files${v.scan?.denied ? ` · ${v.scan.denied} folders on this drive Windows didn't let Lanes read` : ""}</span></div>
+    <div class="st-main"><div class="st-map">${rects.map((r, i) => tile(r, tiles[i], i < tiles.length ? v.items.indexOf(tiles[i]) : -1)).join("")}</div>
+      <div class="st-list">${v.items.slice(0, 40).map(row).join("")}${v.rest.n ? `<div class="muted small st-more">${v.rest.n} more · ${fmtB(v.rest.size)}</div>` : ""}</div></div>
+    <div class="st-extra">
+      <div><h3>Biggest files${v.parts.length ? " here" : ""}</h3>${v.big.slice(0, 12).map(b => `<div class="st-row"><svg class="i"><use href="#file"/></svg><span class="st-n" title="${esc(b.path)}">${esc(b.path.split("\\").pop())}<small class="muted"> ${esc(b.path.split("\\").slice(0, -1).join("\\"))}</small></span><span class="st-s">${fmtB(b.size)}</span><button class="btn sm ghost st-show" data-st-path="${esc(b.path)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button></div>`).join("") || `<div class="muted small">None</div>`}</div>
+      ${v.types.length ? `<div><h3>By file type</h3>${v.types.map(t => `<div class="st-row"><span class="st-n">${esc(t.ext)}</span><span class="st-s">${fmtB(t.size)}</span><i class="st-bar" style="width:${t.size / v.types[0].size * 100}%"></i></div>`).join("")}</div>` : ""}
+    </div>
+    <div class="muted small">To free space, use the Clean scan above, or delete what you don't need from File Explorer. The map only reads. Sizes are file sizes as Windows lists them.</div>`;
+}
+async function stLoadView() {
+  ST.view = await call("storage_view", ST.root, ST.parts);
+  renderStorage();
+}
+async function stPoll() {
+  clearTimeout(ST.timer);
+  const s = await call("storage_status", ST.root);
+  ST.scans[ST.root] = s;
+  if (s && s.running) { renderStorage(); ST.timer = setTimeout(stPoll, 700); return; }
+  if (s && s.done && !s.error) { ST.parts = []; await stLoadView(); } else renderStorage();
+}
+async function loadStorage() {
+  const r = await call("storage_drives");
+  ST.drives = r.drives; ST.scans = r.scans || {};
+  if (!ST.root || !ST.drives.some(d => d.root === ST.root)) ST.root = (ST.drives.find(d => /^c:/i.test(d.root)) || ST.drives[0])?.root;
+  $("#st-drives").innerHTML = ST.drives.map(d => `<button data-v="${esc(d.root)}" data-tip="${esc(`${d.fs} · ${fmtB(d.free)} free of ${fmtB(d.total)}`)}">${esc(d.root.replace(/\\$/, ""))}</button>`).join("");
+  seg($("#st-drives"), ST.root, async v => { ST.root = v; ST.parts = []; ST.view = null; const s = ST.scans[v]; if (s?.running) stPoll(); else if (s?.done) await stLoadView(); else renderStorage(); });
+  const s = ST.scans[ST.root];
+  if (s?.running) stPoll(); else if (s?.done) await stLoadView(); else renderStorage();
+}
+function wireStorage() {
+  $("#st-scan").onclick = async () => {
+    const s = ST.scans[ST.root];
+    if (s?.running) { await call("storage_cancel", ST.root); return; }
+    const r = await call("storage_scan", ST.root);
+    if (r?.error) return toast(r.error);
+    ST.view = null; ST.scans[ST.root] = r; stPoll();
+  };
+  $("#st-body").addEventListener("click", async e => {
+    const show = e.target.closest("[data-st-show],[data-st-path]");
+    if (show) {
+      const p = show.dataset.stPath || [ST.view.path.replace(/\\$/, ""), show.dataset.stShow].join("\\");
+      if (!(await call("storage_reveal", p))) toast("Lanes can't show that one. It may have moved since the scan.");
+      return;
+    }
+    const up = e.target.closest("[data-st-up]");
+    if (up) { ST.parts = ST.parts.slice(0, +up.dataset.stUp); return stLoadView(); }
+    const into = e.target.closest("[data-st-in]");
+    if (into && ST.view) { const it = ST.view.items[+into.dataset.stIn]; if (it?.dir && it.flag !== "riot") { ST.parts = [...ST.parts, it.name]; stLoadView(); } }
+  });
+}
+async function loadClean() {
+  if (CL.busy || CL.loading) return;  // one scan at a time
+  CL.loading = true;
+  $("#cl-scan").disabled = true;
+  $("#cl-found").textContent = "Scanning…";
+  try {
+    const r = await call("clean_scan");
+    CL.scan = r;
+    if (!CL.sel) CL.sel = new Set(r.cats.filter(c => c.on && usable(c) && (c.bytes > 0 || !c.known)).map(c => c.id));
+    for (const id of [...CL.sel]) { const c = r.cats.find(x => x.id === id); if (!c || !usable(c)) CL.sel.delete(id); }
+  } catch (e) {
+    $("#cl-found").textContent = "—";
+    toast("Couldn't scan this time. Press Scan to try again.", 5000);
+  } finally { $("#cl-scan").disabled = false; CL.loading = false; }
+  renderClean();
+}
+const usable = c => !c.blocked.length && (!c.admin || CL.scan.admin);
+function renderClean() {
+  const r = CL.scan; if (!r) return;
+  const found = r.cats.reduce((a, c) => a + (c.known ? c.bytes : 0), 0);
+  $("#cl-found").textContent = fmtB(found);
+  const last = r.last;
+  $("#cl-last").innerHTML = last
+    ? `Last clean freed ${fmtB(last.freed)} · ${new Date(last.t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`
+      + (r.total > last.freed ? ` · ${fmtB(r.total)} in all` : "")
+    : "Not cleaned with Lanes yet";
+  $("#cl-drives").innerHTML = r.drives.map(d => {
+    const used = (d.size - d.free) / d.size, low = d.free < 15 * 1024 ** 3 || d.free / d.size < .05;
+    return `<div class="cl-drive ${low ? "low" : ""}"><b>${esc(d.drive.replace("\\", ""))}</b>
+      <div class="bar"><i style="width:${(used * 100).toFixed(1)}%"></i></div>
+      <span class="num">${fmtB(d.free)} free of ${fmtB(d.size)}</span></div>`;
+  }).join("");
+  const res = CL.result?.result || {};
+  $("#cl-groups").innerHTML = r.groups.map(g => {
+    const cats = r.cats.filter(c => c.group === g);
+    if (!cats.length) return "";
+    const sum = cats.reduce((a, c) => a + (c.known ? c.bytes : 0), 0);
+    return `<div class="card"><div class="card-head"><h2>${esc(g)}</h2><span class="sub">${fmtB(sum)}</span></div>${cats.map(c => {
+      const ok = usable(c), on = CL.sel.has(c.id), x = res[c.id];
+      const tags = [];
+      if (x && !CL.busy) {
+        if (x.why) tags.push(`<span class="chip warn" title="${esc(x.why)}">${esc(x.why === "admin" ? "Needs admin tweaks" : x.why)}</span>`);
+        else tags.push(`<span class="chip done" ${x.skipped ? `title="${x.skipped} files in use were left"` : ""}>${icon("check")}Freed ${fmtB(x.freed)}</span>`);
+      }
+      if (c.blocked.length) tags.push(`<span class="chip warn">Close ${esc(c.blocked.map(b => b.replace(/\.exe$/, "").replace(/^(?!npm|uv|pip|yarn|pnpm|nuget)./, ch => ch.toUpperCase())).join(", "))} first</span>`);
+      else if (c.admin && !r.admin) tags.push(`<span class="chip warn" data-tip="Turn on admin tweaks in Settings">${icon("shield")}Admin</span>`);
+      const size = !c.known ? `<span class="sz zero" data-tip="Not measured${c.partial ? ": the scan ran out of time here" : ""}">—</span>`
+        : `<span class="sz ${c.bytes ? "" : "zero"}" ${c.partial ? 'data-tip="At least this much: the scan ran out of time here"' : ""}>${fmtB(c.bytes)}${c.partial ? "+" : ""}</span>`;
+      return `<label class="cl-row ${on ? "" : "off"}"><input type="checkbox" data-cl="${esc(c.id)}" ${on ? "checked" : ""} ${ok && !CL.busy ? "" : "disabled"}>
+        <div><div class="nm">${esc(c.name)}</div><div class="nt">${esc(c.note)}</div></div><div class="tags">${tags.join("")}</div>${size}</label>`;
+    }).join("")}</div>`;
+  }).join("");
+  $("#cl-left").innerHTML = r.left_out.map(([a, b]) => `<div class="cl-left-row"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join("");
+  const pick = r.cats.filter(c => CL.sel.has(c.id)), total = pick.reduce((a, c) => a + (c.known ? c.bytes : 0), 0);
+  const unknown = pick.some(c => !c.known);
+  $("#cl-go span").textContent = pick.length ? `Clean ${fmtB(total)}${unknown ? "+" : ""}` : "Clean";
+  $("#cl-go").disabled = !pick.length || CL.busy;
+}
+async function startClean() {
+  const r = CL.scan, pick = r.cats.filter(c => CL.sel.has(c.id));
+  if (!pick.length) return;
+  const total = pick.reduce((a, c) => a + (c.known ? c.bytes : 0), 0);
+  const ok = await modal({ title: `Clean ${fmtB(total)}?`, ok: "Clean", danger: true,
+    body: `${pick.map(c => c.name).join(", ")}. Deleted files don't go to the Recycle Bin; files in use are skipped.` });
+  if (!ok) return;
+  CL.busy = true; CL.result = null; renderClean();
+  $("#cl-busy").hidden = false;
+  try {
+    let st = await call("clean_start", pick.map(c => c.id)), misses = 0;
+    while (st?.running || (!st && misses < 30)) {
+      if (st) { misses = 0; $("#cl-busy-t").textContent = st.step_name ? `Cleaning ${st.step_name}…` : "Cleaning…"; }
+      await new Promise(res => setTimeout(res, 1000));
+      try { st = await call("clean_state"); } catch (e) { st = null; }
+      if (!st) misses++;
+    }
+    if (!st) throw new Error("no answer");
+    CL.result = st.result;
+    toast(`Freed ${fmtB(st.result?.freed || 0)}`);
+  } catch (e) {
+    toast("Lanes lost track of this clean. Press Scan to see what is left.", 6000);
+  } finally {
+    CL.busy = false;
+    $("#cl-busy").hidden = true;
+  }
+  await loadClean();
+}
+function wireClean() {
+  $("#cl-scan").addEventListener("click", loadClean);
+  $("#cl-go").addEventListener("click", startClean);
+  $("#cl-groups").addEventListener("change", e => {
+    const id = e.target.dataset.cl; if (!id) return;
+    e.target.checked ? CL.sel.add(id) : CL.sel.delete(id);
+    renderClean();
+  });
+}
+
+
+
+
+// ---------- Monitors ----------
+const MON = { list: null, loading: false, timers: {} };
+const MON_NAMES = { brightness: "Brightness", contrast: "Contrast", sharpness: "Sharpness", saturation: "Saturation",
+  red: "Red", green: "Green", blue: "Blue", volume: "Speaker volume", preset: "Colour", mode: "Picture mode" };
+const r0 = v => Math.round(v);
+const PIC = [  // key, label, low, high, step, how the number reads, help
+  ["warmth", "Warmth", 2700, 10000, 100, v => `${r0(v)}K`, "Lower is warmer and easier on the eyes at night. 6500K is plain white."],
+  ["gamma", "Gamma", 1.8, 2.6, 0.05, v => (+v).toFixed(2), "2.2 is a PC's normal. Higher gives deeper shadows, like a film; lower is flatter and brighter."],
+  ["shadows", "Shadow detail", 0, 100, 1, r0, "Lifts dark areas without greying out black. Helps see into dark corners in games."],
+  ["punch", "Punch", -40, 40, 1, v => (v > 0 ? "+" : "") + r0(v), "More contrast in the middle tones; below 0 is softer."],
+  ["dim", "Dim", 0, 50, 1, v => `${r0(v)}%`, "Darkens the picture itself, for screens whose own brightness Lanes can't set."],
+  ["red", "Red", 40, 100, 1, r0], ["green", "Green", 40, 100, 1, r0], ["blue", "Blue", 40, 100, 1, r0],
+];
+function monSub(m) {
+  return [m.maker, m.model && m.model !== m.name ? m.model : "", m.conn !== "Built-in" ? m.conn : "", m.internal ? "Built-in" : "",
+    m.primary ? "Main display" : "", m.hdr ? "HDR on" : ""].filter(Boolean).join(" · ");
+}
+function picRow(m, [k, label, lo, hi, step, fmt, tip]) {
+  const v = m.layer.v[k];
+  return `<label class="mon-row"${tip ? ` data-tip="${esc(tip)}"` : ""}><span>${label}</span>
+    <input type="range" min="${lo}" max="${hi}" step="${step}" value="${v}" data-p="${k}" class="${["red", "green", "blue"].includes(k) ? "mon-" + k : ""}"><b data-pv="${k}">${fmt(v)}</b></label>`;
+}
+function monCard(m) {
+  const id = esc(m.id), can = m.ok || m.layer.ok;
+  const head = `<div class="card-head"><h2>${esc(m.name)}</h2><span class="sub">${esc(monSub(m))}</span><div class="spacer"></div>
+    ${can ? `<button class="btn sm ghost" data-mon="restore" ${m.changed ? "" : "disabled"} data-tip="Everything Lanes changed on this screen goes back to how it was.">Put back</button>` : ""}</div>`;
+  const noDdc = m.internal ? "Brightness for this screen is set by Windows (the laptop's keys or the slider in Quick Settings)."
+    : `Settings inside the monitor (its brightness and colour presets) need <b>DDC/CI</b>: switch it on in the monitor's own menu (often under Others, Setup or System), then press Ask again.`;
+  if (!can) return `<div class="card mon" data-id="${id}">${head}<div class="muted">Lanes can't change this screen. ${noDdc}</div></div>`;
+  const slider = k => { const c = m.controls[k]; return !c ? "" : `<label class="mon-row"><span>${MON_NAMES[k]}</span>
+      <input type="range" min="0" max="${c.max}" value="${c.v}" data-k="${k}" class="mon-${k}"><b data-v="${k}">${c.v}</b></label>`; };
+  const pick = k => { const c = m.choices[k]; return !c ? "" : `<label class="mon-row"><span>${MON_NAMES[k]}</span>
+      <select class="field" data-k="${k}">${c.options.map(o => `<option value="${o.v}" ${o.v === c.v ? "selected" : ""}>${esc(o.name)}</option>`).join("")}
+      ${c.options.some(o => o.v === c.v) ? "" : `<option selected disabled>Set on the monitor</option>`}</select><b></b></label>`; };
+  const looks = m.looks.filter(l => Object.keys(l.values).length);
+  const rgb = ["red", "green", "blue"].map(slider).join("");
+  const lookRow = looks.length ? `<div class="mon-looks">${looks.map(l => `<button class="btn sm ${m.look === l.name ? "primary" : ""}" data-look="${esc(l.name)}"
+      data-tip="${l.custom ? (l.builtin ? "Your version. Right-click to go back to Lanes' own." : "Your look. Right-click to remove.") : "Ready-made. Change the sliders, then Save look to make it yours."}">${esc(l.name)}${l.custom ? `<i class="dot"></i>` : ""}</button>`).join("")}
+    <div class="spacer"></div><button class="btn sm ghost" data-mon="save">${icon("plus")}Save look</button></div>` : "";
+  const ddc = m.ok ? `<div class="mon-sec">On the ${m.internal ? "screen" : "monitor"}</div>
+    <div class="mon-grid"><div>${["brightness", "contrast", "sharpness", "saturation"].map(slider).join("")}${pick("mode")}${slider("volume")}</div>
+      <div>${pick("preset")}${rgb}${rgb && m.choices.preset ? `<div class="muted small">Moving a colour slider switches Colour to a custom slot: monitors only take their own mix there.</div>` : ""}</div></div>`
+    : `<div class="mon-note muted small">${noDdc}</div>`;
+  const weak = m.layer.strength < 0.99 ? `<span class="chip" data-tip="Windows limits how far a screen's colours can be pushed. Lanes applied as much as it allowed.">Windows took ${r0(m.layer.strength * 100)}%</span>` : "";
+  const pic = m.layer.ok ? `<div class="mon-sec">Picture <span class="muted small">on any screen</span>${weak}<div class="spacer"></div>
+      <button class="btn sm ghost" data-mon="plain" ${m.layer.on ? "" : "disabled"} data-tip="Back to the screen's own colours.">Plain</button></div>
+    <div class="mon-grid"><div>${PIC.slice(0, 5).map(p => picRow(m, p)).join("")}</div>
+      <div>${PIC.slice(5).map(p => picRow(m, p)).join("")}${m.hdr ? `<div class="muted small">HDR is on for this screen: Windows applies the picture settings only partly while it is.</div>` : ""}</div></div>` : "";
+  return `<div class="card mon" data-id="${id}">${head}${lookRow}${ddc}${pic}</div>`;
+}
+function renderMonitors() {
+  const el = $("#mon-list");
+  if (!MON.list) { el.innerHTML = `<div class="card muted small">Asking your screens…</div>`; return; }
+  el.innerHTML = (MON.list.length ? MON.list.map(monCard).join("") : `<div class="card muted">No screen found.</div>`)
+    + `<div class="mon-foot"><span class="muted small">Lanes sets the same controls as the monitor's own buttons, and a picture layer that works on any screen. Input switching and factory reset are left out on purpose.</span><div class="spacer"></div>
+       <button class="btn sm" id="mon-again">${icon("activity")}Ask again</button></div>`;
+}
+async function loadMonitors(fresh = false) {
+  if (MON.loading) return;
+  MON.loading = true;
+  try { MON.list = await call("mon_list", fresh); }
+  catch (e) { MON.list = MON.list || []; toast("Couldn't read the screens this time. Press Ask again."); }
+  finally { MON.loading = false; }
+  if (tab === "monitors") renderMonitors();
+}
+function monApply(card, m, vals) {  // show what the monitor now reports, without redrawing a slider being dragged
+  for (const [k, v] of Object.entries(vals)) {
+    if (m.controls[k]) m.controls[k].v = v; else if (m.choices[k]) m.choices[k].v = v; else continue;
+    const el = $(`[data-k="${k}"]`, card);
+    if (el && document.activeElement !== el) el.value = v;
+    const b = $(`[data-v="${k}"]`, card); if (b) b.textContent = v;
+  }
+}
+function monChanged(card, m) {
+  m.changed = true; m.look = null;
+  $("[data-mon=restore]", card).disabled = false;
+  $$("[data-look].primary", card).forEach(b => b.classList.remove("primary"));
+}
+function wireMonitors() {
+  const root = $("#mon-list");
+  const of = e => { const card = e.target.closest(".mon"); return card ? [card, MON.list.find(x => x.id === card.dataset.id)] : []; };
+  const send = async (card, m, k, v) => {
+    const r = await call("mon_set", m.id, k, +v);
+    if (!r || !r.ok) return toast(`The monitor didn't take ${MON_NAMES[k].toLowerCase()}.`);
+    monApply(card, m, { [k]: r.v, ...(r.also || {}) });
+    monChanged(card, m);
+  };
+  const sendPic = async (card, m, k, v) => {
+    const r = await call("mon_layer", m.id, k, +v);
+    if (!r || !r.ok) return toast("Windows didn't take that picture setting on this screen.");
+    m.layer.v[k] = r.v; m.layer.on = true;
+    const plain = $("[data-mon=plain]", card); if (plain) plain.disabled = false;
+    if (r.strength < 0.99 && m.layer.strength >= 0.99) toast(`Windows limits how far this screen's colours go: Lanes applied ${r0(r.strength * 100)}%.`, 4500);
+    m.layer.strength = r.strength;
+    monChanged(card, m);
+  };
+  const timed = (m, k, fn) => {  // while dragging: the number follows at once, the screen a few times a second
+    const key = m.id + k;
+    if (MON.timers[key]) return;
+    MON.timers[key] = setTimeout(() => { delete MON.timers[key]; fn(); }, 180);
+  };
+  root.addEventListener("input", e => {
+    const [card, m] = of(e), t = e.target;
+    if (!m || t.type !== "range") return;
+    if (t.dataset.p) {
+      const p = PIC.find(x => x[0] === t.dataset.p);
+      $(`[data-pv="${p[0]}"]`, card).textContent = p[5](+t.value);
+      return timed(m, "p" + p[0], () => sendPic(card, m, p[0], t.value));
+    }
+    $(`[data-v="${t.dataset.k}"]`, card).textContent = t.value;
+    timed(m, t.dataset.k, () => send(card, m, t.dataset.k, t.value));
+  });
+  root.addEventListener("change", e => {
+    const [card, m] = of(e), t = e.target, k = t.dataset.p ? "p" + t.dataset.p : t.dataset.k;
+    if (!m || !k) return;
+    clearTimeout(MON.timers[m.id + k]); delete MON.timers[m.id + k];
+    if (t.dataset.p) sendPic(card, m, t.dataset.p, t.value); else send(card, m, k, t.value);
+  });
+  root.addEventListener("click", async e => {
+    if (e.target.closest("#mon-again")) { MON.list = null; renderMonitors(); return loadMonitors(true); }
+    const [card, m] = of(e);
+    if (!m) return;
+    const lk = e.target.closest("[data-look]");
+    if (lk) {
+      lk.disabled = true;
+      const r = await call("mon_look", m.id, lk.dataset.look);
+      if (!r.ok) toast("The screen didn't take that look.");
+      return loadMonitors();
+    }
+    const b = e.target.closest("[data-mon]");
+    if (!b) return;
+    if (b.dataset.mon === "restore") {
+      b.disabled = true;
+      const r = await call("mon_restore", m.id);
+      const names = { ...MON_NAMES, picture: "picture" };
+      toast(r.ok ? `${m.name} is back to how it was.` : `Couldn't put back: ${r.left.map(k => names[k].toLowerCase()).join(", ")}.`, 4500);
+      return loadMonitors();
+    }
+    if (b.dataset.mon === "plain") {
+      b.disabled = true;
+      if (!(await call("mon_plain", m.id))) toast("Couldn't put the screen's own colours back.");
+      return loadMonitors();
+    }
+    if (b.dataset.mon === "save") {
+      const v = await modal({ title: "Save look", ok: "Save", body: "Keeps this screen's settings as they are now. Use a ready-made look's name to make it yours.",
+        fields: [{ label: "Name", value: m.look || "", placeholder: "Evening" }] });
+      if (!v || !v[0].trim()) return;
+      if (!(await call("mon_save", m.id, v[0]))) toast("Couldn't save that look.");
+      return loadMonitors();
+    }
+  });
+  root.addEventListener("contextmenu", async e => {
+    const lk = e.target.closest("[data-look]"), [, m] = of(e);
+    if (!lk || !m) return;
+    const l = m.looks.find(x => x.name === lk.dataset.look);
+    if (!l || !l.custom) return;
+    e.preventDefault();
+    if (!(await modal({ title: l.builtin ? `Put ${l.name} back to Lanes' own?` : `Remove the look ${l.name}?`, ok: l.builtin ? "Put back" : "Remove", danger: !l.builtin,
+      body: "The screen's settings right now don't change." }))) return;
+    await call("mon_del", m.id, l.name);
+    loadMonitors();
+  });
+}
+
+// ---------- graphics memory nearly full ----------
+let vramHidden = "";  // the app the user dismissed the notice for, this session
+function showVramHelp(v) {
+  const app = v.app.replace(/\.exe$/i, ""), App = app[0].toUpperCase() + app.slice(1);
+  const steps = v.browser ? [
+    ["Keep every tab, use less memory", `${App} › Settings › Performance › turn on Memory Saver. Tabs you aren't looking at sleep and give their memory back; they reload when you click them.`],
+    ["Close it while you render, lose nothing", `${App} › Settings › On startup › Continue where you left off. Then every window and tab comes back the next time you open ${App}.`],
+    ["Biggest saving", `${App} › Settings › System › turn off "Use graphics acceleration when available", then Relaunch. ${App} stops using the graphics card's memory; videos may use a little more CPU.`]]
+    : [["Close it while you work", `Closing ${App} gives its ${v.app_gb} GB back. Pausing it doesn't: a paused app keeps its graphics memory.`]];
+  const bg = document.createElement("div");
+  bg.className = "modal-bg";
+  bg.innerHTML = `<div class="modal wide" role="dialog"><h3>Free graphics memory</h3>
+    <p>${esc(App)} holds ${v.app_gb} of your ${v.total} GB. When the card's memory is full, Blender and games borrow slower system RAM and slow down.</p>
+    <ol class="vram-steps">${steps.map(([h, b]) => `<li><b>${esc(h)}</b><div class="muted">${esc(b)}</div></li>`).join("")}</ol>
+    <div class="acts"><button class="btn primary" data-x>Done</button></div></div>`;
+  bg.addEventListener("click", e => { if (e.target === bg || e.target.closest("[data-x]")) bg.remove(); });
+  document.body.append(bg);
+}
+function renderVram() {
+  const v = S.vram, el = $("#vram-note");
+  if (!v || vramHidden === v.app) { el?.remove(); return; }
+  const app = v.app.replace(/\.exe$/i, "");
+  const txt = `Graphics memory is ${v.used} of ${v.total} GB full. ${app[0].toUpperCase() + app.slice(1)} holds ${v.app_gb} GB of it, which slows Blender and games.`;
+  if (el) { $(".txt", el).textContent = txt; el._v = v; return; }
+  const n = document.createElement("div");
+  n.className = "banner warn"; n.id = "vram-note"; n._v = v;
+  n.innerHTML = `<div class="txt"></div><button class="btn sm ghost" data-dismiss>Dismiss</button><button class="btn sm primary" data-help>How to free it</button>`;
+  $(".txt", n).textContent = txt;
+  n.addEventListener("click", e => {
+    if (e.target.closest("[data-help]")) showVramHelp(n._v);
+    if (e.target.closest("[data-dismiss]")) { vramHidden = n._v.app; n.remove(); }
+  });
+  $("#v-overview .stack").prepend(n);
+}
+
+// ---------- Free CPU & GPU ----------
+function hogBar(v) {
+  return `<span class="hog-v"><span class="hog-bar"><i style="width:${Math.min(100, v)}%"></i></span>${v < 0.5 ? "—" : (v < 10 ? v.toFixed(1) : Math.round(v)) + "%"}</span>`;
+}
+const ICO = {};  // logo id -> image; "" when the program has none
+function appIco(r) {
+  const src = r.ico && ICO[r.ico];
+  return src ? `<img class="app-ico" src="${src}" alt="">`
+    : `<span class="app-ico letter">${esc(((r.label || r.name || "?").match(/[a-z0-9]/i) || ["?"])[0].toUpperCase())}</span>`;
+}
+function hogRow(r) {
+  const state = r.front ? `<span class="chip">In use</span>`
+    : r.held ? `<span class="chip warn">${icon("pause")}Paused</span>`
+    : r.eased ? `<span class="chip done">${icon("check")}Eased</span>`
+    : r.locked ? `<span class="chip" data-tip="Audio, streaming, voice chat and Windows-protected apps are left alone.">Left alone</span>` : "";
+  const n = esc(r.name);
+  const ease = `<button class="btn sm" data-hog="ease" data-n="${n}" data-tip="Lower its CPU priority and turn on Windows' efficiency mode. It keeps running.">Ease</button>`;
+  const acts = r.front || (r.locked && !r.eased && !r.held) ? ""
+    : (r.eased || r.held) ? `<button class="btn sm" data-hog="undo" data-n="${n}">${r.held ? "Resume" : "Undo"}</button>`
+    : r.ease_only ? `${ease} <span class="muted small" data-tip="A Windows or service program: slowing it is safe, freezing or closing it could harm Windows.">Ease only</span>`
+    : `${ease}
+       <button class="btn sm ghost" data-hog="pause" data-n="${n}" data-tip="Freeze it until you resume. Frees CPU and GPU.">Pause</button>
+       <button class="btn sm ghost" data-hog="close" data-n="${n}">Close</button>
+       <button class="btn sm ghost" data-hog="end" data-n="${n}" data-tip="Ends it now. Anything not saved in it is lost.">End task</button>
+       <button class="btn sm ghost" data-hog="tree" data-n="${n}" data-tip="Ends it and every program it started.">End tree</button>`;
+  return `<tr><td><div class="app-cell">${appIco(r)}<div><div class="hog-name">${n.replace(/\.exe$/i, "")}</div>${r.pids.length > 1 ? `<div class="muted small">${r.pids.length} processes</div>` : ""}</div></div></td>
+    <td class="num">${hogBar(r.cpu)}</td><td class="num">${hogBar(r.gpu)}</td><td class="num">${r.ram.toFixed(1)} GB</td>
+    <td>${state}</td><td class="hog-acts">${acts}</td></tr>`;
+}
+function appRow(r, asked) {
+  const kind = r.kind === "window" ? `<span class="chip">Window</span>` : `<span class="chip" data-tip="Runs with no window: a helper, launcher or leftover script.">Background</span>`;
+  const act = asked.has(r.key) && r.polite
+    ? `<span class="muted small">Still open: close it from its own window or tray</span>`
+    : asked.has(r.key)
+    ? `<span class="muted small" data-tip="It may be asking you to save.">Still open</span> <button class="btn sm danger" data-app="end" data-k="${esc(r.key)}">End task</button>`
+    : r.polite ? `<button class="btn sm ghost" data-app="close" data-k="${esc(r.key)}" data-tip="The same request as clicking its X. Lanes never ends this app itself.">Close</button>`
+    : `${r.kind === "window" ? `<button class="btn sm" data-app="close" data-k="${esc(r.key)}" data-tip="Like clicking its X: it can ask you to save.">Close</button>` : ""}
+       <button class="btn sm ghost" data-app="end" data-k="${esc(r.key)}" data-tip="Ends it now. Anything not saved in it is lost.">End task</button>
+       <button class="btn sm ghost" data-app="tree" data-k="${esc(r.key)}" data-tip="Ends it and every program it started.">End tree</button>`;
+  return `<tr><td><div class="app-cell">${appIco(r)}<div><div class="hog-name">${esc(r.label)}</div>${r.n > 1 ? `<div class="muted small">${r.n} processes</div>` : ""}</div></div></td>
+    <td>${kind}</td><td class="num">${hogBar(r.cpu)}</td><td class="num">${r.ram >= 0.05 ? r.ram.toFixed(1) + " GB" : "—"}</td><td class="hog-acts">${act}</td></tr>`;
+}
+function sysRow(r) {
+  const tip = r.why === "windows" ? "Part of Windows. Ending it can crash or sign out the PC, so Lanes offers nothing here."
+    : "A driver, security, VPN or service program. Ending it can drop the display, sound, connection or protection.";
+  return `<tr class="sys"><td><div class="app-cell">${appIco(r)}<div><div class="hog-name">${esc(r.label)}</div>${r.n > 1 ? `<div class="muted small">${r.n} processes</div>` : ""}</div></div></td>
+    <td><span class="chip" data-tip="${tip}">${r.why === "windows" ? "Windows" : "Protected"}</span></td><td class="num">${hogBar(r.cpu)}</td><td class="num">${r.ram >= 0.05 ? r.ram.toFixed(1) + " GB" : "—"}</td><td></td></tr>`;
+}
+const fmtMB = mb => mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : mb >= 1 ? Math.round(mb) + " MB" : "—";
+function procRow(r) {
+  const why = { windows: ["Windows", "Part of Windows. Ending it can crash or sign out the PC."],
+    protected: ["Protected", "A driver, security, VPN or service program. Ending it can drop the display, sound, connection or protection."],
+    lanes: ["Lanes", "Lanes itself."] }[r.why];
+  const act = r.can === "end" ? `<button class="btn sm ghost" data-proc="end" data-pid="${r.pid}" data-n="${esc(r.name)}" data-tip="Ends this one process now. Anything not saved in it is lost.">End task</button>`
+    : r.can === "close" ? `<button class="btn sm ghost" data-proc="close" data-pid="${r.pid}" data-n="${esc(r.name)}" data-tip="The same request as clicking its X. Lanes never ends this app itself.">Close</button>`
+    : why ? `<span class="chip" data-tip="${why[1]}">${why[0]}</span>` : "";
+  return `<tr${r.can ? "" : ` class="sys"`}><td><div class="app-cell">${appIco(r)}<div><div class="hog-name">${esc(r.name)}</div>${r.parent_name ? `<div class="muted small">from ${esc(r.parent_name)}</div>` : ""}</div></div></td>
+    <td class="num">${r.pid}</td><td class="num">${hogBar(r.cpu)}</td><td class="num">${fmtMB(r.ram)}</td><td>${r.window ? `<span class="chip">Window</span>` : ""}</td><td class="hog-acts">${act}</td></tr>`;
+}
+function svcRow(s) {
+  const st = s.state === "running" ? `<span class="chip done">Running</span>` : s.state === "stopped" ? `<span class="chip">Stopped</span>` : `<span class="chip warn">${esc(s.state)}</span>`;
+  return `<tr><td><div class="hog-name">${esc(s.display)}</div><div class="muted small">${esc(s.name)}</div></td><td>${st}</td>
+    <td class="muted">${esc(s.start)}</td><td class="num">${s.pid || "—"}</td></tr>`;
+}
+const PERF_N = 60;
+function perfLine(vals, max, cls) {
+  const w = 300, h = 70, pts = vals.map((v, i) => [w - (vals.length - 1 - i) * w / (PERF_N - 1), h - Math.min(1, (v ?? 0) / (max || 1)) * (h - 2) - 1]);
+  if (pts.length < 2) return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"></svg>`;
+  const d = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join("");
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path class="pa ${cls}" d="${d}L${w},${h}L${pts[0][0].toFixed(1)},${h}Z"/><path class="pl ${cls}" d="${d}"/></svg>`;
+}
+const rate = b => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB/s" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB/s" : b >= 1e3 ? Math.round(b / 1e3) + " KB/s" : Math.round(b) + " B/s";
+function perfCards(h) {
+  const last = h.at(-1);
+  if (!last) return `<div class="muted small">Measuring…</div>`;
+  const col = k => h.map(x => x[k]);
+  const pair = (k, i) => h.map(x => x[k] ? x[k][i] : 0);
+  const peak = a => Math.max(1, ...a);
+  const up = s => `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
+  const card = (title, big, sub, graph) => `<div class="perf-card"><div class="perf-top"><b>${title}</b><span class="perf-big">${big}</span></div>${graph}<div class="muted small">${sub}</div></div>`;
+  const cores = last.cores.map(c => `<i style="height:${Math.max(4, c)}%" title="${c}%"></i>`).join("");
+  const dr = pair("dr", 0), dw = pair("dr", 1), nr = pair("nr", 0), ns = pair("nr", 1);
+  return card("CPU", `${Math.round(last.cpu)}%`, `${last.cores.length} threads · ${last.procs} processes · up ${up(last.up)}`, perfLine(col("cpu"), 100, "c1") + `<div class="perf-cores">${cores}</div>`)
+    + card("Memory", `${last.ram.toFixed(1)} GB`, `of ${last.ram_total} GB · ${Math.round(last.ram / last.ram_total * 100)}% in use`, perfLine(col("ram"), last.ram_total, "c2"))
+    + (last.gpu != null ? card("Graphics", `${last.gpu}%`, `${esc(last.gpu_name || "")}${last.vram != null ? ` · ${last.vram.toFixed(1)} of ${last.vram_total} GB memory` : ""}`, perfLine(col("gpu"), 100, "c3"))
+      : card("Graphics", "—", "The graphics card doesn't report its load", ""))
+    + card("Disk", rate((dr.at(-1) || 0) + (dw.at(-1) || 0)), `read ${rate(dr.at(-1) || 0)} · write ${rate(dw.at(-1) || 0)}`, perfLine(dr.map((v, i) => v + dw[i]), peak(dr.map((v, i) => v + dw[i])), "c4"))
+    + card("Network", rate((nr.at(-1) || 0) + (ns.at(-1) || 0)), `down ${rate(nr.at(-1) || 0)} · up ${rate(ns.at(-1) || 0)}`, perfLine(nr.map((v, i) => v + ns[i]), peak(nr.map((v, i) => v + ns[i])), "c5"));
+}
+async function showHogs(view = "busy") {
+  const bg = document.createElement("div");
+  bg.className = "modal-bg";
+  bg.innerHTML = `<div class="modal hogs" role="dialog"><div class="hog-head"><h3>Lanes memory manager</h3>
+      <div class="seg" id="hog-view"><button data-v="busy">Busy now</button><button data-v="all">All apps</button><button data-v="procs">Processes</button><button data-v="svcs">Services</button><button data-v="perf">Performance</button></div></div>
+    <p class="hog-intro"></p>
+    <div class="hog-tools" hidden><input class="field sm" type="search" placeholder="Search" data-find><label class="chk" data-svc-run><input type="checkbox"> Running only</label><span class="spacer"></span><span class="muted small" data-count></span><button class="btn sm ghost" data-svc-open data-tip="Windows' own Services window, where a service can be started, stopped or set up.">Open Services</button></div>
+    <div class="hog-wrap"><table><thead></thead><tbody></tbody></table><div class="perf-grid" hidden></div></div>
+    <div class="acts"><span class="muted small hog-note"></span><div class="spacer"></div>
+      <button class="btn ghost" data-undo-all>Undo all</button><button class="btn" data-ease-all>Ease all</button><button class="btn primary" data-x>Done</button></div></div>`;
+  let open = true, rows = [], apps = { apps: [], hidden: 0, system: [] }, busyNow = false, loaded = false, showSys = false;
+  let procs = [], svcs = { list: [] }, sortBy = ["ram", -1], find = "", runOnly = false, perfH = [], perfPrev = null;
+  const asked = new Set();  // apps asked to close that may be showing a "save changes?" prompt
+  const easable = r => !r.front && !r.locked && !r.eased && !r.held && r.cpu >= 5;
+  const INTRO = {
+    busy: `Background apps using your processor or graphics card right now. <b>Ease</b> lowers an app's priority so the one you're using goes first; <b>Pause</b> freezes it, freeing CPU and GPU; <b>End task</b> ends it now. Riot, Vanguard and Windows itself are never listed.`,
+    all: `Everything running, idle apps too. <b>Close</b> works like clicking X, so an app can ask you to save first. <b>End task</b> ends it now; <b>End tree</b> also ends every program it started. Scripts are split by what they run.`,
+    procs: `Every process on its own row, like Task Manager's Details. Click a column to sort. <b>End task</b> ends that one process. Windows' own and protected processes are shown with nothing to press; Riot, Vanguard and other anti-cheat are never listed.`,
+    svcs: `Windows services and whether they run. Lanes only lists them; to start, stop or change one, use <b>Open Services</b>. Anti-cheat services are never listed.`,
+    perf: `Live use over the last minute.`,
+  };
+  const head = {
+    busy: `<tr><th>App</th><th class="num">CPU</th><th class="num">GPU</th><th class="num">RAM</th><th></th><th></th></tr>`,
+    all: `<tr><th>App</th><th></th><th class="num">CPU</th><th class="num">RAM</th><th></th></tr>`,
+    procs: `<tr><th data-sort="name">Process</th><th class="num" data-sort="pid">PID</th><th class="num" data-sort="cpu">CPU</th><th class="num" data-sort="ram">RAM</th><th></th><th></th></tr>`,
+    svcs: `<tr><th>Service</th><th>State</th><th>Starts</th><th class="num">PID</th></tr>`,
+    perf: "",
+  };
+  const shown = () => {
+    const q = find.trim().toLowerCase();
+    if (view === "procs") {
+      const [k, dir] = sortBy;
+      return procs.filter(r => !q || r.name.toLowerCase().includes(q) || String(r.pid) === q)
+        .sort((a, b) => (k === "name" ? a.name.localeCompare(b.name) : a[k] - b[k]) * dir);
+    }
+    return (svcs.list || []).filter(s => (!runOnly || s.state === "running") && (!q || s.display.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)));
+  };
+  const draw = () => {
+    $(".hog-intro", bg).innerHTML = INTRO[view];
+    $("thead", bg).innerHTML = head[view];
+    const tools = view === "procs" || view === "svcs";
+    $(".hog-tools", bg).hidden = !tools;
+    $("[data-svc-run]", bg).hidden = $("[data-svc-open]", bg).hidden = view !== "svcs";
+    $("table", bg).hidden = view === "perf";
+    $(".perf-grid", bg).hidden = view !== "perf";
+    $(".hog-wrap", bg).classList.toggle("perf-on", view === "perf");
+    $$("[data-sort]", bg).forEach(th => th.classList.toggle("sorted", th.dataset.sort === sortBy[0]));
+    $("[data-undo-all]", bg).hidden = $("[data-ease-all]", bg).hidden = view !== "busy";
+    if (view === "perf") { $(".perf-grid", bg).innerHTML = perfCards(perfH); $(".hog-note", bg).textContent = ""; return; }
+    if (tools) {
+      const list = shown(), cols = view === "procs" ? 6 : 4;
+      $("[data-count]", bg).textContent = loaded ? `${list.length} of ${view === "procs" ? procs.length : svcs.list.length}` : "";
+      $("tbody", bg).innerHTML = !loaded ? `<tr><td colspan="${cols}" class="muted">${icon("activity")} Reading…</td></tr>`
+        : svcs.error && view === "svcs" ? `<tr><td colspan="4" class="muted">${esc(svcs.error)}</td></tr>`
+        : list.length ? list.slice(0, 400).map(view === "procs" ? procRow : svcRow).join("") + (list.length > 400 ? `<tr><td colspan="${cols}" class="muted small">${list.length - 400} more: search to narrow the list</td></tr>` : "")
+        : `<tr><td colspan="${cols}" class="muted">Nothing matches</td></tr>`;
+      $(".hog-note", bg).textContent = "Riot, Vanguard and other anti-cheat are never listed.";
+      return;
+    }
+    const cols = view === "busy" ? 6 : 5;
+    const list = view === "busy" ? rows : apps.apps;
+    const sys = apps.system || [];
+    const sysPart = view === "all" && loaded && sys.length
+      ? `<tr class="hog-sec" data-sys><td colspan="${cols}"><span>Windows and protected programs</span> <span class="muted">${sys.length}</span><button class="btn sm ghost">${showSys ? "Hide" : "Show"}</button></td></tr>${showSys ? sys.map(sysRow).join("") : ""}` : "";
+    $("tbody", bg).innerHTML = !loaded ? `<tr><td colspan="${cols}" class="muted">${icon("activity")} Measuring for a second…</td></tr>`
+      : (list.length ? list.map(r => view === "busy" ? hogRow(r) : appRow(r, asked)).join("")
+      : `<tr><td colspan="${cols}" class="muted">${view === "busy" ? "Nothing in the background is using much right now." : "No apps to close."}</td></tr>`) + sysPart;
+    $(".hog-note", bg).textContent = view === "busy" ? "Changes stay until you undo them or quit Lanes."
+      : "Riot, Vanguard and other anti-cheat are never listed.";
+    $("[data-undo-all]", bg).hidden = $("[data-ease-all]", bg).hidden = view !== "busy";
+    $("[data-undo-all]", bg).disabled = !rows.some(r => r.eased || r.held);
+    $("[data-ease-all]", bg).disabled = !rows.some(r => easable(r));
+  };
+  const load = async () => {
+    if (busyNow || !open) return;
+    busyNow = true;
+    const want = view;
+    try {
+      if (want === "busy") rows = await call("hogs");
+      else if (want === "perf") return;
+      else if (want === "procs") procs = await call("procs");
+      else if (want === "svcs") svcs = await call("services");
+      else {
+        apps = await call("apps");
+        for (const k of [...asked]) if (!apps.apps.some(a => a.key === k)) asked.delete(k);  // it closed
+      }
+      loaded = want === view;
+      if (open && want === view) draw();
+      if (want === "svcs") return;
+      const need = [...new Set((want === "busy" ? rows : want === "procs" ? shown().slice(0, 120) : [...apps.apps, ...(apps.system || [])]).map(r => r.ico).filter(i => i && !(i in ICO)))];
+      if (need.length) {
+        const got = await call("app_icons", need) || {};
+        for (const i of need) ICO[i] = got[i] || "";
+        if (open && want === view) draw();
+      }
+    } finally { busyNow = false; }
+  };
+  seg($("#hog-view", bg), view, v => { view = v; loaded = false; find = ""; $("[data-find]", bg).value = ""; draw(); load(); });
+  $("[data-find]", bg).addEventListener("input", e => { find = e.target.value; draw(); });
+  $("[data-svc-run] input", bg).addEventListener("change", e => { runOnly = e.target.checked; draw(); });
+  (async function sample() {  // the performance graphs: one sample a second while the panel is open
+    if (!open) return;
+    try {
+      const s = await call("perf");
+      if (perfPrev) {
+        const dt = Math.max(0.2, s.t - perfPrev.t);
+        s.dr = s.disk && perfPrev.disk ? [0, 1].map(i => Math.max(0, s.disk[i] - perfPrev.disk[i]) / dt) : null;
+        s.nr = s.net && perfPrev.net ? [0, 1].map(i => Math.max(0, s.net[i] - perfPrev.net[i]) / dt) : null;
+        perfH.push(s); if (perfH.length > PERF_N) perfH.shift();
+      }
+      perfPrev = s;
+      if (open && view === "perf") draw();
+    } catch {}
+    setTimeout(sample, 1000);
+  })();
+  const close = () => {
+    open = false; bg.remove(); document.removeEventListener("keydown", key);
+    const left = rows.filter(r => r.eased || r.held).length;
+    if (left) toast(`${left} app${left > 1 ? "s" : ""} still eased or paused. Lanes memory manager › Undo all puts them back.`, 4500);
+  };
+  const key = e => { if (e.key === "Escape" && document.querySelectorAll(".modal-bg").length === 1) close(); };
+  document.addEventListener("keydown", key);
+  const endTree = async (label, key, pids, btn) => {  // asks first, naming what ends and what stays; true when it went ahead
+    const t = await call("app_tree", key, pids);
+    const names = l => l.slice(0, 8).map(n => n.replace(/\.exe$/i, "")).join(", ") + (l.length > 8 ? ` and ${l.length - 8} more` : "");
+    const body = (t.count ? `Ends ${label} and the ${t.count} process${t.count > 1 ? "es" : ""} it started: ${names(t.ends)}.`
+        : `${label} hasn't started any other programs, so this ends ${label} alone.`)
+      + (t.kept.length ? ` Left running (protected): ${names(t.kept)}.` : "") + " Anything not saved in them is lost.";
+    if (!(await modal({ title: `End ${label} and what it started?`, ok: "End tree", danger: true, body }))) return false;
+    btn.disabled = true;
+    const res = await call("app_end_tree", key, pids);
+    toast(res.ended ? `Ended ${res.ended} process${res.ended > 1 ? "es" : ""}.${res.kept.length ? ` Left running: ${names(res.kept)}.` : ""}`
+      : `Windows didn't let Lanes end ${label}.`, 5000);
+    await new Promise(res2 => setTimeout(res2, 800));
+    return true;
+  };
+  bg.addEventListener("click", async e => {
+    if (e.target === bg || e.target.closest("[data-x]")) return close();
+    const b = e.target.closest("[data-hog]");
+    if (b && (b.dataset.hog === "end" || b.dataset.hog === "tree")) {
+      const r = rows.find(x => x.name === b.dataset.n);
+      if (!r) return;
+      const label = r.name.replace(/\.exe$/i, ""), key = r.name.toLowerCase();
+      if (b.dataset.hog === "tree") { if (await endTree(label, key, r.pids, b)) await load(); return; }
+      if (!(await modal({ title: `End ${label}?`, ok: "End task", danger: true,
+        body: `${r.pids.length > 1 ? `All ${r.pids.length} of its processes end` : "It ends"} straight away. Anything not saved in it is lost. Programs it started keep running.` }))) return;
+      b.disabled = true;
+      const res = await call("app_close", key, r.pids, true);
+      toast(res.ended ? `${label} ended.` : `Windows didn't let Lanes end ${label}.`);
+      await new Promise(res2 => setTimeout(res2, 800));
+      return load();
+    }
+    if (b) {
+      const act = b.dataset.hog, name = b.dataset.n;
+      if (act === "close" && !(await modal({ title: `Close ${name.replace(/\.exe$/i, "")}?`, ok: "Close it",
+        body: "Its windows get the same request as clicking X, so it can ask you to save first. If it has no window, Lanes ends it." }))) return;
+      b.disabled = true;
+      const n = await call("hog_act", act, name);
+      if (!n && act !== "undo") toast(`Windows didn't let Lanes change ${name}.`);
+      await load();
+    }
+    if (e.target.closest("[data-sys]")) { showSys = !showSys; return draw(); }
+    const th = e.target.closest("[data-sort]");
+    if (th) { sortBy = [th.dataset.sort, sortBy[0] === th.dataset.sort ? -sortBy[1] : (th.dataset.sort === "name" ? 1 : -1)]; return draw(); }
+    if (e.target.closest("[data-svc-open]")) { if (!(await call("services_open"))) toast("Windows didn't open Services."); return; }
+    const pb = e.target.closest("[data-proc]");
+    if (pb) {
+      const name = pb.dataset.n, label = name.replace(/\.exe$/i, ""), pid = +pb.dataset.pid, polite = pb.dataset.proc === "close";
+      if (!(await modal(polite ? { title: `Close ${label}?`, ok: "Close", body: "Lanes sends the same request as clicking its X and never ends it itself." }
+        : { title: `End ${label} (${pid})?`, ok: "End task", danger: true, body: "This one process ends straight away. Anything not saved in it is lost. The rest of the program may keep running." }))) return;
+      pb.disabled = true;
+      const res = await call("proc_end", pid, name);
+      toast(res.ended ? `${label} (${pid}) ended.` : res.asked ? `Asked ${label} to close.` : `Windows didn't let Lanes end ${label}.`);
+      await new Promise(r => setTimeout(r, 700));
+      return load();
+    }
+    const a = e.target.closest("[data-app]");
+    if (a && a.dataset.app === "tree") {
+      const r = apps.apps.find(x => x.key === a.dataset.k);
+      if (!r) return;
+      if (await endTree(r.label, r.key, r.pids, a)) { asked.delete(r.key); await load(); }
+      return;
+    }
+    if (a) {
+      const r = apps.apps.find(x => x.key === a.dataset.k);
+      if (!r) return;
+      const force = a.dataset.app === "end";
+      const ok = force
+        ? await modal({ title: `End ${r.label}?`, ok: "End task", danger: true, body: "It ends straight away. Anything not saved in it is lost. Programs it started keep running." })
+        : r.polite
+          ? await modal({ title: `Close ${r.label}?`, ok: "Close", body: /claude/i.test(r.name)
+              ? "Lanes sends the same request as clicking its X. Any Claude sessions running in it stop." : "Lanes sends the same request as clicking its X and never ends it itself. Vanguard keeps running." })
+        : r.kind === "window"
+          ? await modal({ title: `Close ${r.label}?`, ok: "Close", body: "Its windows get the same request as clicking X, so it can ask you to save first." })
+          : false;
+      if (!ok) return;
+      a.disabled = true;
+      const res = await call("app_close", r.key, r.pids, force);
+      if (res.asked) { asked.add(r.key); toast(`Asked ${r.label} to close.`); }
+      else if (res.ended) { asked.delete(r.key); toast(`${r.label} closed.`); }
+      else if (res.busy) toast(`${r.label} has a dialog open (saving or opening a file?). Answer that first, then close it.`, 6000);
+      else if (res.denied) toast(`${r.label} runs as administrator, so Lanes can't ask it to close. Close it from its own window.`, 6000);
+      else toast(`Windows didn't let Lanes close ${r.label}.`);
+      await new Promise(res2 => setTimeout(res2, 1200));
+      await load();
+    }
+    if (e.target.closest("[data-undo-all]")) { await call("hog_act", "undo", ""); await load(); }
+    if (e.target.closest("[data-ease-all]")) {
+      for (const r of rows.filter(easable)) await call("hog_act", "ease", r.name);
+      await load();
+    }
+  });
+  document.body.append(bg);
+  draw();
+  await load();
+  (async function again() { await new Promise(r => setTimeout(r, 2500)); if (open) { await load(); again(); } })();
+}
+
+// ---------- help: problem reports and the first-run guide ----------
+async function showReport() {
+  const r = await call("problem_report");
+  const bg = document.createElement("div");
+  bg.className = "modal-bg";
+  bg.innerHTML = `<div class="modal wide" role="dialog"><h3>Report a problem</h3>
+    <p>GitHub opens in your browser with this filled in. Add what happened, then press Submit there. Nothing is sent until you do.</p>
+    <pre class="report">${esc(r.text)}</pre>
+    <div class="acts"><button class="btn ghost" data-x>Close</button><button class="btn" data-copy>Copy</button>
+      <button class="btn primary" data-open>${icon("ext")}Open GitHub</button></div></div>`;
+  const close = () => bg.remove();
+  bg.addEventListener("click", async e => {
+    if (e.target === bg || e.target.closest("[data-x]")) close();
+    if (e.target.closest("[data-copy]")) { await navigator.clipboard.writeText(r.text); toast("Copied"); }
+    if (e.target.closest("[data-open]")) { call("open_link", r.url); call("crash_notice", true); $("#crash-note")?.remove(); close(); }
+  });
+  document.body.append(bg);
+}
+const GUIDE = [
+  ["Modes", "gamepad", "A mode sets up your PC for one job. Gaming pauses heavy background jobs, calms other apps, switches the power plan, frees RAM and turns on Do Not Disturb; Focus keeps notifications quiet. Pick one on Overview and press Start. Gaming can wait armed and turn on by itself when a game starts."],
+  ["Hotkeys", "target", "They work anywhere, even inside a game: Ctrl+Alt+G Gaming on or off, Ctrl+Alt+F Focus, Ctrl+Alt+O any mode off, Ctrl+Alt+L shows Lanes. Check Settings for alternate shortcuts if another app already uses these."],
+  ["Lanes keeps running", "power", "Closing the window keeps Lanes by the clock in the tray, ready for your next game. Use Quit in the tray menu to stop it. When a mode ends, everything goes back the way it was."],
+  ["Admin tweaks", "shield", "Pausing Windows Update, upload caps and Windows' own cleanup need admin. Turn on Admin tweaks in Settings once: Windows asks you, then Lanes can do only those things."],
+  ["Clean and check", "broom", "The Clean tab frees disk space without touching cookies, passwords or your files. Settings › Drivers and updates shows your BIOS, chipset driver and Windows updates."],
+];
+function showGuide(step = 0) {
+  $(".guide-bg")?.remove();
+  const [title, ic, text] = GUIDE[step], last = step === GUIDE.length - 1;
+  const bg = document.createElement("div");
+  bg.className = "modal-bg guide-bg";
+  bg.innerHTML = `<div class="modal guide" role="dialog"><div class="guide-ic">${icon(ic)}</div>
+    <div class="muted small">${step + 1} of ${GUIDE.length}</div><h3>${esc(title)}</h3><p>${esc(text)}</p>
+    <div class="dots">${GUIDE.map((_, i) => `<i class="${i === step ? "on" : ""}"></i>`).join("")}</div>
+    <div class="acts">${last ? "" : `<button class="btn ghost" data-skip>Skip</button>`}${step ? `<button class="btn" data-back>Back</button>` : ""}
+      <button class="btn primary" data-next>${last ? "Done" : "Next"}</button></div></div>`;
+  const finish = () => { bg.remove(); call("guide", true); };
+  bg.addEventListener("click", e => {
+    if (e.target.closest("[data-skip]")) finish();
+    else if (e.target.closest("[data-back]")) showGuide(step - 1);
+    else if (e.target.closest("[data-next]")) last ? finish() : showGuide(step + 1);
+  });
+  document.body.append(bg);
+}
+async function wireHelp() {
+  if (wireHelp.done) return;  // once per page
+  wireHelp.done = true;
+  $("#h-report").onclick = showReport;
+  $("#h-guide").onclick = () => showGuide(0);
+  if (!(await call("guide"))) showGuide(0);
+  if (await call("crash_notice")) {
+    const n = document.createElement("div");
+    n.className = "banner warn"; n.id = "crash-note";
+    n.innerHTML = `<div class="txt">Lanes ran into an error since you last looked. A report helps get it fixed.</div>
+      <button class="btn sm ghost" data-dismiss>Dismiss</button><button class="btn sm primary" data-report>Report…</button>`;
+    n.addEventListener("click", e => {
+      if (e.target.closest("[data-report]")) showReport();
+      if (e.target.closest("[data-dismiss]")) { call("crash_notice", true); n.remove(); }
+    });
+    $("#v-overview .stack").prepend(n);
+  }
+}
+
+// ---------- tabs and theme ----------
+function showTab(v) {
+  if(v!=="pc" && !$("#noise-stop").disabled)$("#noise-stop").click();
+  tab = v;
+  $$(".view").forEach(el => el.classList.toggle("on", el.id === "v-" + v));
+  if (v === "mouse") { loadMouse(); loadDpi(); call("vib").then(v => { V = v; loadGames(); }); }
+  if (v === "vibrance") loadVib();
+  if (v === "smooth") { loadSmooth(); loadHistory(); }
+  if (v === "settings") { loadKeys(); loadNet(); loadStartup(); loadDriver(); }
+  if (v === "focus") renderPomo();
+  if (v === "clean" && !CL.scan) loadClean();
+  if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); loadBattery(); }
+  if (v === "monitors") loadMonitors();
+  if (v === "pc") loadPC();
+  clearInterval(clockTimer);
+  if (v === "focus") { renderFocus(); clockTimer = setInterval(renderFocus, 1000); }
+}
+function applyTheme(t) {
+  localStorage.setItem("lanes-theme", t);
+  const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(localStorage.getItem("lanes-theme") || "auto"));
+
+// ---------- actions ----------
+const ACTS = {
+  async update(btn) { const r = await busy(btn, () => call("install_update")); if (r) toast(r, 6000); },
+  async admin(btn) {
+    if (S.admin_can === false) return toast("Admin tweaks need a Windows administrator account, and this one is a standard account. Everything else in Lanes works without them.", 8000);
+    toast("Windows will ask for permission. Click Yes.");
+    const ok = await busy(btn, () => call("allow_admin"));
+    toast(ok ? "Admin tweaks on." : "Not allowed. Nothing changed.");
+    if (tab === "smooth") loadSmooth();
+  },
+  async "ra-install"() { const r = await call("ra_install"); toast(r.msg, 6000); loadMouse(); },
+  async "ra-licence"() { await call("ra_licence"); },
+  async "ra-dir"() { const r = await call("mouse_dir"); if (r) toast(r, 5000); loadMouse(); },
+};
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-act]");
+  if (a) return ACTS[a.dataset.act](a);
+  const t = e.target.closest(".tile");
+  if (t && S.armed) S = await api.state();  // a hotkey or the tray may have turned the mode off since the last refresh
+  if (t && !S.armed) { picked = t.dataset.name; renderTiles(); }
+  const j = e.target.closest("[data-job]");
+  if (j) {
+    const id = j.closest("tr").dataset.id, job = S.jobs.find(x => x.id === id), act = j.dataset.job;
+    if (act === "end" && job?.running && !await modal({ title: `End ${job.kind}?`, body: "Unsaved work in it will be lost.", ok: "End it", danger: true })) return;
+    const r = await call(act === "end" ? "end_job" : "pause_job", ...(act === "end" ? [id] : [id, act === "pause"]));
+    if (r) toast(r);
+  }
+  const lk = e.target.closest("[data-link]");
+  if (lk) return call("open_link", lk.dataset.link);
+  const vb = e.target.closest("[data-vib]");
+  if (vb) renderVib(await call("vib_edit", null, null, null, null, vb.closest("tr").dataset.app));
+});
+
+// ---------- "right now" chips and search, by the tabs ----------
+let NOW = null, NET_PREV = null, NET_RATE = null;
+function popMenu(anchor, items) {
+  $$(".pop").forEach(p => p.remove());
+  const m = document.createElement("div");
+  m.className = "pop";
+  m.innerHTML = items.map((it, i) => it === "-" ? `<hr>` : it.head ? `<div class="pop-h">${esc(it.head)}</div>`
+    : `<button data-i="${i}"${it.on ? ` class="on"` : ""}${it.off ? " disabled" : ""}>${esc(it.label)}${it.on ? `<svg class="i"><use href="#check"/></svg>` : ""}</button>`).join("");
+  document.body.append(m);
+  const r = anchor.getBoundingClientRect();
+  m.style.top = r.bottom + 6 + "px";
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + "px";
+  const close = () => { m.remove(); document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", esc_); };
+  const away = e => { if (!m.contains(e.target) && !anchor.contains(e.target)) close(); };
+  const esc_ = e => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  document.addEventListener("pointerdown", away, true);
+  document.addEventListener("keydown", esc_);
+  m.onclick = e => { const b = e.target.closest("button[data-i]"); if (b) { close(); items[+b.dataset.i].run(); } };
+}
+function goTab(v, sel) {
+  seg($("#tabs"), v, showTab); showTab(v);
+  if (sel) setTimeout(() => { const el = typeof sel === "string" ? $(sel) : sel; el?.scrollIntoView({ block: "start", behavior: "smooth" }); el?.classList.add("flash"); setTimeout(() => el?.classList.remove("flash"), 1400); }, 60);
+}
+function renderNow() {
+  const n = NOW, box = $("#now");
+  if (!n || !box) return;
+  const live = S.armed ? (S.live ? "on" : "armed") : "";
+  const chip = (k, icon, text, tip, cls = "") => `<button class="nchip ${cls}" data-now="${k}" data-tip="${esc(tip)}"><svg class="i"><use href="#${icon}"/></svg><span>${text}</span></button>`;
+  box.innerHTML = [
+    n.game ? chip("game", "target", esc(n.game.replace(/(-win64-shipping)?\.exe$/i, "")), "In front now. Its vibrance and resolution follow it.", "hot") : "",
+    chip("mode", "layers", S.armed ? `${esc(S.armed)}<i>${live}</i>` : "No mode", S.armed ? "The mode Lanes runs. Click to switch or turn it off." : "Click to turn a mode on.", S.armed ? "act" : ""),
+    n.battery ? chip("battery", "battery", `${n.battery.pct}%${n.battery.plugged ? "<i>plugged in</i>" : ""}`, "Battery charge now. Click for its health.", !n.battery.plugged && n.battery.pct <= 20 ? "warn" : "") : "",
+    n.faceit ? chip("faceit", "shield", "FACEIT: mouse held", "Lanes doesn't change your mouse curve while FACEIT runs.", "warn")
+      : n.mouse_set ? chip("mouse", "mouse", n.mouse ? esc(n.mouse) : "Mouse…", "The mouse curve in use now. Click to switch to a saved curve.") : "",
+    chip("vib", "palette", n.vib.on ? `Vibrance ${n.vib.pct}%${n.vib.game ? "<i>game</i>" : ""}` : "Vibrance off", n.vib.on ? "Colour strength now. Click to turn it off or change it." : "Click to turn vibrance on."),
+    n.look ? chip("look", "monitor", esc(n.look), "The look on your screens. Click to put one look on every screen.") : "",
+    n.disk ? chip("disk", "hdd", `${esc(n.disk.root)} ${n.disk.free >= 1024 ** 3 ? Math.floor(n.disk.free / 1024 ** 3) + " GB" : fmtB(n.disk.free)} free`, "Free space on the Windows drive. Click for the storage map.", n.disk.free / n.disk.total < 0.1 ? "warn" : "") : "",
+    n.drives?.level ? chip("drives", "disc", n.drives.level === "good" ? `Drives good` : n.drives.level === "bad" ? "Drive failing" : "Drive: watch",
+      `Health of your ${n.drives.n} drive${n.drives.n === 1 ? "" : "s"}. Click for details.`, n.drives.level === "bad" ? "bad" : n.drives.level === "watch" ? "warn" : "") : "",
+    NET_RATE ? chip("net", "activity", `↓ ${rate(NET_RATE[0])}`, `Network now: down ${rate(NET_RATE[0])}, up ${rate(NET_RATE[1])}, all apps. Click for the performance graphs.`) : "",
+    chip("up", "clock", `Up ${n.up >= 86400 ? Math.floor(n.up / 86400) + "d " : ""}${Math.floor(n.up % 86400 / 3600)}h ${Math.floor(n.up % 3600 / 60)}m`, "Time since Windows started. A restart now and then clears leaks and finishes updates."),
+  ].join("");
+  const chips = [...box.children];  // narrow window: the least important chips go first, from the right
+  for (let i = chips.length - 1; i > 0 && box.scrollWidth > box.clientWidth; i--) chips[i].hidden = true;
+}
+async function loadNow() {
+  try {
+    NOW = await call("now");
+    const t = NOW.net;
+    if (t && NET_PREV && t.t > NET_PREV.t) NET_RATE = [Math.max(0, t.down - NET_PREV.down) / (t.t - NET_PREV.t), Math.max(0, t.up - NET_PREV.up) / (t.t - NET_PREV.t)];
+    NET_PREV = t;
+    renderNow();
+  } catch {}
+}
+async function nowClick(k, el) {
+  const n = NOW;
+  if (k === "game") return goTab("vibrance");
+  if (k === "faceit") return goTab("mouse");
+  if (k === "battery") return goTab("clean", "#bat-card");
+  if (k === "disk") return goTab("clean", "#st-card");
+  if (k === "drives") return goTab("clean", "#dh-card");
+  if (k === "net" || k === "up") return showHogs("perf");
+  if (k === "mode") return popMenu(el, [{ head: "Mode" }, ...S.modes.map(m => ({ label: m.name, on: m.name === S.armed,
+    run: async () => { S.armed = await call("activate", m.name); renderTiles(); renderNow(); toast(`${m.name} ${m.auto ? "is armed: it turns on when a game starts" : "is on"}`); } })),
+    "-", { label: "Turn off", off: !S.armed, run: async () => { await call("activate", null); S.armed = null; renderTiles(); renderNow(); toast("Mode off. Everything went back."); } }]);
+  if (k === "mouse") return popMenu(el, [{ head: "Saved curves" }, ...(n.curves.length ? n.curves.map(c => ({ label: c, on: c === n.mouse,
+    run: async () => { const err = await call("now_curve", c); toast(err || `Mouse curve: ${c}`); loadNow(); } })) : [{ label: "None saved yet", off: true, run() {} }]),
+    "-", { label: "Open Mouse", run: () => goTab("mouse") }]);
+  if (k === "vib") return popMenu(el, [{ label: n.vib.on ? "Turn vibrance off" : "Turn vibrance on",
+    run: async () => { await call("vib_edit", !n.vib.on); toast(n.vib.on ? "Vibrance off." : "Vibrance on."); loadNow(); } }, { label: "Open Vibrance", run: () => goTab("vibrance") }]);
+  if (k === "look") return popMenu(el, [{ head: "Every screen" }, ...n.looks.map(l => ({ label: l, on: l === n.look,
+    run: async () => { const r = await call("now_look", l); toast(r.ok ? `${l} on ${r.ok} of ${r.of} screen${r.of === 1 ? "" : "s"}.` : "No screen took the look. Open Monitors to see why."); loadNow(); } })),
+    "-", { label: "Open Monitors", run: () => goTab("monitors") }]);
+}
+const TAB_NAMES = { overview: "Overview", mouse: "Mouse", vibrance: "Vibrance", monitors: "Monitors", smooth: "Smoothness", focus: "Focus", clean: "Clean", pc: "PC", settings: "Settings" };
+function searchItems() {
+  const out = [];
+  for (const [v, name] of Object.entries(TAB_NAMES)) {
+    out.push({ label: name, kind: "Tab", run: () => goTab(v) });
+    $$(`#v-${v} .card-head h2`).forEach(h => out.push({ label: h.textContent.trim(), kind: name, run: () => goTab(v, h.closest(".card")) }));
+  }
+  const acts = [
+    ["Free RAM now", "Action", () => $("#free-ram").click()],
+    ["Storage map", "Clean", () => goTab("clean", "#st-card")],
+    ["Drive health", "Clean", () => goTab("clean", "#dh-card")],
+    ...(NOW?.battery ? [["Battery health", "Clean", () => goTab("clean", "#bat-card")], ["Battery report", "Battery", () => goTab("clean", "#bat-card")]] : []),
+    ["SSD wear and disk temperature", "Drive health", () => goTab("clean", "#dh-card")],
+    ["What fills my drive", "Storage map", () => goTab("clean", "#st-card")],
+    ["Quick controls, Wi-Fi, Bluetooth, devices, audio, battery saver", "Action", () => window.openQuick()],
+    ["Device controls, audio and power", "PC", () => goTab("pc", "#tools-card")],
+    ["Connection test, ping, jitter and DNS", "PC", () => goTab("pc", "#link-card")],
+    ["Floating performance window", "Action", () => $("#float-perf").click()],
+    ["This PC, hardware and peripherals", "PC", () => goTab("pc", "#machine-card")],
+    ["Maker apps and replacements", "PC", () => goTab("pc", "#maker-card")],
+    ["CPU and GPU temperature history", "PC", () => goTab("pc", "#tp-card")],
+    ["Data usage per app", "PC", () => goTab("pc", "#nu-card")],
+    ["Event log, crashes and errors", "PC", () => goTab("pc", "#ev-card")],
+    ["Uninstall apps, app sizes", "PC", () => goTab("pc", "#ia-card")],
+    ["Find duplicate files", "PC", () => goTab("pc", "#du-card")],
+    ["Lanes memory manager", "Action", () => showHogs()],
+    ["Processes", "Memory manager", () => showHogs("procs")],
+    ["Services", "Memory manager", () => showHogs("svcs")],
+    ["Performance graphs", "Memory manager", () => showHogs("perf")],
+    ["All apps", "Memory manager", () => showHogs("all")],
+    ["Add a game", "Action", () => $("#add-game").click()],
+    ["Turn the mode off", "Mode", () => S.armed && call("activate", null).then(() => { S.armed = null; renderTiles(); loadNow(); })],
+    ["Check for updates", "Settings", () => goTab("settings")],
+  ];
+  acts.forEach(([label, kind, run]) => out.push({ label, kind, run }));
+  (S.modes || []).forEach(m => out.push({ label: `${m.name} mode`, kind: "Turn on", run: async () => { S.armed = await call("activate", m.name); renderTiles(); loadNow(); toast(`${m.name} is on`); } }));
+  (NOW?.curves || []).forEach(c => out.push({ label: c, kind: "Mouse curve", run: async () => { toast(await call("now_curve", c) || `Mouse curve: ${c}`); loadNow(); } }));
+  (NOW?.looks || []).forEach(l => out.push({ label: `${l} look`, kind: "Every screen", run: async () => { const r = await call("now_look", l); toast(`${l} on ${r.ok} of ${r.of} screens.`); loadNow(); } }));
+  return out;
+}
+function showSearch() {
+  if ($(".srch-bg")) return;
+  const all = searchItems();
+  const bg = document.createElement("div");
+  bg.className = "modal-bg srch-bg";
+  bg.innerHTML = `<div class="srch-box"><div class="srch-in"><svg class="i"><use href="#search"/></svg><input placeholder="Search settings and actions" spellcheck="false"><kbd>Esc</kbd></div><div class="srch-list"></div></div>`;
+  document.body.append(bg);
+  const inp = $("input", bg), list = $(".srch-list", bg);
+  let hits = [], at = 0;
+  const score = (it, q) => { const l = it.label.toLowerCase(), k = it.kind.toLowerCase(); return l.startsWith(q) ? 3 : l.split(/\s+/).some(w => w.startsWith(q)) ? 2 : l.includes(q) || k.includes(q) ? 1 : 0; };
+  const draw = () => {
+    const q = inp.value.trim().toLowerCase();
+    hits = (q ? all.map(it => [score(it, q), it]).filter(x => x[0]).sort((a, b) => b[0] - a[0]).map(x => x[1]) : all.filter(it => it.kind === "Tab" || it.kind === "Action")).slice(0, 12);
+    at = Math.min(at, Math.max(0, hits.length - 1));
+    list.innerHTML = hits.length ? hits.map((h, i) => `<button data-i="${i}"${i === at ? ` class="on"` : ""}><span>${esc(h.label)}</span><small>${esc(h.kind)}</small></button>`).join("") : `<div class="muted small srch-none">Nothing matches</div>`;
+  };
+  const close = () => bg.remove();
+  const go = i => { const h = hits[i]; if (h) { close(); h.run(); } };
+  inp.addEventListener("input", () => { at = 0; draw(); });
+  inp.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown") { at = Math.min(hits.length - 1, at + 1); draw(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { at = Math.max(0, at - 1); draw(); e.preventDefault(); }
+    else if (e.key === "Enter") go(at);
+    else if (e.key === "Escape") { e.stopPropagation(); close(); }
+  });
+  list.onclick = e => { const b = e.target.closest("button[data-i]"); if (b) go(+b.dataset.i); };
+  bg.addEventListener("pointerdown", e => { if (e.target === bg) close(); });
+  draw(); inp.focus();
+}
+
+let actionKeys;
+function paintKeys(){
+  const slot=$("#key-slot").value, steps=actionKeys.saved[slot]||[];
+  $("#key-status").textContent=steps.length?(actionKeys.bound.includes(Number(slot))?"Active":"Unavailable. Choose a different key or action."):"Unassigned";
+  $("#key-steps").replaceChildren(...[0,1,2,3,4,5].map(i=>{
+    const select=document.createElement("select");
+    select.className="field";
+    select.setAttribute("aria-label","Action "+(i+1));
+    select.add(new Option((i+1)+"  ·  No action",""));
+    for(const [key,label] of Object.entries(actionKeys.choices))select.add(new Option(label,key));
+    select.value=steps[i]||"";
+    return select;
+  }));
+}
+async function loadKeys(){
+  const slot=$("#key-slot"), chosen=slot.value||"1";
+  try{
+    actionKeys=await call("key_actions");
+    slot.replaceChildren(...Array.from({length:8},(_,i)=>new Option("Ctrl + Shift + F"+(i+1)+(actionKeys.saved[i+1]?"  ·  Saved":""),String(i+1))));
+    for(let i=13;i<=24;i++)slot.add(new Option("F"+i+(actionKeys.saved[i]?"  ·  Saved":""),String(i)));
+    for(const [id,label] of [[31,"Mouse back"],[32,"Mouse forward"]])
+      slot.add(new Option(label+" · Inside Lanes"+(actionKeys.saved[id]?" · Saved":""),String(id)));
+    for(const [id,label] of [[41,"Mouse back"],[42,"Mouse forward"]])
+      slot.add(new Option(label+" · File Explorer"+(actionKeys.saved[id]?" · Saved":""),String(id)));
+    slot.value=chosen;
+    paintKeys();
+  } catch(e){ $("#key-status").textContent="Could not read shortcuts."; }
+}
+function sideAction(e){
+  if(!e.isTrusted || (e.button!==3 && e.button!==4))return;
+  const slot=e.button+28;
+  if(!actionKeys?.bound.includes(slot))return;
+  e.preventDefault();
+  e.stopPropagation();
+  if(e.type==="mouseup")call("side_action",slot).catch(()=>toast("Shortcut unavailable"));
+}
+function wire() {
+  loadKeys();
+  for(const event of ["mousedown","mouseup","auxclick"])window.addEventListener(event,sideAction,true);
+  $("#key-slot").onchange=paintKeys;
+  for(const id of ["key-save","key-clear"]){
+    const b=$("#"+id);
+    b.onclick=()=>busy(b,async()=>{
+      const steps=id==="key-clear"?[]:Array.from(document.querySelectorAll("#key-steps select"),s=>s.value).filter(Boolean);
+      if(id==="key-save"&&!steps.length)return toast("Choose an action first.");
+      const slot=Number($("#key-slot").value);
+      await call("key_assign",slot,steps);
+      await loadKeys();
+      toast(steps.length?"Shortcut saved":"Shortcut removed");
+    }).catch(e=>toast(e.message||String(e)));
+  }
+  $("#now").addEventListener("click", e => { const c = e.target.closest("[data-now]"); if (c) nowClick(c.dataset.now, c); });
+  $("#srch-btn").onclick = showSearch;
+  wireStorage();
+function wireQuick() {
+  const el=id=>$("#q-"+id), panel=$("#quick"), note=t=>{el("info").textContent=t;};
+  const options=(id,rows)=>el(id).replaceChildren(...rows.map(([value,label])=>new Option(label,value)));
+  const ask=(title,body,label)=>new Promise(resolve=>{
+    const d=el("confirm");
+    d.returnValue="cancel"; el("title").textContent=title; el("text").textContent=body; el("ok").textContent=label;
+    d.onclose=()=>resolve(d.returnValue==="ok");
+    d.showModal();
+  });
+  const run=async (b,fn)=>{
+    b.disabled=true; note("");
+    try {await fn();} catch(e){note(e.message||String(e));}
+    finally {b.disabled=false;}
+  };
+  const on=(id,fn)=>{const b=el(id);b.onclick=()=>run(b,fn);};
+  const apiCall=(name,...args)=>api[name](...args);
+  const links={devices:"Add or remove devices",printers:"Printers & scanners",eject:"Safely remove hardware",airplane:"Airplane mode",hotspot:"Mobile hotspot",vpn:"VPN",night:"Night light",project:"Project",notice:"Notifications",focus:"Focus",date:"Date & time",access:"Accessibility",taskbar:"Taskbar",security:"Windows Security",updates:"Windows Update"};
+  for(const [key,label] of Object.entries(links)){
+    const b=document.createElement("button"); b.className="btn sm"; b.dataset.system=key;b.textContent=label;el("links").append(b);
+  }
+  $$("[data-system]",panel).forEach(b=>b.onclick=()=>run(b,async()=>{
+    await apiCall("quick_open",b.dataset.system); note("Opened in Windows. Refresh when you return.");
+  }));
+  let radioRequest=0;
+  function showDashboard(states){
+    for(const name of ["wifi","bluetooth"]){
+      const b=$("#dash-"+name), value=states?.[name];
+      const text=name==="wifi"?(states.link||"Status unavailable"):(value==="on"?"On":value==="off"?"Off":"Manage");
+      b.dataset.state=text==="Connected"||text==="On"?"on":"off";
+      b.querySelector("span").textContent=text;
+    }
+  }
+  async function readDashboard(){
+    if(document.hidden||panel.open||tab!=="overview")return;
+    const request=++radioRequest;
+    let states={};
+    try{states=await apiCall("dashboard_status");}catch{}
+    if(request===radioRequest)showDashboard(states);
+  }
+  window.addEventListener("focus",readDashboard);
+  document.addEventListener("visibilitychange",readDashboard);
+  setInterval(readDashboard,15000);
+  readDashboard();
+  async function radios(){
+    ++radioRequest;
+    let states={};
+    try {states=await apiCall("dashboard_status");} catch {}
+    showDashboard(states);
+    for(const name of ["wifi","bluetooth"]){
+      const b=el(name), state=states[name], live=state==="on";
+      b.textContent=live?"On · turn off":state==="off"?"Off · turn on":"Use settings";
+      b.disabled=false;
+      b.onclick=()=>run(b,async()=>{
+        if(!["on","off"].includes(state)) return apiCall("quick_open",name);
+        if(live && !await ask("Turn off "+(name==="wifi"?"Wi-Fi":"Bluetooth")+"?",name==="wifi"?"This can disconnect your internet session.":"Connected keyboards, mice and headphones may stop working.","Turn off"))return;
+        await apiCall("radio_state",name,!live); if(name==="bluetooth")el("classic-list").textContent=""; await refresh();
+      });
+    }
+  }
+  async function wifi(){
+    el("connect").disabled=true;
+    try {
+      const rows=await apiCall("wifi_list");
+      options("net",rows.length?rows.map(p=>[p.name,p.name+(p.active?" · connected":"")]):[["","No saved profiles"]]);
+      const active=rows.find(p=>p.active);
+      if(active)el("net").value=active.name;
+      el("connect").disabled=!rows.length;
+    }catch{options("net",[["","Use Available networks"]]);}
+  }
+  on("connect",async()=>{
+    const name=el("net").value;
+    if(!name || !await ask("Connect to "+name+"?","Your current Wi-Fi connection may be interrupted.","Connect"))return;
+    note(await apiCall("wifi_connect",name)?"Connected to "+name:"Connection not verified. Check Wi-Fi and signal strength.");
+    await Promise.all([wifi(),radios()]);
+  });
+  function renderQuickMix(items){
+    const box=el("mix-list");
+    box.textContent=items.length?"":"No app sessions found on this output.";
+    for(const item of items){
+      const row=document.createElement("div"),input=document.createElement("input"),out=document.createElement("output");
+      row.className="toolrow"; input.type="range"; input.min=0; input.max=100;
+      input.value=item.volume;input.setAttribute("aria-label",item.name+" volume");
+      input.oninput=()=>out.textContent=input.value+"%";input.oninput();
+      input.onchange=()=>run(input,async()=>{
+        try{
+          const result=await apiCall("quick_mixer",item.key,item.volume,Number(input.value));
+          renderQuickMix(result);
+        }catch(e){input.value=item.volume;input.oninput();throw e;}
+      });
+      row.append(item.name+(item.muted?" · muted":""),input,out);
+      box.append(row);
+    }
+  }
+  on("mix-read",async()=>renderQuickMix(await apiCall("quick_mixer")));
+  async function classic(){
+    const box=el("classic-list");
+    box.textContent="";
+    const devices=await apiCall("classic_audio");
+    if(!devices.length) box.textContent="No compatible audio endpoints found. Use Bluetooth settings to connect.";
+    for(const d of devices){
+      const row=document.createElement("div");
+      row.className="toolrow"; row.append(d.name+(d.connected?" · connected":" · disconnected"));
+      for(const action of [!d.connected&&!d.auto?"once":null,d.auto?"stop":"auto"].filter(Boolean)){
+        const b=document.createElement("button");
+        b.className="btn sm"; b.textContent={once:"Connect",auto:"Auto reconnect",stop:"Stop retrying"}[action];
+        b.onclick=()=>run(b,async()=>{
+          if(action==="auto" && !await ask("Reconnect "+d.name+"?","This may switch the audio connection away from another device. Retries stop when Lanes exits.","Start"))return;
+          const result=await apiCall("classic_audio",d.key,action);
+          note(action==="once"?(result?"Connection verified.":"Connection not confirmed. Check Bluetooth settings."):
+            action==="stop"?"Retries stopped.":"Reconnect enabled for this session.");
+          await classic();
+        });
+        row.append(b);
+      }
+      box.append(row);
+    }
+  }
+  on("classic-read",classic);
+  async function paired(){
+    const box=el("paired");
+    box.textContent="Reading paired devices…";
+    try {
+      const list=await apiCall("bluetooth_list");
+      box.textContent=list.length?"":"No paired devices reported.";
+      for (const d of list){
+        const row=document.createElement("div"), b=document.createElement("button");
+        row.className="toolrow";b.className="link";b.textContent="Remove";
+        row.append(d.name+" · "+d.kind+(d.connected?" · connected":"")+(d.battery==null?"":" · "+d.battery+"%"),b);box.append(row);
+        if(d.kind==="LE"){
+          const keep=document.createElement("button");
+          keep.className="btn sm";
+          keep.textContent=d.keep?"Stop reconnecting":"Auto reconnect";
+          keep.onclick=()=>run(keep,async()=>{
+            const enabled=await apiCall("bluetooth_keep",d.id,!d.keep);
+            note(enabled?"Windows will try to reconnect this device while Lanes is open.":"Reconnect request released.");
+            await paired();
+          });
+          row.insertBefore(keep,b);
+        }
+        b.onclick=()=>run(b,async()=>{
+          if(!await ask("Remove "+d.name+"?", "Windows will forget this "+d.kind+" pairing. You must pair again to reconnect. Have another input device ready if this is a keyboard or mouse.","Remove"))return;
+          const after=await apiCall("bluetooth_remove",d.id); el("classic-list").textContent="";
+          note(after.some(x=>x.id===d.id)?"Removal not verified. Refresh to check.":"Removed "+d.name);
+          await paired();
+        });
+      }
+    }catch{box.textContent="Use Bluetooth settings to manage pairings.";}
+  }
+  let sound;
+  function audio(a){
+    sound=a;
+    for(const [i,id,key] of [[0,"out","output"],[1,"in","input"]]){
+      options(id,[["","Keep current"],...a.devices.filter(d=>d.kind===i).map(d=>[d.id,d.name+(a[key]===d.id?" · current":"")])]);
+      el(id).value=a[key]||"";
+    }
+    el("audio").hidden=false;el("undo").hidden=!a.undo;
+    el("mute").textContent=a.mute?"Unmute":"Mute";
+    el("micmute").textContent=a.mic_mute?"Unmute mic":"Mute mic";
+    for(const [id,short,b] of [["volume","v","mute"],["gain","g","micmute"]]){
+      el(b).disabled=el(id).disabled=a[id]==null;
+      el(id).value=a[id]??0;el(short).textContent=a[id]==null?"—":a[id]+"%";
+    }
+  }
+  async function apply(request){
+    try{audio(await apiCall("sound_now",request));note("Windows audio settings verified.");}
+    catch(e){audio(await apiCall("audio_devices"));throw e;}
+  }
+  on("switch",()=>apply({output:el("out").value,input:el("in").value,calls:el("calls").checked}));
+  on("undo",()=>apply({undo:true}));
+  on("mute",()=>apply({mute:!sound.mute}));
+  on("micmute",()=>apply({mic_mute:!sound.mic_mute}));
+  for(const [id,short] of [["volume","v"],["gain","g"]]){
+    el(id).oninput=()=>{el(short).textContent=el(id).value+"%";};
+    el(id).onchange=()=>run(el(id),()=>apply({[id]:Number(el(id).value)}));
+  }
+  on("hardware",async()=>{
+    const items=await apiCall("connected_devices");
+    const groups=new Map();
+    for (const d of items) {
+      if(!groups.has(d.PNPClass)) groups.set(d.PNPClass,[]);
+      groups.get(d.PNPClass).push(d);
+    }
+    el("hardware-list").innerHTML=[...groups].map(([kind,rows])=>
+      `<details><summary>${esc(kind)} (${rows.length})</summary><ul>${rows.map(d=>`<li>${esc(d.Name)} · ${d.ConfigManagerErrorCode ? "Windows error "+esc(d.ConfigManagerErrorCode) : esc(d.Status || "Unknown")}</li>`).join("")}</ul></details>`
+    ).join("") || "Windows did not report any matching devices.";
+  });
+  on("drivers",async()=>{
+    const rows=await apiCall("sound_drivers");
+    el("driver-list").innerHTML=rows.map(r=>`<p><b>${esc(r.DeviceName)}</b><br>${esc(r.DriverProviderName)} · ${esc(r.DriverVersion)} · ${r.IsSigned?"Signed":"Signature unverified"}</p>`).join("") || "No audio drivers reported.";
+  });
+  let awakeRefresh;
+  function awake(r){
+    clearTimeout(awakeRefresh);
+    el("awake-note").textContent=r.seconds?Math.ceil(r.seconds/60)+" min left"+(r.screen?" · Displays on":""):"Off";
+    el("awake-start").textContent=r.seconds?"Restart timer":"Start timer";
+    el("awake-stop").hidden=!r.seconds;
+    if(r.seconds && panel.open)awakeRefresh=setTimeout(()=>apiCall("keep_awake").then(awake).catch(()=>{}),Math.min(30000,r.seconds*1000));
+  }
+  on("awake-start",async()=>awake(await apiCall("keep_awake",Number(el("awake-time").value),el("awake-screen").checked)));
+  on("awake-stop",async()=>awake(await apiCall("keep_awake",0)));
+  panel.addEventListener("close",()=>clearTimeout(awakeRefresh));
+  function battery(b){
+    el("energy").hidden=!b;
+    el("bat").textContent=b ? b.pct+"% · "+(b.plugged?"Plugged in":"On battery")+" · "+(b.saving?"Active":"Inactive"):"No battery detected";
+    el("threshold").hidden=b?.threshold==null;
+    if(b?.threshold==null)return;
+    options("percent",[...new Set([0,10,20,30,40,50,60,70,80,90,100,b.threshold])].sort((a,b)=>a-b).map(v=>[v,v===0?"Never":v===100?"Always on battery":v+"%"]));
+    el("percent").value=b.threshold;el("revert").hidden=!b.undo;
+  }
+  on("save",async()=>battery(await apiCall("battery_saver",Number(el("percent").value))));
+  on("revert",async()=>battery(await apiCall("battery_saver",null,true)));
+  let mediaTimer, mediaRev=0, screenRev=0;
+  async function player() {
+    const rev=++mediaRev, track=el("track"),bar=el("playback");
+    clearTimeout(mediaTimer);
+    try {
+      const m=await apiCall("playback");
+      if(rev!==mediaRev || !panel.open) return;
+      track.textContent=m.available?[m.title,m.artist].filter(Boolean).join(" · "):"No active Windows media player.";
+      const sig=JSON.stringify([m.source,m.playing,m.actions]);
+      if(bar.dataset.sig!==sig){
+        bar.replaceChildren(); bar.dataset.sig=sig;
+        if(m.available) for(const key of ["previous",m.playing?"pause":"play","next"]){
+          const b=document.createElement("button"); b.className="btn sm";
+          b.textContent={previous:"Previous",play:"Play",pause:"Pause",next:"Next"}[key];
+          b.disabled=!m.actions.includes(key);
+          b.onclick=async()=>{
+            clearTimeout(mediaTimer); ++mediaRev;
+            for(const item of bar.children) item.disabled=true;
+            try{await apiCall("playback",key,m.source);note("");}
+            catch(e){note(e.message||"Player unavailable.");}
+            finally{bar.dataset.sig="";if(panel.open) mediaTimer=setTimeout(player,350);}
+          };
+          bar.append(b);
+        }
+      }
+      mediaTimer=setTimeout(player,4000);
+    } catch {
+      if(rev!==mediaRev)return;
+      track.textContent="Media controls unavailable. Open a supported player and refresh.";
+      bar.replaceChildren();bar.dataset.sig="";
+    }
+  }
+  async function screens(){
+    const box=el("screens"),rev=++screenRev;
+    box.textContent="Checking displays…";
+    try{
+      const list=await apiCall("mon_list",false);
+      if(rev!==screenRev)return;
+      box.replaceChildren();
+      for(const m of list){
+        const c=m.controls?.brightness;
+        if(!m.ok || !c || !(c.max>0))continue;
+        const label=document.createElement("label"),row=document.createElement("div"),slider=document.createElement("input"),value=document.createElement("output"),undo=document.createElement("button");
+        label.textContent=m.name||m.model||"Display";row.className="toolrow";
+        slider.type="range";slider.min=0;slider.max=c.max;slider.value=c.v;slider.setAttribute("aria-label",label.textContent+" brightness");
+        let last=c.v,prior=null;
+        slider.oninput=()=>{value.textContent=Math.round(100*Number(slider.value)/c.max)+"%";};
+        slider.oninput();undo.textContent="Undo";undo.className="link";undo.hidden=true;
+        async function change(v,revert){
+          slider.disabled=undo.disabled=true;
+          try{
+            const r=await apiCall("mon_set",m.id,"brightness",v);
+            if(!r?.ok) throw new Error("Display did not accept the brightness change.");
+            prior=revert?null:last;last=r.v;undo.hidden=prior==null;
+            if(tab==="monitors") loadMonitors();
+          } catch(e){note(e.message||"Display unavailable.");}
+          finally{slider.value=last;slider.oninput();slider.disabled=undo.disabled=false;}
+        }
+        slider.onchange=()=>change(Number(slider.value),false);
+        undo.onclick=()=>change(prior,true);
+        row.append(slider,value,undo);box.append(label,row);
+      }
+      if(!box.children.length)box.textContent="Use Display settings or enable DDC/CI on the monitor.";
+    }catch{box.textContent="No display reading. Use Display settings.";}
+  }
+  panel.addEventListener("close",()=>{clearTimeout(mediaTimer);++mediaRev;++screenRev;el("track").textContent="Looking for a player…";el("playback").replaceChildren();el("playback").dataset.sig="";});
+  async function refresh(){
+    await Promise.allSettled([readBar(),apiCall("keep_awake").then(awake),player(),screens(),radios(),wifi(),paired(),apiCall("battery_saver").then(battery),
+      apiCall("audio_devices").then(audio).catch(()=>{el("audio").hidden=true;note("Audio unavailable. Use Windows Sound settings.");})]);
+  }
+  let barState;
+  async function readBar(){
+    const b=el("autohide");
+    b.disabled=true;
+    try{
+      barState=await apiCall("tray_autohide");
+      b.textContent=barState?"Keep taskbar visible":"Auto-hide taskbar";b.disabled=false;
+    }catch{b.textContent="Taskbar unavailable";}
+  }
+  on("autohide",async()=>{
+    if(!await ask(el("autohide").textContent+"?","This changes the Windows taskbar until you switch it back.","Apply"))return;
+    await apiCall("tray_autohide",barState);
+    await readBar();
+  });
+  on("refresh",refresh);
+  el("close").onclick=()=>panel.close();
+  window.openQuick=()=>{if(!panel.open) panel.showModal();note("");refresh();};
+  $("#quick-button").onclick=window.openQuick;
+  for(const name of ["wifi","bluetooth","audio"]){
+    $("#dash-"+name).onclick=()=>{
+      if(!panel.open)window.openQuick();
+      panel.querySelector(".dashboard-target")?.classList.remove("dashboard-target");
+      const section=el(name).closest("section");
+      section.classList.add("dashboard-target");
+      section.tabIndex=-1;
+      section.focus({preventScroll:true});
+      section.scrollIntoView({block:"nearest"});
+    };
+  }
+  panel.addEventListener("close",()=>{
+    panel.querySelector(".dashboard-target")?.classList.remove("dashboard-target");
+    readDashboard();
+  });
+}
+wireQuick();
+
+wirePC();
+  $("#dh-read").onclick = e => busy(e.currentTarget, () => loadDisks(true));
+  $("#bat-read").onclick = e => busy(e.currentTarget, () => loadBattery(true));
+  $("#dh-body").addEventListener("click", e => { const a = e.target.closest("[data-act]"); if (a && ACTS[a.dataset.act]) ACTS[a.dataset.act](a); });
+  document.addEventListener("keydown", e => { if (!$("dialog[open]") && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); showSearch(); } });
+  loadNow(); setInterval(() => { if (!document.hidden) loadNow(); }, 4000);
+  seg($("#tabs"), "overview", showTab);
+  seg($("#theme"), localStorage.getItem("lanes-theme") || "auto", t => { applyTheme(t); call("set_theme", t); });
+  showTab("overview");
+  $("#startstop").onclick = e => busy(e.currentTarget, () => call("start_stop"));
+  $("#quit").onclick = async () => { if (await modal({ title: "Quit Lanes?", body: "Everything a mode changed goes back first. Hotkeys stop working until you open Lanes again.", ok: "Quit" })) call("quit"); };
+  $("#upd-pill").onclick = () => { seg($("#tabs"), "settings", showTab); showTab("settings"); };
+  $("#activate").onclick = e => busy(e.currentTarget, async () => {
+    S.armed = await call("toggle", picked);  // Lanes decides on its real state; show the answer at once
+    S.status = S.armed ? "waiting" : "off"; S.live = false;
+    renderTiles();
+    const name = S.armed;
+    toast(name ? `${name} ${S.modes.find(m => m.name === name)?.auto ? "is armed: it turns on when a game starts" : "is on"}` : "Mode off. Everything went back.");
+  });
+  $("#add-game").onclick = async () => { const g = await call("add_game"); if (g) toast(`${g} added to Gaming`); };
+  $("#free-cpu").onclick = () => showHogs();
+  $("#free-ram").onclick = e => busy(e.currentTarget, async () => toast(`Freed ${await call("free_ram")} GB`));
+  $("#edit-modes").onclick = () => call("edit_profiles");
+  $("#mode-look").onclick = async e => {
+    const el = e.currentTarget, mode = picked, cur = S.modes.find(x => x.name === mode)?.look || null;
+    const r = await call("mode_looks");
+    const pick = l => async () => {
+      await call("mode_look", mode, l);
+      toast(l ? `${l} goes on your screens when ${mode} turns on.` : `${mode} leaves your screens alone.`);
+      tick();
+    };
+    popMenu(el, [{ head: `Look for ${mode}` }, { label: "No change", on: !cur, run: pick(null) }, "-",
+      ...(r.looks || []).map(l => ({ label: l, on: l === cur, run: pick(l) })), "-", { label: "Open Monitors", run: () => goTab("monitors") }]);
+  };
+  $("#add-prog").onclick = async () => {
+    const r = await modal({ title: "Add program", ok: "Queue it", fields: [
+      { label: "Program", browse: () => api.pick_program(), placeholder: "C:\\path\\to\\program.exe" },
+      { label: "Arguments (optional)" },
+      { label: "Heavy", type: "check", hint: "Waits while a mode is on" }] });
+    if (r && r[0]) { const why = await call("add_program", r[0], r[1], r[2]); toast(why || "Queued. It starts when there's room.", why ? 6000 : undefined); }
+  };
+  $("#new-mode").onclick=async()=>{
+    const r=await modal({title:"Create a mode",ok:"Create mode",body:"Pick what changes while this mode is on. Set its audio and power plan under PC.",
+      fields:[{label:"Name",placeholder:"Study, Writing, Travel…"},
+      {type:"check",label:"Notifications",hint:"Turn on Do Not Disturb"},
+      {type:"check",label:"Priority",hint:"Prioritize the window in front",value:true},
+      {type:"check",label:"Background apps",hint:"Lower priority for heavy CPU use"},
+      {type:"check",label:"Queue",hint:"Hold heavy jobs until this mode ends"}]});
+    if(!r)return;
+    const err=await call("create_mode",...r);
+    if(err)return toast(err);
+    S=await api.state(); picked=r[0].trim(); renderTiles(); toast("Mode created.");
+  };
+  $("#remove-mode").onclick=async()=>{
+    const name=picked;
+    if(!await modal({title:"Remove "+name+"?",body:"Removes this custom mode and its audio and monitor preferences.",danger:true,ok:"Remove"})) return;
+    const err=await call("remove_mode",name);
+    if(err)return toast(err);
+    S=await api.state();picked=null;renderTiles();
+  };
+
+  $("#add-ai").onclick = async () => {
+    const tools = await call("ai_tools"), dialog = $("#ai-dialog"), form = $("#ai-form"), select = $("#ai-tool");
+    form.reset();
+    $("#ai-video").disabled=true;
+    $("#ai-gpu-info").textContent="Checking video memory…";
+    const adapter=$("#ai-adapter"), placement=$("#ai-placement");
+    let memoryAvailable=false,cardCount=0;
+    function placementUI(){
+      const gguf=!$("#ai-gguf").hidden, cpu=gguf && placement.value==="cpu";
+      for(const key of ["margin","layers"]){
+        const live=gguf && (key==="margin"?placement.value==="fit":placement.value==="layers");
+        $("#ai-"+key+"-row").hidden=!live;
+        $("#ai-"+key).disabled=!live;
+        $("#ai-"+key).required=live;
+      }
+      $("#ai-context").disabled=!gguf;
+      $("#ai-video").disabled=cpu||!memoryAvailable;
+      if(cpu)$("#ai-video").value="";
+      adapter.disabled=cpu||!cardCount;
+      $("#ai-gpu-info").hidden=cpu;
+    }
+    placement.onchange=placementUI;
+    adapter.disabled=true;adapter.replaceChildren(new Option("Automatic",""));
+    Promise.all([call("video_memory"),call("gpu_cards")]).then(([fallback,all])=>{
+      const cards=all.filter(c=>c.selectable);
+      if(!fallback && cards.length) adapter.replaceChildren();
+      for(const c of cards) adapter.add(new Option(c.name+" · "+c.identity,c.identity));
+      cardCount=cards.length;
+      adapter.onchange=()=>{
+        const v=adapter.value?cards.find(c=>c.identity===adapter.value):fallback;
+        memoryAvailable=!!v;placementUI();
+        $("#ai-gpu-info").textContent=v?v.name+" · "+v.free+" GB free of "+v.total.toFixed(2)+" GB. This only checks memory. Choose the execution GPU in your AI tool.":"GPU memory unavailable. RAM limits still apply.";
+      };
+      adapter.onchange();
+    }).catch(()=>$("#ai-gpu-info").textContent="Video memory unavailable.");
+    const choices = tools.slice().sort((a,b) => Number(!!b.exe) - Number(!!a.exe));
+    select.replaceChildren(...choices.map(t => new Option(t.label + (t.exe ? " · detected" : ""), t.key)));
+    const current = () => choices[select.selectedIndex];
+    select.onchange = () => {
+      const t = current(), gguf = t.mode === "gguf", model = t.mode === "model";
+      $("#ai-exe").value = t.exe;
+      $("#ai-model-row").hidden = !(gguf || model);
+      $("#ai-gguf").hidden=!gguf;
+      placement.value="default";
+      $("#ai-context").value="";
+      placementUI();
+      $("#ai-model-label").textContent = gguf ? "GGUF model file" : "Ollama model name";
+      $("#ai-model").value = "";
+      $("#ai-model").placeholder = model ? "e.g. llama3.2:3b" : "Choose a .gguf file";
+      $("#ai-model").required = model || gguf;
+      $("#ai-file").hidden = !gguf;
+      $("#ai-project").hidden = !["cli","editor","custom"].includes(t.mode);
+      $("#ai-tree").checked = false;
+      $("#ai-branch").hidden = true;
+      $("#ai-memory").value=""; $("#ai-video").value="";
+      $("#ai-heavy").checked = gguf || model || t.key === "studio";
+      $("#ai-error").textContent = "";
+      $("#ai-help").textContent = model ? "Ollama may download the model if it isn't installed." :
+        gguf ? "Runs the selected file with llama-cli." : t.mode === "app" ? "The app may reuse an existing window." :
+        t.mode === "custom" ? "Choose any launcher. For custom arguments, use Add program." : "Use a folder you trust. Git is optional.";
+    };
+    select.onchange();
+    $("#ai-tree").onchange = e => { $("#ai-branch").hidden = !e.target.checked; };
+    for (const [button, field, fn] of [["browse","exe","pick_program"],["dir","folder","pick_folder"],["file","model","pick_gguf"]]) {
+      $("#ai-"+button).onclick = async () => { const file = await call(fn); if (file) $("#ai-"+field).value = file; };
+    }
+    $("#ai-cancel").onclick = () => dialog.close();
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if ($("#ai-submit").disabled) return;
+      $("#ai-submit").disabled = true;
+      try {
+        const err = await call("queue_ai", {key:select.value, exe:$("#ai-exe").value, folder:$("#ai-folder").value,
+          placement:placement.value, margin:Number($("#ai-margin").value), layers:Number($("#ai-layers").value),
+          context:$("#ai-context").value===""?null:Number($("#ai-context").value),
+          model:$("#ai-model").value, tree:$("#ai-tree").checked, branch:$("#ai-branch").value, adapter:adapter.value, video:$("#ai-video").value===""?null:Number($("#ai-video").value),memory:$("#ai-memory").value===""?null:Number($("#ai-memory").value),heavy:$("#ai-heavy").checked});
+        if (err) $("#ai-error").textContent = err;
+        else { dialog.close(); toast("Queued. It starts when there's room."); }
+      } finally { $("#ai-submit").disabled = false; }
+    };
+    dialog.showModal();
+  };
+  // mouse
+  $("#ra-save-every").onclick = async () => { const e = await call("mouse_save", "everyday"); toast(e || "Saved as everyday"); loadMouse(); };
+  $("#ra-use").onclick = async () => { const n = $("#ra-prof").value, e = await call("mouse_save", n); toast(e || `${n} uses this curve now`); loadMouse(); };
+  $("#ra-clear").onclick = async () => { const n = $("#ra-prof").value; await call("mouse_clear", n); toast(`${n}: mouse cleared`); loadMouse(); };
+  $("#ra-open").onclick = async () => { const e = await call("mouse_open"); if (e) toast(e); };
+  // vibrance
+  $("#vib-on").onchange = async e => renderVib(await call("vib_edit", e.target.checked));
+  const d = $("#vib-desk");
+  d.oninput = () => { rangeFill(d); $("#vib-desk-v").textContent = d.value + "%"; };
+  d.onchange = async () => renderVib(await call("vib_edit", null, +d.value));
+  $("#vib-run").addEventListener("click", async e => {
+    const b = e.target.closest("[data-run]"); if (!b) return;
+    b.disabled = true;
+    const v = await call("vib_edit", !V?.enabled && !(V?.apps || []).length ? true : null, null, b.dataset.run, 100);
+    renderVib(v); loadVibSuggest();
+    toast(`${b.dataset.run.replace(/\.exe$/i, "")} added at 100%. Drag its slider to change it.`);
+  });
+  $("#vib-browse").onclick = async () => { renderVib(await call("vib_pick", 100)); loadVibSuggest(); };
+  $("#vib-full").onchange = async e => renderVib(await call("vib_opts", null, e.target.checked));
+  $("#vib-apps").addEventListener("input", e => { const r = e.target; if (r.type === "range") { rangeFill(r); r.closest("tr").querySelector("b").textContent = r.value + "%"; } });
+  $("#vib-apps").addEventListener("change", async e => {
+    const r = e.target, app = r.closest("tr")?.dataset.app;
+    if (r.type === "range") renderVib(await call("vib_edit", null, null, app, +r.value));
+    if (r.matches("[data-res]")) {
+      const [w, h, hz] = r.value ? r.value.split("x").map(Number) : [];
+      const out = await call("vib_res", app, r.value ? { w, h, hz } : null);
+      if (out.error) return toast(out.error, 5000);
+      renderVib(out);
+      if (r.value) toast(`${app} will switch its screen to ${w}×${h} while it's in front.`, 4000);
+    }
+  });
+  // smoothness
+  $("#sm-base").onclick = async () => { await call("activate", "Baseline"); toast("Baseline armed: the next game is measured with nothing changed."); };
+  // focus
+  $("#f-toggle").onclick = e => busy(e.currentTarget, async () => {
+    S.armed = await call("focus_toggle");
+    S.live = !!S.armed && S.running;
+    renderFocus(); renderTiles();
+    toast(S.armed ? "Focus on: notifications silenced, the app in front gets a boost." : "Focus off. Everything went back.");
+  });
+  // focus timer
+  $("#po-start").onclick = e => busy(e.currentTarget, async () => {
+    S.pomo = await call("pomo_start", +$("#po-work").value || 25, +$("#po-brk").value || 5);
+    S.armed = "Focus"; renderPomo(); renderFocus(); toast("Focus on until the block ends.");
+  });
+  $("#po-stop").onclick = e => busy(e.currentTarget, async () => { S.pomo = await call("pomo_stop"); renderPomo(); toast("Timer stopped."); });
+  $("#po-work").oninput = renderPomo;
+  // history
+  $("#hi-game").onchange = drawHistory;
+  new ResizeObserver(() => tab === "smooth" && drawHistory()).observe($("#hi-plot"));
+  // per game
+  $("#pg-game").onchange = renderGame;
+  $("#pg-use").onclick = async () => { const g = $("#pg-game").value, e = await call("mouse_save_game", g); toast(e || `${g} uses this curve now`); loadGames(); };
+  $("#pg-clear").onclick = async () => { const g = $("#pg-game").value; await call("mouse_clear_game", g); toast(`${g}: back to the mode's curve`); loadGames(); };
+  $("#pg-vib").oninput = e => { rangeFill(e.target); $("#pg-vib-v").textContent = e.target.value + "%"; };
+  $("#pg-vib").onchange = async e => { V = await call("vib_edit", null, null, $("#pg-game").value, +e.target.value); loadGames(); };
+  $("#pg-vib-clear").onclick = async () => { V = await call("vib_edit", null, null, null, null, $("#pg-game").value); loadGames(); };
+  // network
+  $$("[data-net]").forEach(c => c.onchange = async () => loadNet(await call("net_set", c.dataset.net, c.checked)));
+  $("#n-mbps").onchange = async e => { loadNet(await call("net_set", null, null, +e.target.value)); toast("Saved. Applies the next time the mode turns on."); };
+  const list = v => v.split(/[,\n]/).map(x => x.trim()).filter(Boolean);
+  $("#n-pause").onchange = async e => loadNet(await call("net_set", null, null, null, list(e.target.value)));
+  $("#n-cap").onchange = async e => loadNet(await call("net_set", null, null, null, null, list(e.target.value)));
+  // startup apps
+  $("#su").addEventListener("change", async e => {
+    const c = e.target.closest("[data-su]"); if (!c) return;
+    c.disabled = true;
+    const ok = await call("startup_set", c.closest("tr").dataset.id, c.checked);
+    if (!ok) toast("Windows didn't allow that change.");
+    loadStartup();
+  });
+  $("#dr-check").onclick = e => busy(e.currentTarget, () => loadDriver(true));
+  $("#bk-out").onclick = async () => { const r = await call("backup_export"); if (r) toast(r, 5000); };
+  $("#bk-in").onclick = async () => {
+    if (!await modal({ title: "Restore a backup?", danger: true, body: "Your current modes, mouse curves, vibrance, settings and history are replaced by the backup's.", ok: "Choose file…" })) return;
+    const r = await call("backup_import"); if (r) toast(r, 5000);
+  };
+  // settings
+  $("#s-boot").onchange = async e => { e.target.checked = await call("set_boot", e.target.checked); };
+  $("#s-focus").onchange = async e => { e.target.checked = await call("set_focus", e.target.checked); };
+  $("#s-admin").onclick = async e => {
+    if (!S.admin || S.admin_old) return ACTS.admin(e.currentTarget);
+    if (await modal({ title: "Remove admin tweaks?", body: "Modes will stop pausing Windows Update, clearing cached memory and measuring frame rate. Windows asks you to confirm.", ok: "Remove" }))
+      toast(await busy(e.currentTarget, () => call("remove_admin")) ? "Still on: Windows said no." : "Admin tweaks removed.");
+  };
+  $("#s-check").onclick = e => busy(e.currentTarget, async () => { const u = await call("check_update", true); toast(u?.error ? u.error : u ? `Lanes ${u.version} is ready` : "You have the latest version.", u?.error ? 6000 : undefined); });
+  $("#s-releases").onclick = () => call("open_link", "https://github.com/shihaanhussain/lanes/releases");
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("dialog[open]") && !$(".modal-bg")) call("hide"); });
+}
+
+window.addEventListener("pywebviewready", () => {
+  api = window.pywebview.api;
+  // any script error ends up in ~/.lanes/crash.log, so a broken button is found rather than silently ignored
+  addEventListener("error", e => api.log_error(`${e.message} @ ${e.filename}:${e.lineno}`));
+  addEventListener("unhandledrejection", e => api.log_error(`promise: ${e.reason?.stack || e.reason}`));
+  Dashboard.init(); wire(); wireClean(); wireMonitors(); wireMouse(); wireHelp(); tick();
+});

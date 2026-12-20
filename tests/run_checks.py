@@ -1,0 +1,23 @@
+"""Local and CI smoke suite. Each test gets a fresh, independent Lanes profile."""
+import os, sys, tempfile, subprocess
+from pathlib import Path
+
+src = Path(__file__).resolve().parents[1]
+tests = ["activity_mouse","upgrade","paths","explorer","validation","sessions","driver_tray","firmware_audio","rules","integration","desktop","power","hardware","portable","devices","local","media","modes","machine","universal","controls","quick","security","mousedpi","mousecurve","monitors","modelook","now","hardware_controls","mouse_prog","audio_dsp","gpu_vendors","native_cleanup","ai_manager"]
+failed=[]
+for name in tests:
+    with tempfile.TemporaryDirectory(prefix="lanes-suite-",ignore_cleanup_errors=True) as tmp:
+        root=Path(tmp)
+        path=src/"tests"/(name+"_test.py")
+        args=[str(root/"scratch")] if name=="security" else [str(src),str(root/"scratch")]
+        env={**os.environ,"LANES_HOME":str(root/"profile"),"LANES_DB":str(root/"profile"/"lanes.db"),"PYTHONUTF8":"1"}
+        r=subprocess.run([sys.executable,"-B",str(path),*args],cwd=root,env=env,capture_output=True,timeout=150)
+        output=(r.stdout+r.stderr).decode("utf8","replace")
+        if r.returncode or any(line.startswith("FAIL") for line in output.splitlines()):
+            failed.append(name)
+            print(output[-1800:])
+        print(name,"FAILED" if name in failed else "passed",flush=True)
+if failed:
+    sys.exit("Failed tests: "+", ".join(failed))
+
+

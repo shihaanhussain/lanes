@@ -1,0 +1,74 @@
+"""Synthetic Equalizer APO & system-wide DSP tests for 1.43 audio processing."""
+import sys, tempfile, unittest
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import audio_dsp as dsp, store
+
+
+class AudioDSPTest(unittest.TestCase):
+    def setUp(self):
+        for k in ("dsp_spatial", "dsp_mic_mode", "apo_config_backup"):
+            store.delete(k)
+
+    def test_status_without_apo(self):
+        with patch.object(dsp, "apo_config_dir", return_value=None):
+            st = dsp.status()
+            self.assertFalse(st["apo_installed"])
+            self.assertFalse(st["playback_attached"])
+            with self.assertRaises(ValueError):
+                dsp.attach_include("playback", True)
+
+    def test_attach_detach_and_backup(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg_dir = Path(d)
+            cfg = cfg_dir / "config.txt"
+            cfg.write_text("Preamp: -2 dB\n", encoding="utf-8")
+            with patch.object(dsp, "apo_config_dir", return_value=cfg_dir):
+                st = dsp.attach_include("playback", True)
+                self.assertTrue(st["apo_installed"] and st["playback_attached"])
+                self.assertIn(dsp.PLAYBACK_INCLUDE, cfg.read_text(encoding="utf-8"))
+                self.assertTrue(Path(store.get("apo_config_backup")).is_file())
+                # Idempotent attach
+                dsp.attach_include("playback", True)
+                self.assertEqual(cfg.read_text(encoding="utf-8").count(dsp.PLAYBACK_INCLUDE), 1)
+                # Attach capture
+                st2 = dsp.attach_include("capture", True)
+                self.assertTrue(st2["capture_attached"])
+                # Detach playback keeps user's Preamp line intact
+                st3 = dsp.attach_include("playback", False)
+                self.assertFalse(st3["playback_attached"])
+                self.assertIn("Preamp: -2 dB", cfg.read_text(encoding="utf-8"))
+
+    def test_playback_eq_and_spatial_generation(self):
+        gains = [2, 1, 0, 0, -1, 0, 1, 2, 1, 0]
+        with tempfile.TemporaryDirectory() as d:
+            cfg_dir = Path(d)
+            (cfg_dir / "config.txt").write_text("", encoding="utf-8")
+            with patch.object(dsp, "apo_config_dir", return_value=cfg_dir):
+                res = dsp.apply_playback_dsp(gains, mix="stereo", spatial="studio")
+                txt = Path(res["path"]).read_text(encoding="utf-8")
+                self.assertIn("GraphicEQ:", txt)
+                self.assertIn("0.78*L+0.22*R", txt)
+                res_wide = dsp.apply_playback_dsp(gains, mix="stereo", spatial="wide")
+                self.assertIn("Preamp: -1.5 dB", Path(res_wide["path"]).read_text(encoding="utf-8"))
+                with self.assertRaises(ValueError):
+                    dsp.apply_playback_dsp(gains, spatial="bogus")
+
+    def test_capture_mic_dsp(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg_dir = Path(d)
+            (cfg_dir / "config.txt").write_text("", encoding="utf-8")
+            with patch.object(dsp, "apo_config_dir", return_value=cfg_dir):
+                res = dsp.apply_capture_dsp("voice", preamp_db=3)
+                txt = Path(res["path"]).read_text(encoding="utf-8")
+                self.assertIn("HPQ Fc 100 Hz", txt)
+                self.assertIn("Preamp: +3.0 dB", txt)
+                off = dsp.apply_capture_dsp("off", preamp_db=0)
+                self.assertIn("inactive", Path(off["path"]).read_text(encoding="utf-8"))
+                with self.assertRaises(ValueError):
+                    dsp.apply_capture_dsp("voice", preamp_db=25)
+
+
+if __name__ == "__main__":
+    unittest.main(argv=sys.argv[:1])

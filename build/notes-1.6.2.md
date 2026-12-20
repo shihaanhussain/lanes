@@ -1,0 +1,1 @@
+Fix: Smoothness said "PresentMon is missing from Lanes' tools folder" when Lanes ran from anywhere but its install folder (a downloaded or copied Lanes.exe). Lanes now also looks in the installed copy's folder, and otherwise takes the PresentMon that ships inside Lanes.exe, so frame rate measuring works wherever you run it from.

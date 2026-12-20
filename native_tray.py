@@ -1,0 +1,254 @@
+"""1.45 Native Windows tray controls replacing Windows Settings links.
+
+All controls use documented Win32 APIs (powrprof, user32, winreg) with read-before-write verification and Undo.
+"""
+import ctypes as c
+import threading, uuid
+from ctypes import wintypes as W
+import store, tweaks
+
+_LOCK = threading.RLock()
+
+# Documented Windows 10/11 Power Mode Overlay GUIDs
+POWER_OVERLAYS = {
+    "efficiency": "961cc777-2547-4f9d-8174-7d86181b8a7a",
+    "balanced": "00000000-0000-0000-0000-000000000000",
+    "performance": "ded574b5-45a0-4f42-8737-46345c09c238",
+}
+_GUID_TO_MODE = {v: k for k, v in POWER_OVERLAYS.items()}
+
+THEME_KEY = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+WM_SETTINGCHANGE = 0x001A
+HWND_BROADCAST = 0xFFFF
+DM_DISPLAYFREQUENCY = 0x00400000
+CDS_TEST = 0x00000002
+CDS_UPDATEREGISTRY = 0x00000001
+
+
+class _GUID(c.Structure):
+    _fields_ = [("Data1", W.DWORD), ("Data2", W.WORD), ("Data3", W.WORD), ("Data4", c.c_ubyte * 8)]
+
+    @classmethod
+    def from_str(cls, text):
+        raw = uuid.UUID(text).bytes_le
+        return cls.from_buffer_copy(raw)
+
+    def to_str(self):
+        return str(uuid.UUID(bytes_le=bytes(self)))
+
+
+class DEVMODEW(c.Structure):
+    _fields_ = [
+        ("dmDeviceName", c.c_wchar * 32),
+        ("dmSpecVersion", W.WORD),
+        ("dmDriverVersion", W.WORD),
+        ("dmSize", W.WORD),
+        ("dmDriverExtra", W.WORD),
+        ("dmFields", W.DWORD),
+        ("dmPositionX", c.c_long),
+        ("dmPositionY", c.c_long),
+        ("dmDisplayOrientation", W.DWORD),
+        ("dmDisplayFixedOutput", W.DWORD),
+        ("dmColor", c.c_short),
+        ("dmDuplex", c.c_short),
+        ("dmYResolution", c.c_short),
+        ("dmTTOption", c.c_short),
+        ("dmCollate", c.c_short),
+        ("dmFormName", c.c_wchar * 32),
+        ("dmLogPixels", W.WORD),
+        ("dmBitsPerPel", W.DWORD),
+        ("dmPelsWidth", W.DWORD),
+        ("dmPelsHeight", W.DWORD),
+        ("dmDisplayFlags", W.DWORD),
+        ("dmDisplayFrequency", W.DWORD),
+        ("dmICMMethod", W.DWORD),
+        ("dmICMIntent", W.DWORD),
+        ("dmMediaType", W.DWORD),
+        ("dmDitherType", W.DWORD),
+        ("dmReserved1", W.DWORD),
+        ("dmReserved2", W.DWORD),
+        ("dmPanningWidth", W.DWORD),
+        ("dmPanningHeight", W.DWORD),
+    ]
+
+
+def _get_overlay_guid():
+    pp = c.WinDLL("powrprof")
+    fn = getattr(pp, "PowerGetEffectiveOverlayScheme", None)
+    if not fn:
+        return None
+    g = _GUID()
+    if fn(c.byref(g)) != 0:
+        return None
+    return g.to_str()
+
+
+def _set_overlay_guid(guid_str):
+    pp = c.WinDLL("powrprof")
+    fn = getattr(pp, "PowerSetActiveOverlayScheme", None)
+    if not fn:
+        raise RuntimeError("Windows Power Mode API is unavailable.")
+    g = _GUID.from_str(guid_str)
+    if fn(c.byref(g)) != 0:
+        raise RuntimeError("Windows declined the Power Mode change.")
+
+
+def power_mode(mode=None, undo=False):
+    """Read or set native Windows Power Mode (efficiency / balanced / performance) with Undo."""
+    with _LOCK:
+        cur_guid = _get_overlay_guid()
+        cur_mode = _GUID_TO_MODE.get(cur_guid)
+        saved = store.get("native_power_mode_undo")
+        if mode is None and not undo:
+            return dict(
+                supported=cur_mode is not None,
+                current=cur_mode,
+                choices=list(POWER_OVERLAYS),
+                undo=bool(saved and saved.get("after") == cur_mode),
+            )
+        if cur_mode is None:
+            raise ValueError("Windows Power Mode slider is unavailable on this power plan.")
+        if undo:
+            if not saved or saved.get("after") != cur_mode:
+                raise ValueError("Power mode changed outside Lanes. Refresh first.")
+            mode = saved["before"]
+        if mode not in POWER_OVERLAYS:
+            raise ValueError("Choose efficiency, balanced, or performance.")
+        if mode != cur_mode:
+            _set_overlay_guid(POWER_OVERLAYS[mode])
+            after = _GUID_TO_MODE.get(_get_overlay_guid())
+            if after != mode:
+                raise RuntimeError("Windows did not confirm the Power Mode change.")
+        if undo:
+            store.delete("native_power_mode_undo")
+        else:
+            store.put("native_power_mode_undo", dict(before=cur_mode, after=mode))
+        return dict(supported=True, current=mode, choices=list(POWER_OVERLAYS), undo=not undo)
+
+
+def _read_theme():
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, THEME_KEY) as k:
+        apps = int(winreg.QueryValueEx(k, "AppsUseLightTheme")[0])
+        sys_t = int(winreg.QueryValueEx(k, "SystemUsesLightTheme")[0])
+    return "light" if (apps == 1 and sys_t == 1) else "dark"
+
+
+def _write_theme(theme):
+    import winreg
+    val = 1 if theme == "light" else 0
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, THEME_KEY) as k:
+        winreg.SetValueEx(k, "AppsUseLightTheme", 0, winreg.REG_DWORD, val)
+        winreg.SetValueEx(k, "SystemUsesLightTheme", 0, winreg.REG_DWORD, val)
+    c.windll.user32.SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, "ImmersiveColorSet", 2, 1000, None)
+
+
+def windows_theme(theme=None, undo=False):
+    """Read or switch Windows Light/Dark mode natively without opening Windows Settings."""
+    with _LOCK:
+        before = _read_theme()
+        saved = store.get("native_theme_undo")
+        if theme is None and not undo:
+            return dict(current=before, undo=bool(saved and saved.get("after") == before))
+        if undo:
+            if not saved or saved.get("after") != before:
+                raise ValueError("Windows theme changed outside Lanes. Refresh first.")
+            theme = saved["before"]
+        if theme not in ("dark", "light"):
+            raise ValueError("Choose dark or light theme.")
+        if theme != before:
+            _write_theme(theme)
+            if _read_theme() != theme:
+                raise RuntimeError("Windows did not confirm the theme switch.")
+        if undo:
+            store.delete("native_theme_undo")
+        else:
+            store.put("native_theme_undo", dict(before=before, after=theme))
+        return dict(current=theme, undo=not undo)
+
+
+def _display_query():
+    u = c.windll.user32
+    cur = DEVMODEW()
+    cur.dmSize = c.sizeof(DEVMODEW)
+    if not u.EnumDisplaySettingsW(None, -1, c.byref(cur)):  # ENUM_CURRENT_SETTINGS = -1
+        return None
+    w, h, bpp, hz = int(cur.dmPelsWidth), int(cur.dmPelsHeight), int(cur.dmBitsPerPel), int(cur.dmDisplayFrequency)
+    rates = set()
+    i = 0
+    while True:
+        dm = DEVMODEW()
+        dm.dmSize = c.sizeof(DEVMODEW)
+        if not u.EnumDisplaySettingsW(None, i, c.byref(dm)):
+            break
+        i += 1
+        if dm.dmPelsWidth == w and dm.dmPelsHeight == h and dm.dmBitsPerPel == bpp and dm.dmDisplayFrequency >= 24:
+            rates.add(int(dm.dmDisplayFrequency))
+    return dict(width=w, height=h, current=hz, rates=sorted(rates))
+
+
+def _display_set_hz(hz):
+    u = c.windll.user32
+    dm = DEVMODEW()
+    dm.dmSize = c.sizeof(DEVMODEW)
+    if not u.EnumDisplaySettingsW(None, -1, c.byref(dm)):
+        raise RuntimeError("Could not read current display mode.")
+    dm.dmFields = DM_DISPLAYFREQUENCY
+    dm.dmDisplayFrequency = int(hz)
+    # Test mode first before committing
+    if u.ChangeDisplaySettingsExW(None, c.byref(dm), None, CDS_TEST, None) != 0:
+        raise ValueError(f"Display rejected {hz} Hz at the current resolution.")
+    if u.ChangeDisplaySettingsExW(None, c.byref(dm), None, CDS_UPDATEREGISTRY, None) != 0:
+        raise RuntimeError(f"Windows could not switch the display to {hz} Hz.")
+
+
+def refresh_rate(hz=None, undo=False):
+    """Read or switch primary display refresh rate natively (tested via CDS_TEST first) with Undo."""
+    with _LOCK:
+        info = _display_query()
+        if not info:
+            return dict(supported=False, current=None, rates=[], undo=False)
+        saved = store.get("native_hz_undo")
+        if hz is None and not undo:
+            return dict(supported=len(info["rates"]) > 1, **info, undo=bool(saved and saved.get("after") == info["current"]))
+        if undo:
+            if not saved or saved.get("after") != info["current"]:
+                raise ValueError("Refresh rate changed outside Lanes. Refresh first.")
+            hz = saved["before"]
+        if type(hz) is not int or hz not in info["rates"]:
+            raise ValueError("Choose one of this display's supported refresh rates.")
+        if hz != info["current"]:
+            _display_set_hz(hz)
+            after = _display_query()
+            if not after or after["current"] != hz:
+                raise RuntimeError("Display did not confirm the new refresh rate.")
+        if undo:
+            store.delete("native_hz_undo")
+        else:
+            store.put("native_hz_undo", dict(before=info["current"], after=hz))
+        final = _display_query() or dict(info, current=hz)
+        return dict(supported=len(final["rates"]) > 1, **final, undo=not undo)
+
+
+def dnd_control(enable=None):
+    """Native Windows Focus Assist / Do Not Disturb toggle via WNF."""
+    with _LOCK:
+        before = tweaks.dnd_get()
+        if enable is None:
+            return dict(supported=before is not None, enabled=bool(before), level=before)
+        if type(enable) is not bool:
+            raise ValueError("Specify True or False for Do Not Disturb.")
+        target = 2 if enable else 0
+        if not tweaks.dnd_set(target):
+            raise RuntimeError("Windows declined the Do Not Disturb change.")
+        return dict(supported=True, enabled=enable, level=target)
+
+
+def tray_capabilities():
+    """Summary of all native tray controls available without opening Windows Settings."""
+    return dict(
+        power_mode=power_mode(),
+        theme=windows_theme(),
+        refresh_rate=refresh_rate(),
+        dnd=dnd_control(),
+    )

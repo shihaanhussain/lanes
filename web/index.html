@@ -1,0 +1,833 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lanes</title>
+<link rel="stylesheet" href="style.css">
+<script>/* theme before first paint: no flash */
+  (function () { var t = localStorage.getItem("lanes-theme") || "auto";
+    var dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light"; })();
+</script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="gamepad" viewBox="0 0 24 24"><path d="M6 11h4M8 9v4M15 12h.01M18 10h.01"/><path d="M17.32 5H6.68a4 4 0 0 0-3.98 3.59C2.6 9.42 2 14.46 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.41-1.41A2 2 0 0 1 9.83 16h4.34a2 2 0 0 1 1.41.59L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.54-.6-6.58-.69-7.26A4 4 0 0 0 17.32 5z"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
+  <symbol id="spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/><path d="M19 3v4M17 5h4"/></symbol>
+  <symbol id="film" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 8h5M2 16h5M17 8h5M17 16h5M2 12h20"/></symbol>
+  <symbol id="cube" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8l9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8M12 13v8"/></symbol>
+  <symbol id="clapper" viewBox="0 0 24 24"><path d="M4 11v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8H4z"/><path d="m4 11-.9-4 15.6-3.6.9 4z"/><path d="m8.5 6.3 2.2 3M13.5 5.2l2.2 3"/></symbol>
+  <symbol id="radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"/></symbol>
+  <symbol id="music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+  <symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+  <symbol id="gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+  <symbol id="cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></symbol>
+  <symbol id="gpu" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="9" cy="12" r="2.5"/><path d="M15 10h3M15 14h3"/></symbol>
+  <symbol id="ram" viewBox="0 0 24 24"><path d="M6 19v-3M10 19v-3M14 19v-3M18 19v-3M8 11V9M16 11V9M12 11V9M2 15h20"/><path d="M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1.1a2 2 0 0 0 0 3.8V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5.1a2 2 0 0 0 0-3.8z"/></symbol>
+  <symbol id="activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></symbol>
+  <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></symbol>
+  <symbol id="broom" viewBox="0 0 24 24"><path d="m13 11 7.5-7.5"/><path d="M5.5 13.5 10.5 18.5"/><path d="M4 21c1-4 2.5-6.5 5-8.5l3.5 3.5c-2 2.5-4.5 4-8.5 5z"/><path d="M9.5 13 12 10.5l3.5 3.5L13 16.5"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
+<symbol id="external" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="battery" viewBox="0 0 24 24"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2"/></symbol>
+<symbol id="hdd" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 14h.01M11 14h6"/></symbol>
+<symbol id="disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 3l14 9-14 9z"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+  <symbol id="zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol>
+  <symbol id="mouse" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></symbol>
+  <symbol id="palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C21.97 6.01 17.46 2 12 2z"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol>
+  <symbol id="ext" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="thermo" viewBox="0 0 24 24"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0z"/></symbol>
+  <symbol id="net" viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></symbol>
+  <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3 2 6M22 6l-3-3M10 2h4"/></symbol>
+  <symbol id="broom" viewBox="0 0 24 24"><path d="m13 11 9-9M14.6 12.6c.8.8.9 2.1.2 3L10 21l-7-7 5.4-4.8c.9-.7 2.2-.6 3 .2z"/><path d="m6.8 10.4 6.8 6.8M5 17l2 2"/></symbol>
+</svg>
+
+<div class="app">
+  <header>
+    <div class="brand"><img src="lanes.png" alt="">Lanes<small id="header-version" title="Running version"></small></div>
+    <span class="pill" id="pill"><span class="dot"></span><span id="engine-status">Starting</span>
+      <svg class="pulse-trace" aria-hidden="true" viewBox="0 0 56 22"><path class="pulse-base" d="M1 12H10L14 8L17 12H21L25 2L30 20L34 9L37 12H44L47 10L50 12H55"/><path class="pulse-beam" pathLength="100" d="M1 12H10L14 8L17 12H21L25 2L30 20L34 9L37 12H44L47 10L50 12H55"/></svg>
+    </span>
+    <div class="spacer"></div>
+    <button class="pill accent" id="upd-pill" hidden style="border:0;cursor:pointer"><svg class="i"><use href="#download"/></svg><span></span></button>
+    <button class="btn sm" id="quick-button">Quick controls</button>
+    <div class="seg icons" id="theme">
+      <button data-v="auto" data-tip="Follow Windows"><svg class="i"><use href="#monitor"/></svg></button>
+      <button data-v="light" data-tip="Light"><svg class="i"><use href="#sun"/></svg></button>
+      <button data-v="dark" data-tip="Dark"><svg class="i"><use href="#moon"/></svg></button>
+    </div>
+    <button class="btn" id="startstop"><svg class="i"><use href="#power"/></svg><span>Stop</span></button>
+    <button class="btn ghost" id="quit" data-tip="Puts everything back and closes Lanes. The X button only hides it.">Quit</button>
+  </header>
+
+  <section class="kpis">
+    <div class="card kpi mode" id="k-mode"><svg aria-hidden="true" class="mode-lines" viewBox="0 0 240 120"><path d="M-5 86 C77 160 156 70 248 10"/><path d="M-5 90 C77 157 156 76 248 15"/><path d="M-5 94 C77 154 156 82 248 20"/><path d="M-5 98 C77 151 156 88 248 25"/><path d="M-5 102 C77 148 156 94 248 30"/><path d="M-5 106 C77 145 156 100 248 35"/><path d="M-5 110 C77 142 156 106 248 40"/><path d="M-5 114 C77 139 156 112 248 45"/><path d="M-5 118 C77 136 156 118 248 50"/><path d="M-5 122 C77 133 156 124 248 55"/><path d="M-5 126 C77 130 156 130 248 60"/><path d="M-5 130 C77 127 156 136 248 65"/><path d="M-5 134 C77 124 156 142 248 70"/><path d="M-5 138 C77 121 156 148 248 75"/></svg>
+      <div class="top"><span>Mode</span><span class="ico"><svg class="i"><use href="#layers"/></svg></span></div>
+      <div class="val off">Off</div><div class="sub">no mode</div>
+    </div>
+    <div class="card kpi" id="k-cpu"><div class="top"><span>CPU</span><span class="ico"><svg class="i"><use href="#cpu"/></svg></span></div>
+      <div class="val">—</div><div class="sub"></div><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
+    <div class="card kpi" id="k-gpu"><div class="top"><span>GPU</span><span class="ico"><svg class="i"><use href="#gpu"/></svg></span></div>
+      <div class="val">—</div><div class="sub"></div><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
+    <div class="card kpi" id="k-ram"><div class="top"><span>RAM</span><span class="ico"><svg class="i"><use href="#ram"/></svg></span></div>
+      <div class="val">—</div><div class="sub"></div><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
+    <div class="card kpi" id="k-fps"><div class="top"><span>Frame rate</span><span class="ico"><svg class="i"><use href="#activity"/></svg></span></div>
+      <div class="val off">—</div><div class="sub">measured during games</div><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
+  </section>
+
+  <div class="tabs-row">
+    <div class="seg" id="tabs">
+      <button data-v="overview"><svg class="i"><use href="#layers"/></svg>Overview</button>
+      <button data-v="mouse"><svg class="i"><use href="#mouse"/></svg>Mouse</button>
+      <button data-v="vibrance"><svg class="i"><use href="#palette"/></svg>Vibrance</button>
+        <button data-v="monitors"><svg class="i"><use href="#monitor"/></svg>Monitors</button>
+      <button data-v="smooth"><svg class="i"><use href="#activity"/></svg>Smoothness</button>
+      <button data-v="focus"><svg class="i"><use href="#target"/></svg>Focus</button>
+      <button data-v="clean"><svg class="i"><use href="#broom"/></svg>Clean</button>
+      <button data-v="pc"><svg class="i"><use href="#cpu"/></svg>PC</button>
+      <button data-v="settings"><svg class="i"><use href="#sliders"/></svg>Settings</button>
+    </div>
+    <div class="now" id="now" aria-label="What Lanes is doing now"></div>
+    <button class="srch" id="srch-btn" data-tip="Find any setting or action"><svg class="i"><use href="#search"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+  </div>
+
+  <div class="scroll">
+    <!-- overview -->
+    <div class="view" id="v-overview"><div class="stack">
+      <div class="radio-links">
+        <button class="btn" id="dash-wifi" aria-haspopup="dialog" aria-controls="quick">
+          <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 8Q12 -1 22 8M5 12Q12 5 19 12M8 16Q12 12 16 16"/><circle cx="12" cy="20" r="1"/></svg>
+          Wi-Fi <span>Checking…</span><span aria-hidden="true">›</span></button>
+        <button class="btn" id="dash-bluetooth" aria-haspopup="dialog" aria-controls="quick">
+          <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 6L18 17L12 22V2L18 7L5 18"/></svg>
+          Bluetooth <span>Checking…</span><span aria-hidden="true">›</span></button>
+        <button class="btn" id="dash-audio" aria-haspopup="dialog" aria-controls="quick">
+          <svg class="i"><use href="#sliders"/></svg>Sound <span>Output &amp; mic</span><span aria-hidden="true">›</span></button>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Mode</h2><span class="sub">Choose an activity or create your own.</span><div class="spacer"></div>
+        <button class="btn sm" id="pin-mode" aria-pressed="false">Pin mode</button>
+        <button class="btn sm" id="density" aria-pressed="false">Compact layout</button>
+        <button class="btn sm ghost" id="remove-mode" hidden>Remove custom mode</button>
+        <button class="btn sm" id="new-mode">+ Custom mode</button></div>
+        <div class="tiles" id="tiles"></div>
+        <div class="review-line"><div class="mode-desc" id="mode-desc"></div>
+        <button class="btn sm ghost" id="review-mode" aria-haspopup="dialog">Review settings</button></div>
+        <div class="mode-bar">
+          <button class="btn primary" id="activate">Activate</button>
+          <button class="btn ghost" id="mode-look" data-tip="A monitor look that goes on when this mode turns on, and comes off with it."><svg class="i"><use href="#monitor"/></svg><span>Look</span></button>
+          <span class="pill" id="mode-status" hidden></span>
+          <div class="spacer"></div>
+          <button class="btn ghost" id="add-game" data-tip="Pick a game's .exe that Lanes doesn't find on its own."><svg class="i"><use href="#plus"/></svg>Add game</button>
+          <button class="btn ghost" id="free-ram" data-tip="Trims background apps' memory. Nothing is closed or paused."><svg class="i"><use href="#broom"/></svg>Free RAM now</button>
+          <button class="btn ghost" id="free-cpu" data-tip="See which background apps use your CPU and graphics card, and ease, pause or close them."><svg class="i"><use href="#zap"/></svg>Lanes memory manager</button>
+          <button class="btn ghost" id="edit-modes" data-tip="Opens profiles.json: games, pause and boost lists per mode.">Edit modes</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Optimized</h2><div class="facts" id="opt-facts"></div></div>
+        <table id="opt"><thead><tr><th style="width:28%">App</th><th style="width:20%">Change</th><th>Before</th><th style="width:24px"></th><th>After</th></tr></thead><tbody></tbody></table>
+        <div class="empty" id="opt-empty">Nothing optimized yet. Activate a mode and it shows here, before and after.</div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Queue</h2><span class="sub">Programs start when enough RAM is free. Heavy ones wait during games.</span>
+          <div class="spacer"></div>
+          <button class="btn sm" id="add-prog"><svg class="i"><use href="#plus"/></svg>Add program</button>
+          <button class="btn sm" id="add-ai" title="Claude, Codex, Antigravity and local models">New AI session</button></div>
+        <table id="jobs"><thead><tr><th style="width:150px">State</th><th style="width:110px">Kind</th><th class="num" style="width:80px">RAM</th><th>Command</th><th style="width:120px"></th></tr></thead><tbody></tbody></table>
+        <div class="empty" id="jobs-empty">Nothing queued</div>
+      </div>
+    </div></div>
+
+    <!-- mouse -->
+    <div class="view" id="v-mouse"><div class="stack">
+      <div class="banner warn" id="ra-missing" hidden><div class="txt">Lanes Mouse couldn't find its files. Point Lanes at the folder with rawaccel.exe and wrapper.dll.</div><button class="btn sm" data-act="ra-dir">Choose folder</button></div>
+      <div class="banner warn" id="ra-driver" hidden><div class="txt"></div><button class="btn sm primary" data-act="ra-install">Install driver</button></div>
+      <div class="banner warn" id="ra-faceit" hidden><div class="txt"></div></div>
+      <div class="card curve">
+        <div class="card-head"><h2>Curve</h2><span class="sub" id="ra-now"></span><div class="spacer"></div>
+          <button class="btn sm ghost" id="ra-reset" data-tip="Back to the curve the driver has now.">Reset</button><button class="btn sm primary" id="ra-apply">Apply</button></div>
+        <div class="ra-top">
+          <div class="seg" id="ra-kind"><button data-v="formula">Formula</button><button data-v="drawn">Draw</button></div>
+          <label class="lbl row">Sensitivity ×<input class="field num" id="ra-sens" type="number" step="0.01" min="0.01" max="20"></label>
+          <div class="spacer"></div>
+          <div class="ra-curves" id="ra-curves"></div>
+          <button class="btn sm ghost" id="ra-save-curve"><svg class="i"><use href="#plus"/></svg>Save curve</button>
+        </div>
+        <div id="ra-formula">
+          <div class="seg" id="ra-mode"></div>
+          <div class="seg" id="ra-gain" data-tip="Gain: the curve sets how fast the pointer speeds up (the default). Sensitivity: the curve is the sensitivity at each speed."><button data-v="gain">Gain</button><button data-v="vel">Sensitivity</button></div>
+          <span id="ra-params" class="params"></span>
+        </div>
+        <div id="ra-draw" class="small muted" hidden><span>Click the graph to add a point, drag to move it, double-click to remove it.</span>
+          <button class="btn sm ghost" id="ra-from">Start from the formula</button><span class="spacer"></span><span id="ra-npts"></span></div>
+        <svg id="ra-plot" viewBox="0 0 800 260"></svg>
+        <div class="ra-legend small muted"><span><i class="sw new"></i>This curve</span><span><i class="sw now"></i>In the driver now</span>
+          <span data-tip="How often you move at each speed, from the test pad below."><i class="sw hist"></i>Your speeds</span><span class="spacer"></span><span id="ra-err" class="warn-t"></span></div>
+        <div class="ra-pad" id="ra-pad" data-tip="The pointer is held inside Lanes while you test. Nothing outside Lanes is read."><b>Click here, then move your mouse</b> to see where your speed sits on the curve. Esc to stop.</div>
+        <div class="ra-live small"><span>Hand speed <b id="ra-spd">—</b> counts/ms</span><span>Peak <b id="ra-peak">—</b></span><span>Sensitivity there <b id="ra-at">—</b></span>
+          <span class="spacer"></span><button class="btn sm ghost" id="ra-hclear">Clear speeds</button></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Windows mouse and keyboard</h2><div class="spacer"></div><button class="btn sm" id="input-read">Read settings</button></div>
+        <p class="muted small">Applies to this Windows account across brands. Changes persist until you undo them or change Windows settings.</p>
+        <div id="input-fields"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Logitech onboard profiles</h2><div class="spacer"></div><button class="btn sm" id="onboard-read">Read profiles</button></div>
+        <p id="onboard-note" class="small muted">Read existing enabled slots on compatible format 7 and 8 mice. Selecting a slot can change button assignments, DPI and polling rate.</p>
+        <div id="onboard-options" hidden><div class="toolrow">
+          <select class="field" id="onboard-slot" aria-label="Mouse profile"></select><button class="btn sm primary" id="onboard-apply">Switch</button><span id="onboard-undo-wrap" hidden><button class="link" id="onboard-undo">Undo</button></span>
+        </div><div class="toolrow"><button class="btn sm" id="slot-backup">Back up slot</button><button class="link" id="slot-compare">Compare with latest backup</button></div>
+        <div class="toolrow">
+          <label class="small">DPI <input class="field num" id="onboard-write-dpi" type="number" min="50" max="64000" value="1600" style="width:90px"></label>
+          <label class="small">Hz <select class="field" id="onboard-write-hz"><option value="1000">1000</option><option value="500">500</option><option value="250">250</option><option value="125">125</option></select></label>
+          <button class="btn sm" id="onboard-write">Write slot (backup + CRC)</button>
+          <button class="link" id="onboard-restore">Restore last backup</button>
+        </div>
+        <p class="small muted" role="status" id="backup-result" style="overflow-wrap:anywhere">Select an enabled slot. Writes always save a CRC-verified backup first and verify byte-for-byte readback.</p></div>
+      </div>
+      <div class="card" id="mouse-prog-card">
+        <div class="card-head"><h2>Hardware button remapping &amp; macros</h2><div class="spacer"></div><button class="btn sm" id="remap-read">Read mouse buttons</button></div>
+        <p class="small muted">Remap programmable HID++ buttons (Left and Right click stay protected) or build timed Lanes macros (automatically paused during protected games).</p>
+        <div id="remap-list" class="small"></div>
+        <div id="remap-status" class="small muted" role="status"></div>
+        <div class="toolrow">
+          <input class="field" id="macro-name" placeholder="Macro name" style="width:150px">
+          <select class="field" id="macro-action"><option value="show">Show Lanes</option><option value="media">Play / Pause</option><option value="next">Next track</option><option value="quick">Quick controls</option><option value="meter">Performance window</option></select>
+          <label class="small">Delay ms <input class="field num" id="macro-delay" type="number" min="10" max="5000" value="100" style="width:80px"></label>
+          <button class="btn sm" id="macro-save">Save macro</button>
+        </div>
+        <div id="macro-list" class="small muted"></div>
+        <div id="macro-status" class="small muted" role="status"></div>
+      </div>
+              <div class="card">
+          <div class="card-head"><h2>Mouse profile by activity</h2><button class="btn sm" id="slot-load">Refresh rules</button></div>
+          <p class="small muted">Read profiles above and choose an onboard slot. Lanes switches to it when this activity starts and restores the previous selection when it ends. Rules match the model and connection. They can also affect an identical mouse.</p>
+          <div class="toolrow"><select class="field" aria-label="Activity for mouse profile" id="slot-mode"></select>
+          <button class="btn sm" id="slot-save">Use selected slot</button><button class="link" id="slot-clear">Clear rule</button>
+          <button class="link" id="slot-retry">Retry restore</button></div>
+          <div class="toolrow">
+            <button class="btn sm" id="desktop-read">Read desktop settings</button>
+            <label>DPI <input class="field num" id="desktop-dpi" type="number" min="50" max="64000" style="width:95px" disabled></label>
+            <label>Polling <select class="field" id="desktop-hz" disabled></select></label>
+            <button class="btn sm primary" disabled id="desktop-save">Save for activity</button>
+          </div>
+          <p class="small muted">Desktop rules replace the slot rule for this activity. They set both axes to the same DPI and restore the previous values on exit. G HUB can override changes. No onboard memory is written.</p>
+          <div class="small muted" role="status" id="slot-state"></div>
+        </div>
+        <div class="card" id="poll-box" hidden><div class="card-head"><h2>Mouse polling rate</h2><span class="sub" id="poll-now"></span></div>
+      <div class="toolrow"><select class="field" aria-label="Polling rate" id="poll-rate"></select><button class="btn sm" id="poll-set">Apply</button><button class="btn sm" id="poll-undo" hidden>Undo</button><span class="small muted">Higher rates use more CPU and battery. G HUB can override this setting.</span></div></div>
+      <div class="card" id="dpi-card"><div class="card-head"><h2>DPI</h2><span class="sub" id="dpi-name"></span><div class="spacer"></div><span class="pill" id="dpi-every"></span></div>
+        <p class="muted small" id="dpi-none" style="margin:0" hidden>No Logitech mouse with adjustable DPI answered. Switch it on and plug in its receiver, then open this tab again.</p>
+        <div id="dpi-ctl" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap" hidden>
+          <span class="muted small">Now <b id="dpi-now" class="num">—</b></span><span class="spacer"></span>
+          <span id="dpi-presets" style="display:flex;gap:6px"></span>
+          <input class="field num" id="dpi-val" type="number" min="50" max="64000" step="50" style="width:110px">
+          <button class="btn sm primary" id="dpi-apply">Set</button>
+          <button class="btn sm" id="dpi-save" data-tip="Lanes puts this DPI back on the mouse whenever it starts.">Set as everyday</button>
+          <button class="btn sm ghost" id="dpi-forget" hidden>Forget everyday</button></div>
+        <p class="muted small" style="margin:10px 0 0">Set straight on the mouse, no G HUB needed. If G HUB runs in software mode it may put its own DPI back; close it or switch it to onboard memory.</p></div>
+      <div class="grid" style="grid-template-columns:1fr 1fr">
+        <div class="card"><div class="card-head"><h2>Everyday mouse</h2><span class="pill" id="ra-every"></span></div>
+          <p class="muted small" style="margin:0 0 12px">The driver forgets your curve at every reboot. Saved here, Lanes puts it back whenever it starts.</p>
+          <button class="btn sm" id="ra-save-every">Save current as everyday</button></div>
+        <div class="card"><div class="card-head"><h2>Per mode</h2><span class="sub" id="ra-saved"></span></div>
+          <p class="muted small" style="margin:0 0 12px">Save the current curve to a mode. It switches in when the mode turns on, and your previous curve comes back after.</p>
+          <div style="display:flex;gap:8px"><select class="field" id="ra-prof" style="width:180px"></select><button class="btn sm" id="ra-use">Use current</button><button class="btn sm ghost" id="ra-clear">Clear</button></div></div>
+      </div>
+      <div class="card"><div class="card-head"><h2>Per game</h2><span class="sub" id="pg-state"></span></div>
+        <p class="muted small" style="margin:0 0 12px">A game's own curve and vibrance win over the mode's while that game runs.</p>
+        <div class="pg-row"><select class="field" id="pg-game" style="width:220px"></select>
+          <button class="btn sm" id="pg-use">Use current curve</button><button class="btn sm ghost" id="pg-clear">Clear curve</button>
+          <span class="spacer"></span><span class="muted small">Vibrance</span>
+          <input type="range" min="50" max="100" id="pg-vib" style="width:180px"><b id="pg-vib-v" class="num" style="width:44px"></b>
+          <button class="btn sm ghost" id="pg-vib-clear" data-tip="Back to the desktop level">Clear</button></div></div>
+      <div class="card" style="display:flex;align-items:center;gap:12px"><svg class="i"><use href="#folder"/></svg><span class="muted small" id="ra-dir" style="flex:1"></span>
+        <button class="btn sm ghost" data-act="ra-licence" data-tip="Lanes Mouse is built on Raw Accel by a1xd and others, MIT licence.">Licence</button><button class="btn sm ghost" data-act="ra-dir" data-tip="Use a mouse driver folder of your own instead, for another driver version.">Change</button><button class="btn sm" id="ra-open" data-tip="Every driver setting, in the driver's own window."><svg class="i"><use href="#ext"/></svg>Advanced settings</button></div>
+    </div></div>
+
+    <!-- vibrance -->
+    <div class="view" id="v-vibrance"><div class="stack">
+      <div class="card"><div class="setting" style="padding:0">
+        <div class="txt"><div>Per-game vibrance</div><div>Each game gets its own level while it's in front. The desktop keeps normal colours, or a level of its own.</div></div>
+        <span class="pill" id="vib-nv"></span>
+        <label class="switch"><input type="checkbox" id="vib-on"><span></span></label></div></div>
+      <div class="card"><div class="card-head"><h2>Desktop</h2><span class="sub">Everything that isn't a listed game</span><div class="spacer"></div>
+          <div class="seg" id="vib-dmode"><button data-v="normal" data-tip="Only games change. The desktop keeps your graphics driver's normal colours.">Normal colours</button><button data-v="custom" data-tip="The desktop gets a level of its own too.">My level</button></div></div>
+        <div class="vib-desk-row" id="vib-desk-row"><input type="range" min="50" max="100" id="vib-desk"><b id="vib-desk-v"></b></div></div>
+      <div class="card"><div class="card-head"><h2>While a game is in front</h2><span class="sub" id="vib-scr-list"></span></div>
+        <div class="vib-opts">
+          <span class="lbl">Its level goes on</span>
+          <div class="seg" id="vib-scr"><button data-v="all">Every screen</button><button data-v="game" data-tip="Only the screen the game is on. Your other screens keep the desktop level.">The game's screen</button><button data-v="main">Main screen</button></div>
+          <label class="chk" data-tip="Use the game's level and resolution only while its window fills the screen, not when it's in a small window."><input type="checkbox" id="vib-full"> Only when it fills the screen</label>
+        </div></div>
+      <div class="card"><div class="card-head"><h2>Games and apps</h2><span class="sub">Each with its own level</span><div class="spacer"></div>
+          <button class="btn sm" id="vib-browse"><svg class="i"><use href="#plus"/></svg>Pick an .exe…</button></div>
+        <div class="vib-pick" id="vib-pick"><span class="small muted">Add with one click</span><span id="vib-run"></span></div>
+        <table id="vib-apps"><thead><tr><th>Program</th><th style="width:34%">Vibrance</th><th class="num" style="width:60px"></th><th style="width:190px" data-tip="Switch the screen the game is on to this resolution while it's in front, and back when you leave it. Windows' saved resolution is never changed.">Resolution</th><th style="width:50px"></th></tr></thead><tbody></tbody></table>
+        <div class="empty" id="vib-empty">No apps yet</div></div>
+    </div></div>
+
+        <div class="view" id="v-monitors"><div class="stack" id="mon-list"><div class="card muted small">Asking your monitors…</div></div></div>
+
+    <!-- smoothness -->
+    <div class="view" id="v-smooth"><div class="stack">
+      <div class="card"><div class="card-head"><h2>Live performance</h2><div class="spacer"></div><button class="btn sm" id="float-perf">Open floating window</button></div>
+      <div class="muted small">CPU, memory and GPU stay visible above other windows. FPS and average frame time appear during measured games.</div></div>
+      <div class="banner warn" id="sm-need" hidden><svg class="i"><use href="#shield"/></svg><div class="txt"></div></div>
+      <div class="card"><div class="card-head"><h2>Does Gaming mode help?</h2><div class="spacer"></div>
+          <button class="btn sm" id="sm-base" data-tip="Activates Baseline: the next game is measured and nothing is changed."><svg class="i"><use href="#gauge"/></svg>Measure next game without optimizing</button></div>
+        <p class="muted small" style="margin:-4px 0 14px">Frame rate measured by Intel PresentMon while you play. Play a few rounds in Baseline and a few in Gaming; Lanes compares them per game. 1% low is the frame rate your worst 1% of frames reach: the stutter number.</p>
+        <div class="verdicts" id="verdicts"></div>
+      </div>
+      <div class="card"><div class="card-head"><h2>History</h2><span class="sub" id="hi-facts"></span><div class="spacer"></div>
+          <span class="legend"><i class="lg acc"></i>1% low <i class="lg"></i>Average</span>
+          <select class="field" id="hi-game" style="width:200px"></select></div>
+        <svg id="hi-plot" viewBox="0 0 800 220" preserveAspectRatio="none"></svg>
+        <div class="empty" id="hi-empty">No measured sessions yet. Every game played in Gaming or Baseline adds a point here.</div></div>
+      <div class="card"><div class="card-head"><h2>Measured sessions</h2></div>
+        <table id="sm"><thead><tr><th>Game</th><th>Mode</th><th class="num">Played</th><th class="num">Avg FPS</th><th class="num">1% low</th><th class="num">0.1% low</th><th class="num">Sessions</th></tr></thead><tbody></tbody></table>
+        <div class="empty" id="sm-empty">No measured games yet</div></div>
+    </div></div>
+
+    <!-- focus -->
+    <div class="view" id="v-focus"><div class="stack">
+      <div class="card focus-hero">
+        <div>
+          <div class="muted small" id="f-zone"></div>
+          <div class="big-time" id="f-time"></div>
+          <div class="ink2" id="f-date"></div>
+        </div>
+        <div class="spacer"></div>
+        <div class="focus-side">
+          <span class="pill" id="f-state"></span>
+          <button class="btn primary" id="f-toggle"></button>
+          <div class="muted small" style="max-width:260px;text-align:right">Silences every notification, stops Windows Update pop-ups and restarts, and puts the app you're using first. Everything goes back when you turn it off.</div>
+        </div>
+      </div>
+      <div class="card pomo">
+        <div class="pomo-main">
+          <div class="muted small" style="display:flex;gap:8px;align-items:center"><svg class="i"><use href="#timer"/></svg>Focus timer <span class="pill" id="po-phase"></span></div>
+          <div class="pomo-time" id="po-time">25:00</div>
+          <div class="pomo-ctl">
+            <label class="lbl">Work<input class="field num" id="po-work" type="number" min="1" max="180" value="25"></label>
+            <label class="lbl">Break<input class="field num" id="po-brk" type="number" min="1" max="60" value="5"></label>
+            <button class="btn primary" id="po-start">Start</button><button class="btn ghost" id="po-stop" hidden>Stop</button>
+          </div>
+        </div>
+        <div class="pomo-side">
+          <div class="muted small">Today</div>
+          <div class="pomo-today"><b id="po-blocks">0</b> blocks · <b id="po-mins">0</b> min</div>
+          <div class="pomo-week" id="po-week"></div>
+          <div class="muted small" id="po-week-l"></div>
+        </div>
+      </div>
+      <div class="clocks" id="clocks"></div>
+    </div></div>
+
+    <!-- settings -->
+    <div class="view" id="v-clean"><div class="stack">
+      <div class="card cl-hero">
+        <div class="cl-sum">
+          <div class="muted small">Can be freed</div>
+          <div class="cl-big" id="cl-found">—</div>
+          <div class="muted small" id="cl-last"></div>
+        </div>
+        <div class="cl-drives" id="cl-drives"></div>
+        <div class="cl-acts">
+          <button class="btn" id="cl-scan"><svg class="i"><use href="#activity"/></svg>Scan again</button>
+          <button class="btn primary" id="cl-go"><svg class="i"><use href="#broom"/></svg><span>Clean</span></button>
+        </div>
+      </div>
+      <div class="banner" id="cl-busy" hidden><span class="spin"></span><div class="txt" id="cl-busy-t">Cleaning…</div></div>
+      <div id="cl-groups" class="stack"><div class="card muted small">Scanning…</div></div>
+      <div class="card" id="bat-card" hidden><div class="card-head"><h2>Battery</h2><span class="sub" id="bat-sub"></span><div class="spacer"></div>
+        <button class="btn sm" id="bat-read"><svg class="i"><use href="#activity"/></svg>Read again</button></div>
+        <div id="bat-body"></div></div>
+      <div class="card" id="dh-card"><div class="card-head"><h2>Drive health</h2><span class="sub" id="dh-sub"></span><div class="spacer"></div>
+        <button class="btn sm" id="dh-read"><svg class="i"><use href="#activity"/></svg>Read again</button></div>
+        <div id="dh-body"><div class="muted small">Asking Windows about your drives…</div></div></div>
+      <div class="card" id="st-card"><div class="card-head"><h2>Storage map</h2><span class="sub" id="st-sub">What fills each drive</span><div class="spacer"></div>
+        <div class="seg" id="st-drives"></div><button class="btn sm" id="st-scan"><svg class="i"><use href="#activity"/></svg>Scan</button></div>
+        <div id="st-body"><div class="muted small">Reading drives…</div></div></div>
+      <div class="card"><div class="card-head"><h2>Left out on purpose</h2><span class="sub">What other cleaners offer that Lanes doesn't</span></div>
+        <div class="card"><div class="card-head"><h2>Missing programs</h2><div class="spacer"></div><button class="btn sm" id="left-scan">Check tasks and services</button></div>
+        <div class="muted small">Checks local app folders for missing executables. Review results in Windows before removing an entry.</div>
+        <div id="left-results" class="small"></div>
+        <div class="toolrow"><button class="btn sm" id="task-scan">Check tasks I can disable</button><button class="btn sm" id="svc-scan">Check orphan services</button></div>
+        <p class="small muted">Only stopped, non-Microsoft, non-anti-cheat Win32 services and non-elevated tasks with missing executables qualify. Services export a verified .reg backup before removal.</p>
+        <div class="small" id="task-list" role="status"></div>
+        <p class="small muted" id="task-backup" role="status" style="overflow-wrap:anywhere"></p>
+        <div class="small" id="svc-list" role="status"></div>
+        <p class="small muted" id="svc-backup" role="status" style="overflow-wrap:anywhere"></p>
+        <div class="toolrow"><button class="btn sm" id="stale-check">Check missing startup programs</button></div>
+        <div id="stale-list" class="small"></div>
+        <h3>Privacy review</h3>
+        <p class="small muted">Review recorded permissions for this Windows account. Individual apps and organization policies can have different access.</p>
+        <details><summary>Recent camera, microphone and location use</summary>
+        <p class="small muted">Latest recorded start per app over seven days, up to 30 per category. Windows history can be incomplete. Missing end times do not prove an app is still using a device.</p>
+        <div class="toolrow"><button class="btn sm" id="privacy-read">Read local history</button><button class="link" id="privacy-hide">Hide results</button></div>
+        <div id="privacy-events" class="small" role="status"></div></details>
+        <button class="btn sm" id="permission-check">Check permissions</button><div id="permission-details" class="small"></div><div class="toolrow"><button data-link="services.msc" class="link">Services</button><button data-link="taskschd.msc" class="link">Task Scheduler</button><button data-link="ms-settings:privacy-backgroundapps" class="link">App privacy</button><button data-link="ms-settings:privacy-feedback" class="link">Diagnostics</button><button data-link="ms-settings:privacy-location" class="link">Location</button></div>
+      </div>
+      <div id="cl-left"></div></div>
+    </div></div>
+
+    <div class="view" id="v-pc"><div class="stack">
+      <div class="card" id="machine-card">
+        <div class="card-head"><h2>This PC</h2><span class="sub" id="machine-sub"></span><div class="spacer"></div><button class="btn sm" id="machine-refresh">Refresh</button></div>
+        <div id="machine-body">Reading hardware…</div>
+        <div id="pc-advice"></div>
+        <button id="dx-scan" class="btn sm">Run detailed DxDiag scan</button>
+        <div id="dx-results" aria-live="polite"></div>
+      </div>
+      <div class="card" id="maker-card">
+        <div class="card-head"><h2>Maker apps</h2><span class="sub" id="maker-sub"></span></div>
+        <div id="maker-body">Checking installed apps…</div>
+      </div>
+<div class="card" id="tools-card">
+  <div class="card-head"><h2>Device controls</h2><span class="sub">Saved changes apply the next time a mode starts</span></div>
+  <div class="toolrow">
+    <label class="lbl">Lanes mode<select class="field" id="tool-mode"></select></label>
+    <label class="lbl">Windows power plan<select class="field" id="tool-plan"></select></label>
+    <button class="btn sm" id="plan-save">Save plan</button>
+    <button class="btn sm" id="check-sensors">Read PC sensors</button>
+  </div>
+  <div id="thermal-panel" hidden><div class="toolrow"><button class="btn sm" id="thermal-open">Legion cooling and keyboard controls</button><span class="small muted">Requires Windows approval. The panel opens before any changes.</span></div></div>
+  <div id="plan-note" class="small muted"></div>
+  <details class="power-card" id="policy-card">
+    <summary>Cooling, processor, screen and sleep settings</summary>
+    <div class="toolrow"><label class="lbl">Suggested processor settings
+      <select class="field" id="policy-draft" disabled><option value="">Choose a starting point</option>
+      <option value="quiet">Quiet</option><option value="balanced">Balanced</option><option value="responsive">Responsive</option></select></label></div>
+    <p class="small muted">Active cooling favors fans first. Passive cooling favors reducing processor speed first. Energy preference ranges from 0% for performance to 100% for efficiency. Hardware support varies. These settings cannot set a fan speed or charge limit.</p>
+    <div class="toolrow"><span class="small muted" id="power-label"></span><div class="spacer"></div><button class="link" id="policy-refresh">Refresh</button></div>
+    <div id="power-grid"><strong>Setting</strong><strong>Plugged in</strong><strong class="dc">On battery</strong></div>
+    <p class="small muted">Use 0 minutes for Never. Changes apply when this mode starts. Lanes restores the original values on exit unless you changed them yourself.</p>
+    <div class="toolrow"><button id="policy-save" class="btn sm primary" disabled>Save for mode</button><button id="policy-clear" class="link" disabled>Clear overrides</button><span class="small" role="status" id="power-note"></span></div>
+  </details>
+  <details class="power-card" id="curve-design"><summary>Fan curve designer · Preview only</summary>
+    <p class="small muted">Design a five-point curve for the selected activity. The graph and CSV are for comparison. They cannot change fan speed. Firmware remains in control.</p>
+    <div class="toolrow"><canvas id="fan-preview" width="320" height="145" aria-label="Requested fan percentage by temperature"></canvas><div id="fan-values"></div></div>
+    <div class="toolrow"><button class="btn sm" id="curve-sample">Sample NVIDIA temperature</button><button class="btn sm" id="curve-save">Save design</button><button class="btn sm" id="curve-export">Export CSV</button><button class="btn sm" id="curve-fw-apply">Apply to Legion firmware</button><button class="link" id="curve-fw-undo" hidden>Undo firmware curve</button><button class="link" id="curve-load">Reload saved</button><button class="link" id="curve-reset">Reset</button></div>
+    <p id="curve-note" role="status" class="small muted" style="overflow-wrap:anywhere"></p>
+  </details>
+  <details class="power-card" id="hw-v2-card"><summary>Direct hardware controls · Charge limit, Rapid charge, GPU MUX &amp; desktop GPU fans</summary>
+    <div class="toolrow"><button class="btn sm" id="hw-refresh">Read hardware controls</button><span class="small muted" id="hw-charge-status" role="status">Click Read to check supported firmware controls.</span></div>
+    <div class="toolrow">
+      <button class="btn sm" id="hw-charge-normal" disabled>Normal charge</button>
+      <button class="btn sm" id="hw-charge-cons" disabled>Conservation (charge limit)</button>
+      <button class="btn sm" id="hw-charge-rapid" disabled>Rapid charge</button>
+      <button class="link" id="hw-charge-undo" hidden>Undo charge change</button>
+    </div>
+    <p class="small muted" id="hw-gpu-sw-status"></p>
+    <div class="toolrow">
+      <label class="small">Desktop GPU fan % <input class="field num" id="hw-gpufan-pct" type="number" min="30" max="100" value="60" style="width:76px"></label>
+      <button class="btn sm" id="hw-gpufan-apply" disabled>Set desktop GPU fan</button>
+      <button class="link" id="hw-gpufan-undo" hidden>Restore auto</button>
+      <span class="small muted" id="hw-gpufan-status"></span>
+    </div>
+  </details>
+  <section id="charge-panel" class="power-card" hidden>
+    <div class="card-head"><h3>Battery</h3><span class="sub" id="battery-level"></span><div class="spacer"></div><button id="battery-flow" class="link">Read battery sensors</button></div>
+    <progress id="battery-bar" value="0" max="100" aria-label="Battery charge"></progress>
+    <div id="flow-note" class="small muted" role="status"></div>
+    <div class="toolrow"><label><input type="checkbox" id="unplug-saver"> Start Battery Saver when I unplug</label></div>
+    <div class="small muted">Only when the engine is running and no mode is selected. Plugging back in ends an automatic session. Manual mode changes take priority.</div>
+    <div class="toolrow">
+      <label for="charge-alert">Remind me to unplug at</label>
+      <select id="charge-alert" class="field"><option value="0">Off</option><option value="60">60%</option><option value="70">70%</option><option value="75">75%</option><option value="80">80%</option><option value="85">85%</option><option value="90">90%</option><option value="95">95%</option><option value="100">100%</option></select>
+      <button id="charge-save" class="btn sm">Save reminder</button><button id="open-vantage" class="link" hidden>Open Lenovo Vantage</button>
+    </div>
+    <div class="small muted">The reminder cannot stop charging. Notifications wait while a mode is active. Use the laptop maker’s utility for firmware charge limits.</div>
+  </section>
+  <div id="sensor-note" class="small muted" aria-live="polite"></div>
+  <dl id="sensor-grid" class="hardware"></dl>
+  <h3>Audio</h3>
+  <div class="toolrow">
+    <label class="lbl">Playback<select class="field" id="out-device"></select></label>
+    <label class="lbl">Microphone<select class="field" id="in-device"></select></label>
+    <label class="lbl">Volume (%)<input id="out-vol" type="number" min="0" max="100" step="1" class="field" placeholder="Keep"></label>
+  </div>
+  <div class="toolrow">
+    <label class="lbl">Microphone gain (%)<input id="profile-gain" class="field" type="number" min="0" max="100" step="1" placeholder="Keep"></label>
+    <label class="lbl">Other apps at most (%)<input id="profile-ceiling" class="field" type="number" min="0" max="100" step="1" placeholder="Keep"></label>
+    <label><input type="checkbox" id="profile-calls"> Use selected devices for calls</label>
+    <button class="btn sm" id="audio-save">Save audio</button>
+  </div>
+  <div class="small muted" id="audio-note" aria-live="polite"></div>
+  <div class="toolrow">
+    <button class="btn sm" id="audio-refresh">Refresh devices</button>
+    <button class="btn sm" id="mic-test">Check mic level · 3 s</button>
+    <button class="btn sm" id="audio-undo" hidden>Retry restore</button>
+    <button class="link" data-native="ms-settings:apps-volume">App mixer</button>
+    <button class="link" data-native="ms-settings:sound">Sound settings</button>
+  </div>
+  <div id="mic-result" class="small muted" aria-live="polite"></div>
+  <details><summary>Noise suppression test</summary>
+    <p class="small muted">Check the default microphone for five seconds with WebView noise suppression. Only a level meter is shown. No audio is saved or sent. This test does not change other apps.</p>
+    <div class="toolrow"><button class="btn sm" id="noise-start">Start microphone test</button><button class="link" id="noise-stop" disabled>Stop</button><meter min="0" max="100" value="0" id="noise-level" aria-label="Mic level"></meter></div>
+    <div class="small muted" role="status" id="noise-note"></div>
+  </details>
+  <p class="small muted">Choose a microphone before setting gain. Other apps at most lowers louder playback sessions once when detected. Saved app volumes take priority. Manual adjustments are respected.</p>
+  <details><summary>App volumes for this mode</summary>
+  <p class="small muted">Applies when the mode starts and checks for new sessions every five seconds. Manual adjustments take priority. Clear a value and save to remove the rule.</p>
+  <button class="btn sm" id="mix-refresh">Refresh audio apps</button><div id="mix-apps"></div></details>
+  <details><summary>Device audio effects</summary>
+  <p class="small muted">Check the default microphone for automatic gain and the default output for loudness compensation. Changes can affect all apps on the device and persist across modes.</p>
+  <button class="btn sm" id="effects-read">Check audio effects</button>
+  <div class="small" id="effects-body" role="status"></div></details>
+  <details><summary>Speaker tone controls</summary>
+  <p class="small muted">Check the default output for bass, midrange and treble. Changes affect all apps using the device and persist across modes.</p>
+  <button id="tone-read" class="btn sm">Check output</button><div id="tone-body" class="small" role="status"></div></details>
+  <details><summary>Equalizer preview</summary>
+  <p class="small muted">Choose a local audio file and press play. These settings affect this player only. Save a separate preview for each activity mode.</p>
+  <div class="toolrow"><input type="file" accept="audio/*" id="eq-file" aria-label="Preview a local audio file">
+  <button class="link" id="eq-close">Unload file</button></div>
+  <audio id="eq-player" controls style="width:100%"></audio>
+  <div class="toolrow"><select class="field" id="eq-presets" aria-label="Equalizer preset"><option>Flat</option><option>Speech</option><option>Bass</option><option>Detail</option></select><label><input type="checkbox" id="eq-bypass"> Bypass</label></div>
+  <div class="toolrow"><label><input type="checkbox" id="eq-space"> Headphone spatial preview</label>
+    <label>Source direction <input type="range" min="-180" max="180" value="0" id="eq-angle" disabled></label><output id="eq-degrees">0°</output></div>
+  <div id="eq-bands"></div>
+  <div class="toolrow"><button class="btn sm" id="eq-export">Export for Equalizer APO</button>
+  <span class="small muted">Exports ten bands and headroom to a new file. Import it into Equalizer APO for playback on configured devices. This does not install or activate an audio processor.</span></div>
+  <div class="toolrow"><label for="eq-mix">Playback channel mix</label>
+  <select class="field" id="eq-mix"><option value="stereo">Original stereo</option><option value="blend">Headphone blend · 15%</option><option value="mono">Mono</option><option value="swap">Swap left and right</option></select>
+  <span class="small muted">Applies to Equalizer APO exports and mode playback only.</span></div>
+  <div class="toolrow"><button class="btn sm" id="eq-link">Use bands and mix for mode</button>
+  <button class="btn sm" id="eq-read">Check playback EQ</button><button class="link" id="eq-unlink">Remove mode EQ</button></div>
+  <p class="small muted" id="eq-live" role="status">Requires Equalizer APO with a writable config folder. Add Include: Lanes-playback.txt once under the playback device in its editor. Preview bypass and spatial effects stay local.</p>
+  <div class="toolrow"><button class="btn sm" id="eq-load">Load preview</button><button class="btn sm primary" id="eq-save">Save preview</button><span class="small muted" role="status" id="eq-info"></span></div></details>
+  <details id="dsp-v2-details"><summary>System-wide audio DSP · Equalizer APO, Spatial &amp; Mic noise cut</summary>
+    <div class="toolrow"><button class="btn sm" id="dsp-refresh">Check Equalizer APO &amp; Spatial</button><button class="btn sm" id="dsp-attach-play">Attach playback include</button><button class="link" id="dsp-detach-play">Detach</button></div>
+    <div class="toolrow">
+      <label class="small">Spatial crossfeed <select class="field" id="dsp-spatial"><option value="off">Off</option><option value="mild">Mild</option><option value="studio">Studio</option><option value="wide">Wide</option></select></label>
+      <button class="btn sm" id="dsp-apply-play">Apply playback EQ + Spatial</button>
+    </div>
+    <div class="toolrow">
+      <label class="small">Mic DSP <select class="field" id="dsp-mic-mode"><option value="off">Off</option><option value="rumble">Rumble cut (80 Hz)</option><option value="voice">Voice clarity</option><option value="broadcast">Broadcast</option></select></label>
+      <label class="small">Preamp dB <input class="field num" id="dsp-mic-preamp" type="number" min="-12" max="12" step="1" value="0" style="width:70px"></label>
+      <button class="btn sm" id="dsp-attach-cap">Attach mic include</button>
+      <button class="btn sm" id="dsp-apply-cap">Apply mic DSP</button>
+    </div>
+    <p class="small muted" id="dsp-status" role="status">Equalizer APO config.txt edits always save a verified backup first.</p>
+  </details>
+  <div class="card-head"><h3>Graphics cards</h3><div class="spacer"></div><button id="gpu-read" class="btn sm">Refresh GPUs</button></div>
+  <div id="gpu-cards" class="small muted" role="status">Check load and dedicated memory on each adapter.</div>
+  <h3>GPU for a game or app</h3>
+  <details><summary>Saved game rules</summary><div id="game-rules" class="small"></div></details>
+  <div class="toolrow"><button class="btn sm" id="gpu-select">Choose program</button>
+    <span id="gpu-program" class="small muted">Choose the game executable, not its launcher.</span></div>
+  <div id="gpu-options" hidden>
+    <div class="toolrow"><select class="field" aria-label="Graphics preference" id="gpu-level">
+      <option value="0">Windows default</option><option value="1">Power saving</option><option value="2">High performance</option>
+    </select><button class="btn sm primary" id="gpu-write">Save preference</button><span id="gpu-revert-wrap" hidden><button class="link" id="gpu-revert">Undo</button></span></div>
+    <details><summary>NVIDIA frame rate limit</summary>
+      <p class="small muted">For an existing single-program NVIDIA profile only. The limit follows the driver profile across modes and may apply to other copies of the same program.</p>
+      <button class="btn sm" id="cap-read">Check NVIDIA profile</button>
+      <p class="small muted" id="cap-status" role="status"></p>
+      <div id="cap-editor" hidden><div class="toolrow"><label class="lbl">Frame limit (FPS)<input class="field" id="cap-value" type="number" min="20" max="1000" step="1" placeholder="20–1000" required></label>
+      <button class="btn sm" id="cap-save">Apply cap</button><button class="btn sm" id="cap-off">Turn off</button><button class="link" id="cap-undo">Undo</button></div></div>
+    </details>
+    <details id="gpu-v2-details"><summary>Per-game NVIDIA tuning, AMD/Intel &amp; driver verification</summary>
+      <div class="toolrow">
+        <label class="small">Low Latency <select class="field" id="nv-tune-low_latency"><option value="0">Off</option><option value="1">On</option><option value="2">Ultra</option></select></label>
+        <button class="btn sm" id="nv-tune-apply">Apply Low Latency</button>
+        <label class="small">Power <select class="field" id="nv-tune-power_mode"><option value="0">Normal</option><option value="1">Max Performance</option></select></label>
+        <button class="btn sm" id="nv-tune-power-apply">Apply Power</button>
+      </div>
+      <p class="small muted" id="nv-tune-status" role="status"></p>
+      <div class="toolrow"><button class="btn sm" id="gpu-vendor-read">Check AMD / Intel GPUs</button><button class="btn sm" id="driver-verify-base">Capture driver baseline</button><button class="btn sm" id="driver-verify-check" disabled>Verify driver update</button></div>
+      <p class="small muted" id="gpu-vendor-status" role="status"></p>
+      <p class="small muted" id="driver-verify-status" role="status"></p>
+    </details>
+    <p class="small muted">This preference stays in Windows across modes. Restart the app to use it. Some games select their own GPU.</p>
+    <div class="toolrow">
+      <label class="lbl">When Gaming is armed and this program runs<select class="field" id="game-preset">
+        <option value="">Use normal game detection</option><option value="gaming">Full Gaming</option>
+        <option value="capture">Record or stream</option><option value="light">Light touch</option>
+      </select></label>
+      <button class="btn sm" id="game-save">Save game rule</button>
+    </div>
+    <p class="small muted" id="game-explain"></p>
+  </div>
+  <h3>Device lighting</h3>
+  <div class="toolrow"><button id="lamp-find" class="btn sm">Find RGB devices</button>
+  <input aria-label="Device color" id="lamp-color" type="color" value="#5268ff">
+  <button class="link" data-native="ms-settings:personalization-lighting">Windows Dynamic Lighting</button></div>
+  <div class="small muted" id="lamp-list">Choose a color and apply it to a supported device while Lanes is open.</div>
+  <h3>Graphics and privacy</h3>
+  <div class="toolrow">
+    <button class="btn sm" data-native="ms-settings:display-advancedgraphics">Per-app GPU preferences</button>
+    <button class="btn sm" data-native="ms-settings:windowsupdate-optionalupdates">Optional drivers</button>
+    <button class="btn sm" data-native="ms-settings:privacy-general">Windows privacy</button>
+    <button class="btn sm" data-native="ms-settings:privacy-microphone">Mic permissions</button>
+  </div>
+  <h3>AI providers &amp; GPU VRAM</h3>
+  <div class="toolrow">
+    <button class="btn sm" id="ai-provider-check">Verify local AI providers</button>
+    <button class="btn sm" id="ai-vram-refresh">Refresh VRAM budget</button>
+  </div>
+  <p class="small muted" id="ai-provider-status" role="status"></p>
+  <p class="small muted" id="ai-vram-status" role="status"></p>
+  <div id="ai-loaded-list" class="small"></div>
+  <div class="toolrow">
+    <label class="small">GGUF GB <input class="field num" id="ai-rec-gb" type="number" min="0.5" max="256" step="0.5" value="6" style="width:72px"></label>
+    <label class="small">Layers <input class="field num" id="ai-rec-layers" type="number" min="1" max="256" value="32" style="width:68px"></label>
+    <button class="btn sm" id="ai-rec-run">Recommend GPU offload</button>
+    <span class="small muted" id="ai-rec-result" role="status"></span>
+  </div>
+</div>
+<div class="card" id="link-card">
+  <div class="card-head"><h2>Connection check</h2><span class="sub">8 pings · last 30 tests stored on this PC</span></div>
+  <div class="toolrow">
+    <input class="field" id="net-host" aria-label="Host or IPv4 address" placeholder="Game server or hostname" value="www.microsoft.com">
+    <button class="btn sm primary" id="link-run">Test connection</button>
+    <button class="btn sm" id="dns-clear">Clear DNS cache</button>
+    <button class="link" data-native="ms-settings:network-status">Network settings</button>
+  </div>
+  <div class="toolrow"><select class="field" aria-label="Saved game servers" id="server-list"></select><button class="btn sm" id="server-save">Save server</button><button class="btn sm" disabled id="server-remove">Forget</button><button class="btn sm" id="adapter-check">Adapter details</button></div>
+  <div class="toolrow"><button class="btn sm" id="path-test">Compare Ethernet and Wi-Fi</button>
+    <button class="btn sm" id="path-watch">Watch for 90 seconds</button><button class="link" id="path-stop" hidden>Stop</button></div>
+  <p class="small muted">These tests contact www.microsoft.com over IPv4. Compare tests each adapter separately. Only compare on a trusted network without a VPN. Watch follows Windows routing and checks every few seconds. Neither test changes your connection.</p>
+  <div class="small" id="path-results" role="status"></div>
+  <div class="small muted" id="path-summary" role="status"></div>
+  <div class="small" id="path-history"></div>
+  <div class="toolrow"><button class="btn sm" id="route-check">Check Wi-Fi and Ethernet failover</button><span id="route-status" class="small muted"></span></div>
+  <div id="adapter-list" class="small muted"></div>
+  <div class="small muted" id="route-note"></div>
+  <div id="net-samples" aria-live="polite"></div>
+</div>
+      <div class="card" id="tp-card"><div class="card-head"><h2>Temperatures</h2><span class="sub" id="tp-sub"></span><div class="spacer"></div>
+        <div class="seg" id="tp-span"><button data-v="1">1 h</button><button data-v="24">24 h</button><button data-v="168">7 days</button></div></div>
+        <div id="tp-body"><div class="muted small">Reading…</div></div></div>
+      <div class="card" id="nu-card"><div class="card-head"><h2>Network use by app</h2><span class="sub" id="nu-sub"></span><div class="spacer"></div>
+        <div class="seg" id="nu-span"><button data-v="today">Today</button><button data-v="7d">7 days</button><button data-v="30d">30 days</button></div></div>
+        <div id="nu-body"><div class="muted small">Asking Windows…</div></div></div>
+      <div class="card" id="ev-card"><div class="card-head"><h2>Windows events</h2><span class="sub" id="ev-sub"></span><div class="spacer"></div>
+        <label class="chk" data-tip="Notes Windows writes all the time that need nothing from you."><input type="checkbox" id="ev-harmless"> Show harmless</label>
+        <div class="seg" id="ev-span"><button data-v="24h">24 h</button><button data-v="7d">7 days</button><button data-v="30d">30 days</button></div>
+        <button class="btn sm ghost" id="ev-open" data-tip="Windows' own Event Viewer, with every detail"><svg class="i"><use href="#external"/></svg>Event Viewer</button></div>
+        <div id="ev-body"><div class="muted small">Reading Windows' event log…</div></div></div>
+      <div class="card" id="ia-card"><div class="card-head"><h2>Installed apps</h2><span class="sub" id="ia-sub"></span><div class="spacer"></div>
+        <input class="field" id="ia-find" placeholder="Search apps" style="width:170px">
+        <div class="seg" id="ia-sort"><button data-v="size">Size</button><button data-v="name">Name</button><button data-v="date">Newest</button></div></div>
+        <div id="ia-body"><div class="muted small">Reading…</div></div></div>
+      <div class="card" id="du-card"><div class="card-head"><h2>Duplicate files</h2><span class="sub" id="du-sub"></span><div class="spacer"></div>
+        <div class="seg" id="du-drives"></div><button class="btn sm ghost" id="du-pick"><svg class="i"><use href="#folder"/></svg>Folder…</button>
+        <select class="field" id="du-min" style="width:auto;height:30px"><option value="1">1 MB and up</option><option value="10">10 MB and up</option><option value="100">100 MB and up</option></select>
+        <button class="btn sm" id="du-go"><svg class="i"><use href="#search"/></svg>Find</button></div>
+        <div id="du-body"></div></div>
+    </div></div>
+
+    <div class="view" id="v-settings"><div class="stack">
+      <div class="card">
+        <div class="setting"><div class="txt"><div>Heartbeat</div><div id="pulse-hint">Animate the status indicator while Lanes is running.</div></div><label class="switch"><input type="checkbox" aria-label="Heartbeat" id="pulse-enabled" checked><span></span></label></div>
+        <div class="setting"><div class="txt"><div>Start with Windows</div><div>Lanes waits by the clock, ready for your next game.</div></div><label class="switch"><input type="checkbox" id="s-boot"><span></span></label></div>
+        <div class="setting"><div class="txt"><div>Boost the app in front</div><div>The window you're using gets above-normal CPU priority, in any mode.</div></div><label class="switch"><input type="checkbox" id="s-focus"><span></span></label></div>
+        <div class="setting"><div class="txt"><div>Admin tweaks</div><div>Lets modes pause Windows Update, clear cached memory and measure frame rate. Windows asks you once; Lanes can then do only those things as admin.</div></div>
+          <span class="pill" id="s-admin-pill"></span><button class="btn sm" id="s-admin"></button></div>
+      </div>
+      <div class="card"><div class="card-head"><h2>Network during games</h2><span class="sub">Pauses sync and torrent apps, caps other apps' uploads</span>
+          <div class="spacer"></div><span class="pill" id="n-admin"></span></div>
+        <div class="setting"><div class="txt"><div>Gaming</div><div>While a game runs</div></div><label class="switch"><input type="checkbox" data-net="Gaming"><span></span></label></div>
+        <div class="setting"><div class="txt"><div>Streaming</div><div>While OBS or Streamlabs runs the mode</div></div><label class="switch"><input type="checkbox" data-net="Streaming"><span></span></label></div>
+        <div class="setting"><div class="txt"><div>Upload cap per app</div><div>Windows can cap what a PC sends, not what it receives. Launchers' own "no downloads while playing" setting covers their downloads.</div></div>
+          <label class="lbl" style="flex-direction:row;align-items:center;gap:6px"><input class="field num" id="n-mbps" type="number" min="0.1" step="0.5" style="width:80px">Mbps</label></div>
+        <label class="lbl" style="margin-top:8px">Paused while on<input class="field" id="n-pause"></label>
+        <label class="lbl" style="margin-top:8px">Uploads capped<input class="field" id="n-cap"></label>
+      </div>
+      <div class="card"><div class="card-head"><h2>Startup apps</h2><span class="sub" id="su-facts"></span></div>
+        <table id="su"><thead><tr><th>App</th><th style="width:170px">For</th><th style="width:70px"></th></tr></thead><tbody></tbody></table></div>
+      <div class="card"><div class="card-head"><h2>Drivers and updates</h2><span class="sub" id="dr-checked"></span><div class="spacer"></div>
+          <button class="btn sm" id="dr-check">Check now</button></div>
+        <div id="dr-body" class="muted small">Checking…</div>
+        <div id="ck-body"></div></div>
+      <div class="card"><div class="card-head"><h2>Backup</h2><span class="sub">Modes, mouse curves, vibrance, settings and history in one file</span><div class="spacer"></div>
+          <button class="btn sm ghost" id="bk-in">Restore…</button><button class="btn sm" id="bk-out"><svg class="i"><use href="#download"/></svg>Save backup…</button></div></div>
+      <div class="card">
+        <div class="card-head"><h2>Updates</h2><span class="sub" id="s-ver"></span><div class="spacer"></div>
+          <button class="btn sm ghost" id="s-releases"><svg class="i"><use href="#ext"/></svg>Releases</button>
+          <button class="btn sm" id="s-check">Check now</button></div>
+        <div id="s-upd" class="muted small">Lanes checks GitHub for new versions every few hours. It never updates mid-game: you press Update.</div>
+      </div>
+      <div class="card"><div class="card-head"><h2>Help</h2><span class="sub">Nothing is sent without you</span><div class="spacer"></div>
+          <button class="btn sm ghost" id="h-guide">Show the guide</button><button class="btn sm" id="h-report">Report a problem…</button></div>
+        <div class="muted small">A report opens a GitHub issue in your browser with Lanes' version, your Windows and hardware, and the last errors filled in. Your name, PC name and folders are taken out, and you see everything before you post it.</div></div>
+      <div class="card"><div class="card-head"><h2>Hotkeys</h2><span class="sub">Work anywhere, even in a game</span></div>
+        <table id="shortcut-keys"><tbody>
+          <tr><td style="width:180px"><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>G</kbd></td><td>Gaming on / off</td></tr>
+          <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>F</kbd></td><td>Focus on / off</td></tr>
+          <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>O</kbd></td><td>Any mode off</td></tr>
+          <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>L</kbd></td><td>Show Lanes</td></tr>
+        </tbody></table></div>
+      <div class="card">
+        <div class="card-head"><h2>Custom shortcuts</h2><span class="sub">Run up to six Lanes actions in order</span></div>
+        <div class="toolrow"><select class="field" id="key-slot" aria-label="Shortcut"></select><span id="key-status" class="small muted" role="status"></span></div>
+        <div class="toolrow" id="key-steps"></div>
+        <div class="toolrow"><button class="btn sm primary" id="key-save">Save shortcut</button><button class="link" id="key-clear">Remove</button></div>
+        <p class="small muted">Select a mouse button for Lanes or File Explorer. Explorer mappings replace Back or Forward on all mice while pointing inside the active Explorer window. Remove the shortcut to restore navigation. For global shortcuts, select F13–F24 or Ctrl + Shift + F1–F8 and use a button that sends that key combination. Lanes never sends keystrokes into games.</p>
+      </div>
+    </div></div>
+  </div>
+</div>
+<dialog id="quick" class="modal" aria-labelledby="quick-title">
+  <div class="card-head"><h2 id="quick-title">Quick controls</h2><div class="spacer"></div>
+    <button class="btn sm" id="q-refresh">Refresh</button><button class="btn sm" id="q-close">Done</button>
+  </div>
+  <div id="q-info" role="status" aria-live="polite"></div>
+  <div class="q-grid">
+    <section>
+      <div class="card-head"><h3>Wi-Fi</h3><div class="spacer"></div><button class="btn sm" disabled id="q-wifi">Checking…</button></div>
+      <div class="toolrow"><select aria-label="Saved Wi-Fi profiles" class="field" id="q-net"></select><button class="btn sm" id="q-connect" disabled>Connect</button></div>
+      <div class="toolrow"><button class="link" data-system="networks">Available networks</button><button class="link" data-system="known">Manage saved</button><button class="link" data-system="wifi">Settings</button></div>
+    </section>
+    <section>
+      <div class="card-head"><h3>Bluetooth</h3><div class="spacer"></div><button class="btn sm" disabled id="q-bluetooth">Checking…</button></div>
+      <div id="q-paired" class="small"></div>
+      <details><summary>Classic Bluetooth audio</summary>
+        <p class="small muted">Auto reconnect retries while Lanes is open. It stops after five failures, when you remove a pairing here or when you turn Bluetooth off here.</p>
+        <button class="btn sm" id="q-classic-read">Check audio devices</button>
+        <div id="q-classic-list" class="small" role="status"></div>
+      </details>
+      <div class="toolrow"><button class="btn sm" data-system="pair">Add device</button><button class="link" data-system="bluetooth">Bluetooth settings</button></div>
+    </section>
+  </div>
+  <section>
+    <div class="card-head"><h3>Sound</h3><div class="spacer"></div><button class="link" data-system="mixer">App mixer</button><button class="link" data-system="sound">Settings</button></div>
+    <div id="q-audio" hidden>
+      <div class="q-grid">
+        <label class="lbl">Headphones or speakers<select class="field" id="q-out"></select></label>
+        <label class="lbl">Microphone<select class="field" id="q-in"></select></label>
+      </div>
+      <div class="toolrow"><label><input type="checkbox" id="q-calls"> Also use for calls</label><button class="btn sm primary" id="q-switch">Apply now</button><button class="btn sm" id="q-undo">Undo last change</button></div>
+      <div class="q-grid">
+        <div class="toolrow"><button class="btn sm" id="q-mute">Mute</button><input type="range" min="0" max="100" id="q-volume" aria-label="Current playback volume"><output id="q-v"></output></div>
+        <div class="toolrow"><button class="btn sm" id="q-micmute">Mute mic</button><input type="range" min="0" max="100" id="q-gain" aria-label="Current microphone level"><output id="q-g"></output></div>
+      </div>
+    </div>
+    <div class="toolrow"><button class="link" data-system="speakers">Speaker effects and spatial sound</button><button class="link" data-system="microphones">Microphone effects</button></div>
+    <p class="small muted">Select a device and open Properties for EQ, noise suppression or spatial options provided by its driver.</p>
+    <div class="toolrow"><button class="link" id="q-drivers">Show audio drivers</button><button class="link" data-system="manager">Device Manager</button><button class="link" data-system="optional">Driver updates</button></div>
+    <div id="q-driver-list" class="small"></div>
+    <details><summary>App volume mixer</summary>
+      <div class="toolrow"><button class="btn sm" id="q-mix-read">Refresh playing apps</button></div>
+      <div class="small" id="q-mix-list" role="status"></div>
+    </details>
+  </section>
+  <div class="q-grid">
+    <section>
+      <div class="card-head"><h3>Brightness</h3><div class="spacer"></div><button class="link" data-system="display">Display settings</button></div>
+      <div id="q-screens" class="small muted">Checking displays…</div>
+    </section>
+    <section>
+      <h3>Media</h3>
+      <div id="q-track" class="small muted">Looking for a player…</div>
+      <div class="toolrow" id="q-playback"></div>
+    </section>
+  </div>
+  <section>
+    <div class="card-head"><h3>Keep awake</h3><span class="sub" id="q-awake-note" role="status"></span></div>
+    <div class="toolrow"><select class="field" id="q-awake-time" aria-label="Stay awake for">
+      <option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option>
+    </select><label><input type="checkbox" id="q-awake-screen"> Keep displays on too</label>
+    <button class="btn sm" id="q-awake-start">Start timer</button><button class="link" id="q-awake-stop" hidden>Stop</button></div>
+    <p class="small muted">Prevents idle sleep during renders and downloads. Stops when the timer ends or Lanes closes. Manual sleep still works.</p>
+  </section>
+  <section id="q-energy" hidden>
+    <div class="card-head"><h3>Energy saver</h3><span class="sub" id="q-bat"></span><div class="spacer"></div><button class="link" data-system="power">Power &amp; battery</button></div>
+    <div id="q-threshold" hidden>
+      <div class="toolrow"><label for="q-percent">On battery, enable at</label><select class="field" id="q-percent"></select><button class="btn sm" id="q-save">Apply</button><button class="btn sm" id="q-revert">Undo</button></div>
+      <div class="small muted">Applies to the active Windows power plan. It does not limit charging.</div>
+    </div>
+  </section>
+  <section id="q-native-v2">
+    <div class="card-head"><h3>Native Windows controls</h3><div class="spacer"></div><button class="link" id="q-native-refresh">Refresh</button></div>
+    <div class="toolrow">
+      <label class="small">Power mode <select class="field" id="q-power-mode" disabled><option value="efficiency">Best power efficiency</option><option value="balanced">Balanced</option><option value="performance">Best performance</option></select></label>
+      <button class="btn sm" id="q-power-apply" disabled>Apply</button>
+      <button class="link" id="q-power-undo" hidden>Undo</button>
+    </div>
+    <div class="toolrow">
+      <label class="small">Refresh rate <select class="field" id="q-hz-select" disabled></select></label>
+      <button class="btn sm" id="q-hz-apply" disabled>Switch Hz</button>
+      <button class="link" id="q-hz-undo" hidden>Undo</button>
+    </div>
+    <div class="toolrow">
+      <button class="btn sm" id="q-theme-toggle" disabled>Reading theme…</button>
+      <button class="link" id="q-theme-undo" hidden>Undo theme</button>
+      <button class="btn sm" id="q-dnd-toggle" disabled>Reading DND…</button>
+    </div>
+    <div class="small muted" id="q-native-status" role="status"></div>
+  </section>
+  <section>
+    <div class="card-head"><h3>Devices and Windows settings</h3><div class="spacer"></div><button class="link" id="q-hardware">List connected devices</button></div>
+    <div id="q-hardware-list" class="small"></div>
+    <div class="toolrow"><button class="btn sm" id="q-autohide" disabled>Reading taskbar…</button></div>
+    <div class="q-links" id="q-links"></div>
+  </section>
+</dialog>
+<dialog class="modal" id="q-confirm"><h3 id="q-title"></h3><p id="q-text"></p><form method="dialog" class="acts"><button class="btn" value="cancel" autofocus>Cancel</button><button class="btn danger" value="ok" id="q-ok">Confirm</button></form></dialog>
+
+<dialog class="modal" id="ai-dialog" aria-labelledby="ai-title">
+  <form id="ai-form">
+    <h3 id="ai-title">New AI session</h3>
+    <p>Choose an app or run a local model.</p>
+    <label class="lbl">App or model runner<select class="field" id="ai-tool"></select></label>
+    <label class="lbl">Program<span class="ai-row"><input class="field" id="ai-exe" placeholder="Browse for the installed app" required><button type="button" class="btn sm" id="ai-browse">Browse…</button></span></label>
+    <label class="lbl" id="ai-model-row"><span id="ai-model-label"></span><span class="ai-row"><input class="field" id="ai-model"><button class="btn sm" type="button" id="ai-file">Browse…</button></span></label>
+    <div id="ai-gguf" hidden>
+      <label class="lbl">Model placement<select class="field" id="ai-placement">
+        <option value="default">Runner default</option><option value="cpu">CPU only</option>
+        <option value="fit">Fit to available GPU memory</option><option value="layers">Limit GPU layers</option>
+      </select></label>
+      <label class="lbl" id="ai-margin-row" hidden>Free memory target per GPU (MiB)<input class="field" id="ai-margin" type="number" min="128" max="65536" value="1024"></label>
+      <label class="lbl" id="ai-layers-row" hidden>Maximum GPU layers<input class="field" id="ai-layers" type="number" min="1" max="1024" value="16"></label>
+      <label class="lbl">Context size in tokens<input class="field" id="ai-context" type="number" min="512" max="1048576" placeholder="Runner default"></label>
+      <p class="small muted">These options require a compatible llama-cli build. The free memory target guides loading and cannot reserve VRAM.</p>
+    </div>
+    <div id="ai-project">
+      <label class="lbl">Project folder (optional)<span class="ai-row"><input class="field" id="ai-folder" placeholder="Use my home folder"><button type="button" class="btn sm" id="ai-dir">Browse…</button></span></label>
+      <label class="ai-row"><input type="checkbox" id="ai-tree"> Create a separate Git worktree</label>
+      <input class="field" id="ai-branch" aria-label="Branch name" placeholder="Branch name (automatic if blank)" hidden>
+    </div>
+    <label class="lbl">RAM estimate in GB (optional)<input id="ai-memory" class="field" type="number" min="0.1" max="1024" step="0.1" placeholder="Automatic · local model size or previous peak"></label>
+    <label class="lbl">GPU to check<select class="field" id="ai-adapter"></select></label>
+    <label class="lbl">Minimum free VRAM in GB (optional)<input id="ai-video" class="field" type="number" min="0.1" max="1024" step="0.1" placeholder="No GPU requirement"></label>
+    <div id="ai-gpu-info" class="small muted"></div>
+    <label class="ai-row"><input type="checkbox" id="ai-heavy"> Heavy job · wait during games</label>
+    <div class="small muted" id="ai-help"></div>
+    <div role="alert" id="ai-error"></div>
+    <div class="acts"><button class="btn" type="button" id="ai-cancel">Cancel</button><button class="btn primary" id="ai-submit">Queue session</button></div>
+  </form>
+</dialog>
+<dialog id="inspector" aria-labelledby="inspector-title">
+  <div class="card-head"><h2 id="inspector-title"></h2><div class="spacer"></div><button class="btn sm" id="inspector-close" autofocus>Done</button></div>
+  <div id="inspector-body"></div>
+</dialog>
+<div id="toasts"></div>
+<script src="power.js"></script>
+<script src="studio.js"></script>
+<script src="dashboard.js"></script>
+<script src="app.js"></script>
+<script src="controls_v2.js"></script>
+</body>
+</html>

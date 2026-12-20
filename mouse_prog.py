@@ -1,0 +1,287 @@
+"""1.42 Mouse & keyboard programming: HID++ 2.0 onboard writes, button remapping, macros and per-mode RGB.
+
+Safety guarantees:
+- Onboard flash writes ALWAYS verify CRC-16-CCITT, save an immutable backup first, and verify byte-for-byte readback.
+- Primary Left/Right mouse clicks (CID 0x0050 / 0x0051) can never be unmapped.
+- Macro execution never injects into protected / anti-cheat games.
+"""
+import struct, threading, time
+from pathlib import Path
+import input_panel as panel, mousedpi as hid, lanes, store, device_sessions
+
+_LOCK = threading.RLock()
+
+F_ONBOARD = 0x8100
+F_REMAP = 0x1B04
+PROTECTED_CIDS = frozenset({0x0050, 0x0051})  # Left Click, Right Click
+REPORT_RATES = {1000: 1, 500: 2, 250: 4, 125: 8}
+KNOWN_CIDS = {
+    0x0050: "Left Click",
+    0x0051: "Right Click",
+    0x0052: "Middle Click",
+    0x0053: "Back",
+    0x0056: "Forward",
+    0x00C3: "Gesture / Action",
+    0x00D7: "DPI Switch",
+    0x00FD: "DPI Cycle",
+}
+
+
+def crc16_ccitt(data):
+    """Logitech HID++ 0x8100 CRC-16-CCITT (poly 0x1021, init 0xFFFF)."""
+    crc = 0xFFFF
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if (crc & 0x8000) else (crc << 1) & 0xFFFF
+    return crc
+
+
+def verify_profile_crc(sector_bytes):
+    if not isinstance(sector_bytes, (bytes, bytearray)) or len(sector_bytes) != 255:
+        return False
+    want = int.from_bytes(sector_bytes[253:255], "big")
+    return crc16_ccitt(sector_bytes[:253]) == want
+
+
+def read_slot_sector(mouse, idx, slot):
+    """Read all 255 bytes of an onboard memory profile sector (16 bytes per HID++ read)."""
+    buf = bytearray()
+    for offset in range(0, 256, 16):
+        chunk = panel.packet(mouse, idx, 5, struct.pack(">HH", slot, offset))
+        buf.extend(chunk)
+    return bytes(buf[:255])
+
+
+def _write_slot_sector(mouse, idx, slot, payload):
+    if len(payload) != 255 or not verify_profile_crc(payload):
+        raise ValueError("Onboard profile payload failed checksum validation.")
+    # fn6: memoryAddrWrite(sector, offset, length), fn7: memoryWrite(16 bytes), fn8: memoryWriteEnd
+    panel.packet(mouse, idx, 6, struct.pack(">HHH", slot, 0, 255))
+    padded = payload + b"\x00"
+    for offset in range(0, 256, 16):
+        panel.packet(mouse, idx, 7, padded[offset:offset + 16])
+    panel.packet(mouse, idx, 8)
+    readback = read_slot_sector(mouse, idx, slot)
+    if readback != payload:
+        raise RuntimeError("Onboard memory readback did not match written bytes.")
+
+
+def patch_onboard_profile(sector_bytes, *, dpi_steps=None, active_dpi=None, hz=None):
+    """Safely update DPI stages, active stage, and report rate inside a 255-byte format 7/8 profile."""
+    if not verify_profile_crc(sector_bytes):
+        raise ValueError("Existing onboard slot checksum is invalid; refusing to modify.")
+    buf = bytearray(sector_bytes)
+    if hz is not None:
+        if hz not in REPORT_RATES:
+            raise ValueError("Choose a supported onboard polling rate: 125, 250, 500, or 1000 Hz.")
+        buf[0] = REPORT_RATES[hz]
+    if active_dpi is not None:
+        if type(active_dpi) is not int or not 0 <= active_dpi <= 4:
+            raise ValueError("Choose default DPI stage 0 through 4.")
+        buf[1] = active_dpi
+    if dpi_steps is not None:
+        if not isinstance(dpi_steps, list) or not 1 <= len(dpi_steps) <= 5:
+            raise ValueError("Provide 1 to 5 DPI steps.")
+        for i, val in enumerate(dpi_steps):
+            if type(val) is not int or not hid.DPI_MIN <= val <= hid.DPI_MAX:
+                raise ValueError(f"DPI step {i + 1} must be between {hid.DPI_MIN} and {hid.DPI_MAX}.")
+            struct.pack_into("<H", buf, 4 + 2 * i, val)
+    crc = crc16_ccitt(buf[:253])
+    buf[253:255] = crc.to_bytes(2, "big")
+    return bytes(buf)
+
+
+def write_onboard_slot(slot, expected_profile, *, dpi_steps=None, active_dpi=None, hz=None):
+    """Backup-first, CRC-verified onboard profile write with byte-for-byte readback."""
+    with _LOCK, hid._LOCK:
+        mouse = hid._mouse(fresh=True)
+        current = panel.inspect(mouse)
+        if not current or current != expected_profile or slot not in current["enabled"]:
+            raise ValueError("Read onboard profiles again before writing.")
+        idx = current["index"]
+        before = read_slot_sector(mouse, idx, slot)
+        if not verify_profile_crc(before):
+            raise ValueError("Refusing to overwrite an onboard slot whose checksum cannot be verified.")
+        backup_dir = lanes.HOME / "mouse_backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        backup = backup_dir / f"slot-{slot}-{int(time.time())}.bin"
+        backup.write_bytes(before)
+        updated = patch_onboard_profile(before, dpi_steps=dpi_steps, active_dpi=active_dpi, hz=hz)
+        _write_slot_sector(mouse, idx, slot, updated)
+        store.put("onboard_last_backup", dict(slot=slot, device=current["device"], path=str(backup)))
+        return dict(slot=slot, backup=str(backup), verified=True)
+
+
+def restore_onboard_backup(expected_profile):
+    """Restore the last saved onboard profile backup and verify byte-for-byte match."""
+    with _LOCK, hid._LOCK:
+        rec = store.get("onboard_last_backup")
+        if not rec or not Path(rec["path"]).is_file():
+            raise ValueError("No saved onboard backup found.")
+        mouse = hid._mouse(fresh=True)
+        current = panel.inspect(mouse)
+        if not current or current != expected_profile or current["device"] != rec["device"]:
+            raise ValueError("Reconnect the original mouse and refresh profiles before restoring.")
+        raw = Path(rec["path"]).read_bytes()
+        _write_slot_sector(mouse, current["index"], rec["slot"], raw)
+        return dict(slot=rec["slot"], restored=True)
+
+
+def list_remappable_buttons():
+    """Read HID++ 0x1B04 programmable mouse controls and current remappings."""
+    with _LOCK, hid._LOCK:
+        mouse = hid._mouse(fresh=True)
+        if not mouse or not (idx := mouse.index(F_REMAP)):
+            return dict(supported=False, buttons=[], undo=False)
+        count = panel.packet(mouse, idx, 0)[0]
+        if count > 32:
+            return dict(supported=False, buttons=[], undo=False)
+        buttons = []
+        for i in range(count):
+            info = panel.packet(mouse, idx, 1, bytes([i]))
+            cid, tid = struct.unpack_from(">HH", info, 0)
+            flags = info[4]
+            rep = panel.packet(mouse, idx, 2, struct.pack(">H", cid))
+            remap_cid = int.from_bytes(rep[3:5], "big") or cid
+            buttons.append(dict(
+                cid=cid,
+                task_id=tid,
+                label=KNOWN_CIDS.get(cid, f"Button 0x{cid:04X}"),
+                remap=remap_cid,
+                remap_label=KNOWN_CIDS.get(remap_cid, f"Control 0x{remap_cid:04X}"),
+                protected=cid in PROTECTED_CIDS,
+                remappable=bool(flags & 0x10) and cid not in PROTECTED_CIDS,
+            ))
+        saved = store.get("button_remap_undo") or {}
+        return dict(supported=True, buttons=buttons, undo=bool(saved))
+
+
+def remap_button(cid, target_cid=None, undo=False):
+    """Remap a non-primary mouse button via HID++ 0x1B04 fn3 with readback verification and Undo."""
+    with _LOCK, hid._LOCK:
+        mouse = hid._mouse(fresh=True)
+        if not mouse or not (idx := mouse.index(F_REMAP)):
+            raise ValueError("Connected mouse does not expose HID++ button remapping.")
+        if type(cid) is not int or cid in PROTECTED_CIDS:
+            raise ValueError("Left and Right mouse clicks are protected and cannot be remapped.")
+        saved = store.get("button_remap_undo") or {}
+        rep_before = panel.packet(mouse, idx, 2, struct.pack(">H", cid))
+        before_target = int.from_bytes(rep_before[3:5], "big") or cid
+        if undo:
+            rec = saved.get(str(cid))
+            if not rec or rec.get("after") != before_target:
+                raise ValueError("Button mapping changed outside Lanes. Refresh first.")
+            target_cid = rec["before"]
+        if type(target_cid) is not int or not 1 <= target_cid <= 0xFFFF:
+            raise ValueError("Choose a valid target control ID.")
+        # fn3: setCtrlIdReporting(cid[2], flags[1]=0x08 remap valid, remap_cid[2])
+        payload = struct.pack(">HBH", cid, 0x08, 0 if target_cid == cid else target_cid)
+        panel.packet(mouse, idx, 3, payload)
+        rep_after = panel.packet(mouse, idx, 2, struct.pack(">H", cid))
+        actual = int.from_bytes(rep_after[3:5], "big") or cid
+        if actual != target_cid:
+            raise RuntimeError("Mouse did not confirm the button remap.")
+        if undo:
+            saved.pop(str(cid), None)
+        else:
+            saved[str(cid)] = dict(before=before_target, after=target_cid)
+        store.put("button_remap_undo", saved)
+        return dict(cid=cid, remap=actual, undo=not undo)
+
+
+# --- Safe timed multi-step macros (never inject into protected games) -------
+ALLOWED_MACRO_KINDS = ("action", "delay")
+MAX_MACRO_STEPS = 16
+MAX_MACRO_DELAY_MS = 5000
+
+
+def validate_macro(name, steps, allowed_actions):
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40:
+        raise ValueError("Enter a macro name up to 40 characters.")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_MACRO_STEPS:
+        raise ValueError(f"A macro needs 1 to {MAX_MACRO_STEPS} steps.")
+    clean = []
+    for step in steps:
+        if not isinstance(step, dict) or step.get("kind") not in ALLOWED_MACRO_KINDS:
+            raise ValueError("Invalid macro step.")
+        if step["kind"] == "delay":
+            ms = step.get("ms")
+            if type(ms) is not int or not 10 <= ms <= MAX_MACRO_DELAY_MS:
+                raise ValueError(f"Delay must be 10 to {MAX_MACRO_DELAY_MS} ms.")
+            clean.append(dict(kind="delay", ms=ms))
+        else:
+            act = step.get("action")
+            if not isinstance(act, str) or act not in allowed_actions:
+                raise ValueError("Choose a valid Lanes action for each macro step.")
+            clean.append(dict(kind="action", action=act))
+    return name.strip(), clean
+
+
+def macros(name=None, steps=None, delete=False):
+    """Read, save, or delete validated multi-step Lanes macros."""
+    import action_keys
+    with _LOCK:
+        saved = store.get("lanes_macros", {})
+        if name is not None:
+            key = name.strip()
+            if delete:
+                saved.pop(key, None)
+            else:
+                key, clean = validate_macro(key, steps, action_keys.catalog())
+                saved[key] = clean
+            store.put("lanes_macros", saved)
+        return dict(saved)
+
+
+def run_macro(name, runner, *, protected_active=None, sleep_fn=time.sleep):
+    """Execute a saved Lanes macro unless a protected anti-cheat game is active."""
+    if protected_active is None:
+        protected_active = bool(lanes.ON_MODE[0] in ("Gaming", "Baseline"))
+    if protected_active:
+        raise RuntimeError("Macros are paused during Gaming/protected sessions for anti-cheat safety.")
+    saved = store.get("lanes_macros", {})
+    steps = saved.get(name)
+    if not steps:
+        raise ValueError("Macro not found.")
+    executed = []
+    for step in steps:
+        if step["kind"] == "delay":
+            sleep_fn(step["ms"] / 1000.0)
+        else:
+            runner(step["action"])
+            executed.append(step["action"])
+    return executed
+
+
+# --- Per-mode Windows LampArray RGB profiles --------------------------------
+def rgb_profiles(mode=None, device_key=None, color=None):
+    """Save or clear per-mode RGB colors applied through Windows Dynamic Lighting (LampArray)."""
+    import re
+    with _LOCK:
+        saved = store.get("rgb_mode_profiles", {})
+        if mode is not None:
+            if mode not in lanes.profiles() or mode == "Baseline":
+                raise ValueError("Choose an activity other than Baseline.")
+            if color is None:
+                saved.pop(mode, None)
+            else:
+                if not isinstance(device_key, str) or not device_key:
+                    raise ValueError("Select a Dynamic Lighting device.")
+                if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                    raise ValueError("Choose a valid #RRGGBB color.")
+                saved[mode] = dict(key=device_key, color=color.upper())
+            store.put("rgb_mode_profiles", saved)
+        return dict(saved)
+
+
+def apply_mode_rgb(old_mode, new_mode):
+    """Apply saved LampArray RGB color for new_mode and release on exit."""
+    with _LOCK:
+        saved = store.get("rgb_mode_profiles", {})
+        prev = saved.get(old_mode)
+        nxt = saved.get(new_mode)
+        if prev and (not nxt or nxt["key"] != prev["key"]):
+            device_sessions.request(device_sessions.lighting, prev["key"], None)
+        if nxt:
+            device_sessions.request(device_sessions.lighting, nxt["key"], nxt["color"])

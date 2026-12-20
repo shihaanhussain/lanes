@@ -1,0 +1,11 @@
+winrt/windows/networking/connectivity/__init__.py,sha256=qY_juiwIagsvjuhlT6jOfbbaehnhu0Vrx8AoU-TS2SA,1535
+winrt/windows/networking/connectivity/__init__.pyi,sha256=U7SzZoVXh06E7PU1lZnLGc8FA3DFKCAF0AqLdQclR8s,40432
+winrt/windows/networking/connectivity/__pycache__/__init__.cpython-314.pyc,,
+winrt/windows/networking/connectivity/_table.pywinrt,sha256=1nFSJrV2jWrl5of-wbe8V6Lw4yeaCxDS4DijIdJdglc,87280
+winrt/windows/networking/connectivity/py.typed,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0
+winrt_windows_networking_connectivity-4!10.0.28000.3231.dist-info/INSTALLER,sha256=zuuue4knoyJ-UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg,4
+winrt_windows_networking_connectivity-4!10.0.28000.3231.dist-info/METADATA,sha256=StDcXFh3jTU3j4CC9m7YKuGl4nxRILF5vwJTI7aNRrc,2224
+winrt_windows_networking_connectivity-4!10.0.28000.3231.dist-info/RECORD,,
+winrt_windows_networking_connectivity-4!10.0.28000.3231.dist-info/REQUESTED,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0
+winrt_windows_networking_connectivity-4!10.0.28000.3231.dist-info/WHEEL,sha256=2iZrJkDIkeDh0k9SikKMqFuRP-ua6mb4Ir1AsER4BEw,87
+winrt_windows_networking_connectivity-4!10.0.28000.3231.dist-info/licenses/LICENSE,sha256=dyVKOMqPV0fimbzMhqN3zpg6K6Y2OlekwrdfiZTBm8M,1225
