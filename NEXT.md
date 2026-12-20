@@ -6,7 +6,7 @@ Run `build/install_runtime.py` with Python 3.14. It starts and checks the new co
 
 Corrects hardware code in 1.47.0 that passed simulated tests but did not match real hardware.
 
-- Battery charge mode used the wrong Lenovo control codes. It now uses 0x831020F8. Reading is confirmed on the Legion 9 16IRX9. Changing it is not yet tested on hardware.
+- Battery charge mode used the wrong Lenovo control codes. It now uses 0x831020F8. Physical result, 20 December 2026, Legion 9 16IRX9 on AC at 98%: conservation, normal, rapid and Undo were each set and confirmed by firmware readback, then rapid was restored. Not yet observed: charging actually stopping at the conservation limit, and behaviour on battery or after a restart.
 - Onboard mouse memory could not be read on the PRO X3 SUPERSTRIKE, and the write layout was for a different format. Reading now passes the checksum. Writing is limited to format 8 and is not yet tested on hardware.
 - Legion firmware fan curve writing is removed. It had an invented format and no readback. The curve designer is preview only.
 - Restoring a remapped button now maps it to itself. The PRO X3 does not offer this remap feature.
