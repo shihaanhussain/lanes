@@ -236,7 +236,10 @@ def _setup_admin_source():
     sid = _my_sid()
     guard = f"if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne '{sid}') {{ exit 1 }}\n" if sid else ""
     pm_copy = "" if not pm or keep_pm else f"Copy-Item -LiteralPath {q(pm)} -Destination (Join-Path $d 'tools\\PresentMon.exe') -Force\n"
+    err = HOME / "admin_setup_error.txt"
+    err.unlink(missing_ok=True)
     _elevated(f"""{guard}$ErrorActionPreference = 'Stop'
+trap {{ ($_ | Out-String) | Out-File -LiteralPath {q(err)} -Encoding utf8; exit 1 }}
 $d = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Lanes Admin'
 Stop-ScheduledTask -TaskName {q(TASK)} -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d + '\\', 'OrdinalIgnoreCase') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}
@@ -251,7 +254,7 @@ $a = New-ScheduledTaskAction -Execute $py -Argument $arg
 $p = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
 $s = New-ScheduledTaskSettingsSet -Priority 4 -MultipleInstances Parallel -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 12)
 Register-ScheduledTask -TaskName {q(TASK)} -Action $a -Principal $p -Settings $s -Force | Out-Null""")
-    return admin_ready(fresh=True)
+    return admin_ready(fresh=True) and not admin_old()  # the old task alone is not success
 
 
 def _elevated(script):
