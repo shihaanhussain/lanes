@@ -111,6 +111,7 @@ def fake_run(args, **kw):
 ra_dir = WORK / "ra"
 ra_dir.mkdir()
 lanes.ra_dir = lambda: ra_dir
+lanes.driver_state = lambda: "same"  # a stand-in too: this PC may have no mouse driver
 lanes.subprocess.run = fake_run
 procs = [{}]
 lanes._snapshot = lambda family=False: procs[0]
