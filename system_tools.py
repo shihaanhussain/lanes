@@ -10,9 +10,12 @@ _LOCK = threading.Lock()
 
 def ps(script, timeout=25, env=None):
     prefix = "$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new();"
-    r = subprocess.run([str(PS),"-NoProfile","-NonInteractive","-Command",prefix+script],
-                       creationflags=subprocess.CREATE_NO_WINDOW,timeout=timeout,
-                       capture_output=True,encoding="utf8",errors="replace",env=env)
+    try:
+        r = subprocess.run([str(PS),"-NoProfile","-NonInteractive","-Command",prefix+script],
+                           creationflags=subprocess.CREATE_NO_WINDOW,timeout=timeout,
+                           capture_output=True,encoding="utf8",errors="replace",env=env)
+    except subprocess.TimeoutExpired as exc:  # callers handle RuntimeError; a busy PC must not crash them
+        raise RuntimeError("Windows took too long to answer.") from exc
     if r.returncode:
         raise RuntimeError("Windows could not complete the request.")
     return json.loads(r.stdout.strip().lstrip("\ufeff"))

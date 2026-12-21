@@ -72,7 +72,7 @@ def check(current, force=False):
         if rel and not _valid(rel):
             rel = None
         try:
-            HOME.mkdir(exist_ok=True)
+            HOME.mkdir(parents=True, exist_ok=True)
             CACHE.write_text(json.dumps({"t": time.time(), "release": rel}))
         except OSError:
             pass

@@ -1,5 +1,5 @@
 const assert=require("node:assert/strict");
-const src=require("fs").readFileSync(process.argv[2],"utf8");
+const src=require("fs").readFileSync(process.argv[2]||require("path").join(__dirname,"..","web","app.js"),"utf8");
 const code=src.slice(src.indexOf("  let watchId=0"),src.indexOf('  add("#route-check"'));
 const elements=new Map();
 const $=key=>{

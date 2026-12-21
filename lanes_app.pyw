@@ -999,7 +999,7 @@ class Api(controls.Controls):
         return tweaks.admin_ready(fresh=True)
 
     def set_theme(self, theme):
-        lanes.HOME.mkdir(exist_ok=True)
+        lanes.HOME.mkdir(parents=True, exist_ok=True)
         lanes.save(UI_PREFS, {**lanes.load(UI_PREFS, {}), "theme": theme})
         return theme
 
@@ -2013,7 +2013,7 @@ def main():
     for t in (hotkey_thread, tray_thread, action_thread, update_thread, pomo_thread, heat_thread, tidy_install,
               screen_thread):
         threading.Thread(target=t, daemon=True).start()
-    lanes.HOME.mkdir(exist_ok=True)
+    lanes.HOME.mkdir(parents=True, exist_ok=True)
     webview.start(storage_path=str(lanes.HOME / "webview"), private_mode=False, debug="--debug" in sys.argv,
                   http_port=page_port(42011 if "--selftest" in sys.argv else 42001),
                   icon=str(ICON) if ICON.exists() else None)  # else Windows shows pythonw.exe's Python icon

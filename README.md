@@ -29,7 +29,7 @@ Download from [GitHub Releases](https://github.com/shihaanhussain/lanes/releases
 ## Testing
 
 ```powershell
-# Run all 34 isolated Python source test suites
+# Run the 35 isolated Python source test suites (add --all for 17 more that read this PC)
 python -B tests/run_checks.py
 
 # Run JS syntax checks and network watcher unit tests

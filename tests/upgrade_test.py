@@ -70,7 +70,7 @@ class Upgrade(unittest.TestCase):
             shutil.copy2(Path(os.environ["SystemRoot"])/"System32"/"ping.exe",dest)
             old=s.digest(dest)
             source.write_bytes(b"verified replacement")
-            proc=subprocess.Popen([str(dest),"-n","4","127.0.0.1"],stdout=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+            proc=subprocess.Popen([str(dest),"-n","60","127.0.0.1"],stdout=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
             try:
                 with patch.object(s,"register") as register:
                     with self.assertRaisesRegex(OSError,"still running"):
@@ -79,6 +79,7 @@ class Upgrade(unittest.TestCase):
                 self.assertEqual(s.digest(dest),old)
                 self.assertIsNone(proc.poll())
             finally:
+                proc.terminate()  # the test's own stand-in process
                 proc.wait(timeout=7)
             with patch.object(s,"register") as register:
                 s.commit({dest:source},[],None,"test",{})

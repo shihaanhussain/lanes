@@ -205,7 +205,7 @@ def log(msg):
         return
     _LOGGED[:] = [msg, now]
     try:
-        HOME.mkdir(exist_ok=True)
+        HOME.mkdir(parents=True, exist_ok=True)
         if ENGINE_LOG.exists() and ENGINE_LOG.stat().st_size > 200_000:
             ENGINE_LOG.write_text(ENGINE_LOG.read_text(encoding="utf-8", errors="replace")[-100_000:], encoding="utf-8")
         with open(ENGINE_LOG, "a", encoding="utf-8") as f:
@@ -231,7 +231,7 @@ def migrate(data):
 
 def edit_profiles_file():
     """Edit modes: write the modes to profiles.json for a text editor; saving it brings the edit back in."""
-    HOME.mkdir(exist_ok=True)
+    HOME.mkdir(parents=True, exist_ok=True)
     PROFILES.write_text(json.dumps(profiles(), indent=1))
     return PROFILES
 
@@ -451,7 +451,7 @@ def vib_cfg():
         except (OSError, IndexError):
             now = 0
         cfg = {"enabled": False, "windows": now, "apps": {"valorant-win64-shipping.exe": 63}}  # start from whatever the PC uses today
-        HOME.mkdir(exist_ok=True)
+        HOME.mkdir(parents=True, exist_ok=True)
         save(VIBRANCE, cfg)
     if cfg.get("screens") not in ("all", "game", "main"):
         cfg["screens"] = "all"  # which screens get a game's level
@@ -2101,7 +2101,7 @@ def spawn_watcher():
 
 
 def daemon():
-    HOME.mkdir(exist_ok=True)
+    HOME.mkdir(parents=True, exist_ok=True)
     QUEUE.mkdir(exist_ok=True)
     old = load(STATE, {})
     if not isinstance(old, dict):

@@ -24,7 +24,7 @@ MAKERS = (  # (pattern in SystemManufacturer, the name people know)
     (r"huawei", "Huawei"), (r"xiaomi", "Xiaomi"), (r"medion", "Medion"), (r"clevo", "Clevo"), (r"tongfang", "Tongfang"),
     (r"asrock", "ASRock"), (r"system76", "System76"))
 # Placeholder text some makers leave in the firmware: never shown as a model
-FILLER = re.compile(r"^(to be filled|default string|system product name|system version|not applicable|none|o\.e\.m\.|"
+FILLER = re.compile(r"^(to be filled.*|default string|system product name|system version|not applicable|none|o\.e\.m\.|"
                     r"oem|x\.x|0+|\s*)$", re.I)
 
 # USB maker ids of add-on devices people install maker apps for. Built-in parts (laptop keyboards, touchpads) are

@@ -674,7 +674,7 @@ def fps_stop(wait=6):
     s = read()
     if s is None:  # never started (no admin tweaks): nothing to wait for
         return None
-    HOME.mkdir(exist_ok=True)
+    HOME.mkdir(parents=True, exist_ok=True)
     FPS_STOP.write_text("stop")
     end = time.time() + wait
     while time.time() < end and not (s and s.get("done")):  # the helper's last write says done
