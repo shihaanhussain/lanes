@@ -74,6 +74,10 @@ _saved, _calls = (tweaks.admin_ready, tweaks.admin_old, tweaks._run), []
 tweaks.admin_ready, tweaks.admin_old, tweaks._run = (lambda fresh=False: True), (lambda: True), (lambda *a, **k: _calls.append(a))
 try:
     check("an old helper is never started from source", tweaks.admin("purge", wait=0) is None and not _calls)
+    tweaks.admin_old = lambda: False
+    _t = time.time()
+    check("a separate data folder never waits on the helper",
+          tweaks.admin("purge", wait=30) is None and not _calls and time.time() - _t < 1)
 finally:
     tweaks.admin_ready, tweaks.admin_old, tweaks._run = _saved
 

@@ -337,6 +337,8 @@ def admin(cmd, wait=15, _cancel=False, **args):
         return None
     if not getattr(sys, "frozen", False) and admin_old():
         return None  # an old helper from source is a packaged exe Smart App Control blocks: wait for Update
+    if HOME.resolve() != (Path.home() / ".lanes").resolve():
+        return None  # the helper reads requests only from ~/.lanes: a test's own folder would wait for nothing
     ADMIN_Q.mkdir(parents=True, exist_ok=True)
     stamp = time.time()
     f = ADMIN_Q / f"{stamp:.6f}.json"

@@ -25,7 +25,7 @@ import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, check
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.49.0"
+VERSION = "1.49.1"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"

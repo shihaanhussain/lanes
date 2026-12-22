@@ -2,6 +2,12 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.49.1
+
+- The self-test hung after 1.48.0 moved firmware reads to the admin helper: it runs with its own data folder, which the helper never reads, so each read waited 45 seconds. Lanes now skips the helper whenever its data folder is not ~/.lanes.
+- Physical, 22 December 2026: graphics switch. Discrete-only (only the RTX 4090 visible) was set to Hybrid; Lanes reported it pending. After a restart, Intel UHD Graphics appeared beside the RTX 4090, the firmware reported Hybrid, and Lanes recorded the switch as applied. Undo back to discrete-only, which needs one more restart, is still to do.
+- The window and taskbar show Lanes' icon instead of Python's (checked on the open window).
+
 # Lanes 1.49.0
 
 New, 22 December 2026:
