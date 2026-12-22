@@ -25,7 +25,7 @@ import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, check
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.48.0"
+VERSION = "1.49.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -1337,10 +1337,14 @@ class Api(controls.Controls):
         return self._update
 
     def install_update(self):
-        if not getattr(sys, "frozen", False):
-            return "Updates install into Lanes.exe; this is running from source."
         if not self._update:
             return "No update found."
+        if not getattr(sys, "frozen", False):
+            page = str(self._update.get("page") or "")
+            if not page.startswith(f"https://github.com/{updater.REPO}/releases/"):
+                return "Updates install into Lanes.exe; this is running from source."
+            os.startfile(page)
+            return "The download page is open. Get the win64 zip, quit Lanes, then run Install Lanes from the zip."
         try:
             self._update_msg = "Downloading…"
             new = Path(sys.executable).with_name("Lanes.new.exe")

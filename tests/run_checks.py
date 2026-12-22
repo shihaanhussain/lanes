@@ -3,10 +3,11 @@ import os, sys, tempfile, subprocess
 from pathlib import Path
 
 src = Path(__file__).resolve().parents[1]
-tests = ["activity_mouse","upgrade","paths","explorer","validation","sessions","driver_tray","firmware_audio","rules","integration","desktop","power","hardware","portable","devices","local","media","modes","machine","universal","controls","quick","security","mousedpi","mousecurve","monitors","modelook","now","hardware_controls","mouse_prog","audio_dsp","gpu_vendors","native_cleanup","ai_manager","spectrum"]
+tests = ["activity_mouse","upgrade","paths","explorer","validation","sessions","driver_tray","firmware_audio","rules","integration","desktop","power","hardware","portable","devices","local","media","modes","machine","universal","controls","quick","security","mousedpi","mousecurve","monitors","modelook","now","hardware_controls","mouse_prog","audio_dsp","gpu_vendors","native_cleanup","ai_manager","spectrum","installer"]
 # Older stand-in suites that read this PC (battery report, event log, installed apps): local runs only.
 if "--all" in sys.argv:
     tests+=["apps","battery","clean","disks","fps","hogs","panel","pc","pctab","rawaccel_built_in","recover","results","storage","taskman","taskman2","vibease","vibrance"]
+tests=[a for a in sys.argv[1:] if not a.startswith("-")] or tests  # names given: only those
 failed=[]
 for name in tests:
     with tempfile.TemporaryDirectory(prefix="lanes-suite-",ignore_cleanup_errors=True) as tmp:

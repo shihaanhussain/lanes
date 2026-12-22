@@ -2,7 +2,7 @@
 
 A Windows 11 desktop & laptop control hub that tunes your PC only while you need it — gaming, coding, rendering, streaming, or local AI — and restores every setting cleanly when you stop.
 
-## Highlights (`v1.48.0` development source)
+## Highlights (`v1.49.0` development source)
 
 - **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.
 - **Anti-Cheat Safe by Design**: Zero game injection, zero custom kernel drivers, never modifies Vanguard, FACEIT, EAC, or BattlEye. Crash watcher restores every paused process, power setting, mouse/audio profile, and desktop GPU fan target automatically.
@@ -14,7 +14,12 @@ A Windows 11 desktop & laptop control hub that tunes your PC only while you need
 
 ## Install & Run
 
-### Option 1 — Signed Python Runtime Install (Recommended on Windows 11 with Smart App Control)
+### Option 1 — Download with Python included (no setup needed)
+From `v1.49.0`, each release carries `Lanes-<version>-win64.zip`. Extract it and double-click **Install Lanes**. It installs for your account only, needs no administrator and no Python. Lanes starts through the signed `pythonw.exe` in its own folder, so Smart App Control stays on. The small install script itself is not signed yet, so Windows may ask before running it or, with Smart App Control on, refuse it; use Option 2 then.
+
+Build it yourself with `python -B build/make_bundle.py`.
+
+### Option 2 — Signed Python Runtime Install (from source)
 Windows 11 Smart App Control blocks unsigned standalone `.exe` builds. Launching Lanes through the official Python Software Foundation–signed `pythonw.exe` keeps Smart App Control fully enabled with zero blocks:
 
 ```powershell
@@ -23,13 +28,13 @@ python -m pip install -r build/requirements.txt
 python -B build/install_runtime.py
 ```
 
-### Option 2 — Latest Published Release (`v1.40.0`)
+### Option 3 — Latest Published Release (`v1.40.0`)
 Download from [GitHub Releases](https://github.com/shihaanhussain/lanes/releases/latest). Free trusted CA signing via [SignPath Foundation](https://signpath.org) is wired in [`.github/workflows/build-and-sign.yml`](.github/workflows/build-and-sign.yml) for signed `2.0` binary releases.
 
 ## Testing
 
 ```powershell
-# Run the 35 isolated Python source test suites (add --all for 17 more that read this PC)
+# Run the 36 isolated Python source test suites (add --all for 17 more that read this PC)
 python -B tests/run_checks.py
 
 # Run JS syntax checks and network watcher unit tests

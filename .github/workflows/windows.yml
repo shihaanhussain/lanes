@@ -25,3 +25,7 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}\audio_vendor
         run: python -m PyInstaller --noconfirm --distpath build/dist --workpath build/obj build/Lanes.spec
+      - name: Build the download that brings its own Python, then install, start and remove it
+        run: |
+          python -B build/make_bundle.py bundle
+          python -B tests/bundle_trial.py (Get-ChildItem bundle\*.zip).FullName

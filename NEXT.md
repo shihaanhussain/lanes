@@ -2,6 +2,17 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.49.0
+
+New, 22 December 2026:
+- `build/make_bundle.py` makes `Lanes-<version>-win64.zip` with its own copy of the signed Python and only the packages Lanes needs (about 26 MB). `tests/bundle_trial.py` installs it twice, starts it, runs the window self-test and removes it, in a temporary folder with a disposable registry key and no other Python on PATH. GitHub's checks now build and trial it too.
+- The installer refreshes an outdated admin helper with one Windows prompt, and the uninstaller removes the helper. Both are tested with stand-ins only: the real prompt has not been answered yet.
+- Copies installed with Python now hear about new releases that carry the zip; Update opens the release page. Lanes.exe copies (1.40.0 and older) ignore a release that has no Lanes.exe, so they need to be told another way.
+- Standard Windows accounts still cannot use admin tweaks. This is on purpose: the elevated task would belong to another person's account, and letting a standard account drive it would get round that PC's administrator.
+- AW3225QF: the monitor answers every DDC/CI request with an invalid reply (0xC0262589), brightness reads included. Lanes is not at fault. Try DDC/CI in the monitor's own menu.
+
+Still open: a double-click install on a separate PC, and signing. Smart App Control may refuse the unsigned Install Lanes script from a download; it was not testable here because Smart App Control is off on this desktop.
+
 # Lanes 1.48.0
 
 Physical results are kept apart from simulated ones. Hardware: Legion 9 16IRX9, PRO X3 SUPERSTRIKE.

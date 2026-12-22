@@ -65,7 +65,11 @@ def check(current, force=False):
             ERROR[0] = "offline"
             return None
         assets = {a["name"]: a for a in r.get("assets", [])}
-        exe, sha = assets.get("Lanes.exe"), assets.get("Lanes.exe.sha256")
+        name = "Lanes.exe"
+        if not getattr(sys, "frozen", False):  # installed with Python: that download is a zip, opened by the user
+            pack = f"Lanes-{r.get('tag_name', '').lstrip('vV')}-win64.zip"
+            name = pack if pack in assets else name
+        exe, sha = assets.get(name), assets.get(name + ".sha256")
         rel = {"version": r.get("tag_name", "").lstrip("vV"), "notes": (r.get("body") or "").strip(),
                "page": r.get("html_url"), "url": exe and exe["browser_download_url"],
                "size": exe and exe["size"], "sha_url": sha and sha["browser_download_url"]} if exe and sha else None
