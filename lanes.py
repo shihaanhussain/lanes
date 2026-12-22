@@ -2396,7 +2396,7 @@ def claude(repo, branch=None, extra=()):
     repo = Path(repo).resolve()
     branch = branch or time.strftime("lanes-%m%d-%H%M%S")
     wt = repo.parent / f"{repo.name}.lanes" / branch
-    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", branch, str(wt)], check=True)
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", branch, str(wt)], check=True, timeout=120)
     submit(["claude", *extra], cwd=wt, kind="claude")
 
 

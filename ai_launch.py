@@ -113,8 +113,11 @@ def queue(data):
             target = cwd.parent / (cwd.name + ".lanes") / branch
             if not target.resolve().is_relative_to((cwd.parent / (cwd.name + ".lanes")).resolve()):
                 raise ValueError("Invalid worktree location.")
-            subprocess.run([git, "-C", str(cwd), "worktree", "add", "-b", branch, str(target)],
-                           check=True, creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL)
+            try:
+                subprocess.run([git, "-C", str(cwd), "worktree", "add", "-b", branch, str(target)], timeout=120,
+                               check=True, creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL)
+            except subprocess.TimeoutExpired as exc:
+                raise ValueError("Git took too long to make the worktree.") from exc
             cwd = target
         if mode == "editor" and folder:
             cmd.append(".")

@@ -52,7 +52,10 @@ def make_shortcut(lnk, args="", target=None):
     ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{q(lnk)}');"
           f"$s.TargetPath='{q(target)}';$s.Arguments='{q(me)}{q(args)}';$s.WorkingDirectory='{q(target.parent)}';"
           f"$s.IconLocation='{q(icon)}';$s.Save()")
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True, creationflags=NOWIN)
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True, creationflags=NOWIN, timeout=60)
+    except subprocess.TimeoutExpired as exc:  # callers handle CalledProcessError; a stuck PowerShell must not hang them
+        raise subprocess.CalledProcessError(1, exc.cmd) from exc
 
 
 def msgbox(text, yesno=False):
