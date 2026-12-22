@@ -19,6 +19,14 @@ New, simulated only (35 source suites, 111 installed self-test checks):
 
 Still to test with the owner present: graphics switch and restart, fan speed following the levels, mouse live DPI after a save, sound (Equalizer APO is not installed), Bluetooth (Intel adapter present), a protected game. Then other PCs, other brands, AMD and Intel graphics.
 
+Physical, 21 December 2026, second PC (read only, nothing changed): ASUS ROG STRIX B550-F GAMING tower, Ryzen 9 5900X, RTX 3070, one DisplayPort monitor, Ethernet only, no battery, no Bluetooth or Wi-Fi adapter.
+- Detection against Windows (CIM, PnP, Get-NetAdapter): Windows build, memory, maker, board, CPU, graphics card, desktop chassis, no battery, one display, two outputs and one microphone, one wired adapter at 1 Gbps all matched. The firmware placeholder model "System Product Name" is hidden. Radios and Bluetooth correctly read as not present.
+- Graphics against nvidia-smi, four samples taken at the same moments: power within 0.4 W on three samples and 6 W apart on one taken mid-change, temperature within 1 °C, load equal, memory in use within 0.02 GB, both fans 0 RPM with a 0 % target. Driver 32.0.16.2147 is the same driver nvidia-smi names 621.47. AMD and Intel read "not installed".
+- Peripherals listed: Wooting 80HE, Logitech PRO X 2 LIGHTSPEED, LAMZU Maya X 8K dongle, Logitech receiver, ASUS AURA controller, NZXT device. Logitech DPI 1600 and 1000 Hz polling were read; nothing was written.
+- Orphan service scan and orphan task scan both returned nothing, so no protected component was listed. Legion thermal controls correctly read as unsupported.
+- Gaps seen here: no CPU temperature, motherboard fan speed or motherboard temperature is exposed (ACPI thermal zones are empty and HWiNFO is not running), so those cannot be compared with the maker's readings on this board. The AW3225QF does not answer DDC/CI, so brightness control is not offered. The sensor read took 17 s while this PC's hard disk was saturated.
+- Not done on this PC: any change to devices, power, display, network or sound; a live mode change or crash recovery (simulated only, 52 suites and 111 self-test checks); install, upgrade and uninstall; a protected game.
+
 # Lanes 1.47.1
 
 Corrects hardware code in 1.47.0 that passed simulated tests but did not match real hardware.
