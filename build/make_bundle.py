@@ -17,7 +17,9 @@ SKIP = {"site-packages", "test", "tests", "doc", "include", "libs", "scripts", "
 README = """Lanes {version} for Windows 11 (64-bit)
 
 1. Right-click the zip, choose Extract All, and open the extracted folder.
-2. Double-click "Install Lanes". It installs for you only and needs no administrator.
+2. Double-click "Lanes Setup".
+   New here: choose Install. It installs for you only and needs no administrator.
+   Already have Lanes: choose Update, Repair or Uninstall.
 3. Open Lanes from the Desktop or the Start menu.
 
 Nothing else is needed: Lanes brings its own copy of Python, kept inside its own folder.
@@ -30,16 +32,12 @@ CMD = """@echo off
 setlocal
 set "PYTHONHOME="
 set "PYTHONPATH="
-"%~dp0py\\python.exe" -B -s "%~dp0app\\build\\install_runtime.py" --quiet
-if errorlevel 1 (
-    echo.
-    echo Lanes was not installed. If Lanes is open, choose Quit from its tray icon and try again.
+if not exist "%~dp0py\\pythonw.exe" (
+    echo Lanes Setup needs the whole folder. Right-click the zip, choose Extract All, then open Lanes Setup from there.
     pause
     exit /b 1
 )
-echo.
-echo Lanes is installed. Open it from the Desktop or the Start menu.
-pause
+start "" "%~dp0py\\pythonw.exe" -B -s "%~dp0app\\build\\setup_window.py"
 """
 
 
@@ -91,9 +89,10 @@ def build(out):
         copy_python(root / "py")
         rt.copy_app(SRC, root / "app")
         (root / "app" / "build").mkdir()
-        shutil.copy2(HERE / "install_runtime.py", root / "app" / "build")
+        for part in ("install_runtime.py", "setup_window.py"):
+            shutil.copy2(HERE / part, root / "app" / "build")
         shutil.copy2(SRC / "LICENSE", root / "LICENSE.txt")
-        (root / "Install Lanes.cmd").write_text(CMD, encoding="ascii", newline="\r\n")
+        (root / "Lanes Setup.cmd").write_text(CMD, encoding="ascii", newline="\r\n")
         (root / "Read me.txt").write_text(README.format(version=version), encoding="utf-8", newline="\r\n")
         probe = subprocess.run([str(root / "py" / "python.exe"), "-B", "-s", str(root / "app" / "lanes_app.pyw"),
                                 "--verify-install"], cwd=root, creationflags=rt.NOWIN, timeout=60)

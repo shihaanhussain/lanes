@@ -2,6 +2,13 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.50.0
+
+- The zip's `Lanes Setup.cmd` opens a window (`build/setup_window.py`): Install on a PC without Lanes; Update, Repair and Uninstall with an older one; Repair and Uninstall with the same version; only Uninstall with a newer one. Settings > Apps > Uninstall opens the same window.
+- Setup asks an open Lanes to quit. Versions before 1.50.0 installed with Python don't listen, so there the window asks for Quit from the tray.
+- `tests/results_test.py` had failed since 1.49.1's own-folder check in `tweaks.admin()`; the test now accounts for it.
+- `tests/installer_test.py` must keep `rt.app_source` on its stand-in: during development it ran the real `remove_admin()` and removed the desktop's admin helper.
+
 # Lanes 1.49.1
 
 - The self-test hung after 1.48.0 moved firmware reads to the admin helper: it runs with its own data folder, which the helper never reads, so each read waited 45 seconds. Lanes now skips the helper whenever its data folder is not ~/.lanes.

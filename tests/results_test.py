@@ -47,6 +47,10 @@ class R:
 tweaks.admin_ready = lambda fresh=False: True
 tweaks._run = lambda *a, **k: R
 tweaks._task_busy = lambda: True
+tweaks.admin_old = lambda: False
+if tweaks.ADMIN_Q.resolve().is_relative_to((tweaks.Path.home() / ".lanes").resolve()):
+    sys.exit("not isolated: the queue is the real one")
+scratch_home, tweaks.HOME = tweaks.HOME, tweaks.Path.home() / ".lanes"  # only for admin()'s own-folder check
 r = tweaks.admin("clean", wait=0.6, _cancel=True, ids=["x"])
 check("no answer in time: the request is removed", r is None and not list(tweaks.ADMIN_Q.glob("*.json")), r)
 r = tweaks.admin("updates_on", wait=0.3)
@@ -64,6 +68,7 @@ try:
     r = tweaks.admin("clean", wait=0.6, _cancel=True, ids=["x"])
 finally:
     tweaks.time.sleep = real_sleep
+    tweaks.HOME = scratch_home
 check("already picked up: Lanes is told it started", isinstance(r, dict) and r.get("started") and r.get("t"), r)
 
 # ---- cleanup: one failing place doesn't stop the rest; Windows Update always comes back on

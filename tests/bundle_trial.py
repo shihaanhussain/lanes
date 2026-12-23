@@ -14,9 +14,9 @@ sys.path.insert(0, str(Path(sys.argv[4]).parent))
 import install_runtime as rt
 rt.UNINSTALL_KEY, rt.OLD_RUNTIME_KEY = key, key + "Old"
 rt.desktop_dir = lambda: base / "Desktop"
-rt.refresh_helper, rt.remove_helper = lambda py: "current", lambda: None
+rt.refresh_helper, rt.remove_helper = lambda py, repair=False: "current", lambda: True
 assert all(p.is_relative_to(base) for p in (rt.APP_DIR, rt.START_MENU_LNK, rt.STARTUP_LNK)), "not isolated"
-print(json.dumps(rt.install()) if todo == "install" else rt.uninstall())
+print(json.dumps(rt.install(todo)) if todo != "uninstall" else rt.uninstall())
 '''
 
 
@@ -42,11 +42,16 @@ def main(zip_path, report=None):
             return r.stdout.strip().splitlines()[-1]
 
         try:
-            for turn in ("installed", "installed over itself"):
-                done = json.loads(run(root / "py" / "python.exe", "install", root / "app" / "build" / "install_runtime.py"))
+            for turn in ("install", "update", "repair"):
+                if turn != "install":
+                    Path(done["desktop_shortcut"]).unlink(missing_ok=True)
+                    (app / "lanes.py").write_text("broken", encoding="utf-8")
+                done = json.loads(run(root / "py" / "python.exe", turn, root / "app" / "build" / "install_runtime.py"))
                 app = Path(done["app_dir"])
                 assert Path(done["pythonw"]) == app / "py" / "pythonw.exe" and Path(done["pythonw"]).is_file()
-                assert Path(done["desktop_shortcut"]).is_file() and Path(done["start_menu_shortcut"]).is_file()
+                assert (app / "lanes.py").read_bytes() == (root / "app" / "lanes.py").read_bytes()
+                assert Path(done["desktop_shortcut"]).is_file() == (turn != "update")  # a removed one stays removed
+                assert Path(done["start_menu_shortcut"]).is_file() and (app / "setup_window.py").is_file()
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
                     assert str(app) in winreg.QueryValueEx(k, "UninstallString")[0]
                 print(f"PASS {turn}: Lanes {done['version']} with its own Python")

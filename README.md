@@ -2,7 +2,7 @@
 
 A Windows 11 desktop & laptop control hub that tunes your PC only while you need it — gaming, coding, rendering, streaming, or local AI — and restores every setting cleanly when you stop.
 
-## Highlights (`v1.49.1` development source)
+## Highlights (`v1.50.0` development source)
 
 - **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.
 - **Anti-Cheat Safe by Design**: Zero game injection, zero custom kernel drivers, never modifies Vanguard, FACEIT, EAC, or BattlEye. Crash watcher restores every paused process, power setting, mouse/audio profile, and desktop GPU fan target automatically.
@@ -15,7 +15,7 @@ A Windows 11 desktop & laptop control hub that tunes your PC only while you need
 ## Install & Run
 
 ### Option 1 — Download with Python included (no setup needed)
-From `v1.49.0`, each release carries `Lanes-<version>-win64.zip`. Extract it and double-click **Install Lanes**. It installs for your account only, needs no administrator and no Python. Lanes starts through the signed `pythonw.exe` in its own folder, so Smart App Control stays on. The small install script itself is not signed yet, so Windows may ask before running it or, with Smart App Control on, refuse it; use Option 2 then.
+From `v1.50.0`, each release carries `Lanes-<version>-win64.zip`. Extract it and double-click **Lanes Setup**. A new PC gets **Install**; a PC that already has Lanes gets **Update** (when the download is newer), **Repair** and **Uninstall**. It installs for your account only, needs no administrator and no Python. Lanes starts through the signed `pythonw.exe` in its own folder, so Smart App Control stays on. The small install script itself is not signed yet, so Windows may ask before running it or, with Smart App Control on, refuse it; use Option 2 then.
 
 Build it yourself with `python -B build/make_bundle.py`.
 

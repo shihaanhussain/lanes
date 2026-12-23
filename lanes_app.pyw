@@ -25,7 +25,7 @@ import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, check
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.49.1"
+VERSION = "1.50.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -1344,7 +1344,7 @@ class Api(controls.Controls):
             if not page.startswith(f"https://github.com/{updater.REPO}/releases/"):
                 return "Updates install into Lanes.exe; this is running from source."
             os.startfile(page)
-            return "The download page is open. Get the win64 zip, quit Lanes, then run Install Lanes from the zip."
+            return "The download page is open. Get the win64 zip, quit Lanes, extract it, open Lanes Setup and choose Update."
         try:
             self._update_msg = "Downloading…"
             new = Path(sys.executable).with_name("Lanes.new.exe")
@@ -2017,6 +2017,10 @@ def main():
         threading.Thread(target=setup_files.listen_for_upgrade,
                          args=(sys.executable,request_exit,lambda:QUITTING[0]),
                          daemon=True).start()
+    elif HERE == INSTALL_DIR / "app" and "--selftest" not in sys.argv:  # installed with Python: Setup can ask it to quit
+        import setup_files
+        threading.Thread(target=setup_files.listen_for_upgrade,
+                         args=(HERE / "lanes_app.pyw", request_exit, lambda: QUITTING[0]), daemon=True).start()
     for t in (hotkey_thread, tray_thread, action_thread, update_thread, pomo_thread, heat_thread, tidy_install,
               screen_thread):
         threading.Thread(target=t, daemon=True).start()
