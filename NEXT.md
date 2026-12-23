@@ -2,6 +2,13 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.50.1
+
+- The engine now checks every 20 seconds that its crash watcher is alive and starts it again if not (`keep_watched()` in `lanes.py`).
+- Physical, 23 December 2026, desktop, installed 1.49.1, stand-ins named like a game and a creative app. Gaming mode came on 1.3 to 1.5 seconds after the game started: High performance plan, Do Not Disturb on, creative app paused. All of it went back 0.6 seconds after the game closed.
+- Same day, Lanes force-closed mid-mode. In the first run nothing was put back, because the watcher was already gone; what ended it is unknown. In two more runs with the watcher alive, everything was back within 0.6 seconds.
+- Not covered: pausing Windows Update and upload caps (the admin helper was off), a real game, and lowered priorities (nothing was busy enough).
+
 # Lanes 1.50.0
 
 - The zip's `Lanes Setup.cmd` opens a window (`build/setup_window.py`): Install on a PC without Lanes; Update, Repair and Uninstall with an older one; Repair and Uninstall with the same version; only Uninstall with a newer one. Settings > Apps > Uninstall opens the same window.

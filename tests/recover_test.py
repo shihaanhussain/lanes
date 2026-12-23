@@ -183,5 +183,43 @@ tweaks.power_set = lambda g: False
 rec2 = tweaks.apply({"power": True}, {}, None)
 check("a change Windows refused leaves no record", "power" not in rec2, rec2)
 
+# ---- a crash watcher that was ended is started again
+note = lanes.HOME / "watcher.json"
+note.unlink(missing_ok=True)
+child = subprocess.Popen([sys.executable, "-B", "-c", "import lanes, time\nlanes.WATCH_EVERY = 1.5\nlanes.keep_watched()\n"
+                          "assert not (lanes.HOME / 'watcher.json').exists()\nlanes.spawn_watcher()\n"
+                          "while True:\n    time.sleep(.2); lanes.keep_watched()"], cwd=str(Path(sys.argv[1]).resolve()))
+
+
+def watcher(but=None, t=15):
+    end = time.time() + t
+    while time.time() < end:
+        w = lanes.load(note, {})
+        if w.get("of") == child.pid and w.get("pid") != but and psutil.pid_exists(w["pid"]):
+            return psutil.Process(w["pid"])
+        time.sleep(0.1)
+
+
+first = second = None
+try:
+    first = watcher()
+    check("the crash watcher notes itself", first is not None)
+    time.sleep(4)
+    check("a living watcher is left alone", first and watcher().pid == first.pid)
+    if first:
+        first.kill()
+        second = watcher(but=first.pid)
+    check("a lost watcher is started again", second is not None)
+finally:  # the watchers go first: with their Lanes gone they would run the real clean-up
+    child.suspend() if hasattr(child, "suspend") else psutil.Process(child.pid).suspend()
+    time.sleep(1)
+    last = watcher(t=1)
+    for p in (second, last):
+        try:
+            p and p.kill()
+        except psutil.Error:
+            pass
+    child.kill()
+
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

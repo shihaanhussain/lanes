@@ -2025,8 +2025,35 @@ def _lanes_alive(pid, state):
         return False
 
 
+WATCH_EVERY = 20  # seconds between checks that the crash watcher is still there
+_WATCH_T = [None]  # when it was last started or checked; None: this process has no watcher (tests, one-off commands)
+
+
+def _watched():
+    """Is this Lanes' crash watcher still running? It notes itself in watcher.json when it starts."""
+    w = load(HOME / "watcher.json", {})
+    try:
+        return w["of"] == os.getpid() and abs(psutil.Process(w["pid"]).create_time() - w["born"]) < 1
+    except (psutil.Error, KeyError, TypeError, ValueError):
+        return False
+
+
+def keep_watched():
+    """Start the crash watcher again if something ended it: without it a killed Lanes leaves apps paused."""
+    if _WATCH_T[0] is None or time.time() - _WATCH_T[0] < WATCH_EVERY:
+        return
+    _WATCH_T[0] = time.time()
+    if not _watched():
+        log("the crash watcher was gone: started again")
+        spawn_watcher()
+
+
 def watch(pid):
     """Separate process: wait for Lanes (pid) to exit; if it died without cleaning up, clean up for it."""
+    try:
+        save(HOME / "watcher.json", {"pid": os.getpid(), "of": pid, "born": psutil.Process().create_time()})
+    except OSError as e:
+        log(f"watcher note: {e!r}")
     try:
         psutil.Process(pid).wait()
     except psutil.Error:
@@ -2087,6 +2114,7 @@ def watch(pid):
 
 
 def spawn_watcher():
+    _WATCH_T[0] = time.time()
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, "--watch", str(os.getpid())]
     else:
@@ -2185,6 +2213,7 @@ def loop(running, paused, boosted, focus):
 
     while not STOP.is_set():
         try:
+            keep_watched()
             stats = load(STATS, {})
             profs = profiles()
             names = by_name()
