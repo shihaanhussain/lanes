@@ -682,6 +682,14 @@ async function loadNet(n) {
   a.className = "pill " + (n.admin ? "on" : "warn");
   a.innerHTML = n.admin ? `${icon("check")}Ready` : "Upload caps need admin tweaks";
 }
+async function loadRam() {
+  const r = await call("ram_keep");
+  $("#rk-on").checked = r.on; $("#rk-pct").value = r.pct; $("#rk-skip").value = r.skip.join(", ");
+  const save = async (...a) => { const why = await call("ram_keep_set", ...a); toast(why || "Saved."); if (!why) loadRam(); };
+  $("#rk-on").onchange = e => save(e.target.checked);
+  $("#rk-pct").onchange = e => save(null, +e.target.value);
+  $("#rk-skip").onchange = e => save(null, null, e.target.value);
+}
 async function loadStartup() {
   const r = await call("startup_apps"), on = r.apps.filter(a => a.on).length;
   $("#su-facts").textContent = `${on} of ${r.apps.length} start with Windows`;
@@ -1888,6 +1896,48 @@ function squarify(vals, x, y, w, h) {
   return out;
 }
 const stName = d => `${d.root.replace(/\\$/, "")}${d.label ? ` (${d.label})` : ""}`;
+// The map draws folders inside folders: each block's share of its parent's area is its share of the size.
+const ST_KINDS = { apps: "Apps and games", video: "Video", pictures: "Pictures", sound: "Sound", archives: "Archives", documents: "Documents", code: "Code", other: "Other" };
+const ST_MARK = new Map();  // path -> size, kept while moving around the map
+const stPath = parts => [ST.root.replace(/\\$/, ""), ...parts].join("\\");
+function stBlocks(items, total, x, y, w, h, parts, depth, extra = []) {
+  const least = total * 0.0012, big = items.filter(it => it.size > least), rest = total - big.reduce((a, t) => a + t.size, 0) - extra.reduce((a, t) => a + t.size, 0);
+  const all = [...big, ...extra, ...(rest > total * 0.002 ? [{ rest: true, name: "Smaller items", size: rest }] : [])].sort((a, b) => b.size - a.size);
+  return squarify(all.map(t => t.size), x, y, w, h).map((r, i) => {
+    const it = all[i], [bx, by, bw, bh] = r;
+    if (bw < 3 || bh < 3) return "";
+    const p = [...parts, it.name], path = it.rest || it.unseen ? "" : stPath([...ST.parts, ...p]), inside = it.kids?.length && depth < 3 && bw > 64 && bh > 46;
+    const into = it.dir && it.flag !== "riot", label = bw > 46 && bh > 17;
+    const cls = it.unseen || it.rest ? "rest" : it.flag === "riot" ? "riot" : `k-${it.kind || "other"}${it.dir ? " dir" : ""}`;
+    const tip = `${it.name} · ${fmtB(it.size)}${it.dir && it.files ? ` · ${it.files.toLocaleString()} files` : ""}${it.again ? " · your tools can build this again" : ""}${it.unseen ? " · folders Windows keeps to itself, restore points and drive overhead" : ""}`;
+    return `<div class="st-t ${cls}${it.again ? " again" : ""}${path && ST_MARK.has(path) ? " marked" : ""}${inside ? " nest" : ""}" style="left:${bx}px;top:${by}px;width:${bw}px;height:${bh}px"${into ? ` data-st-go="${esc(p.join("\\"))}" tabindex="0" role="button" aria-label="${esc(tip)}"` : ""} title="${esc(tip)}">${label ? `<span>${esc(it.name)}${inside || bh < 34 ? ` <small>${fmtB(it.size)}</small>` : ""}</span>${inside || bh < 34 ? "" : `<small>${fmtB(it.size)}</small>`}` : ""}</div>`
+      + (inside ? stBlocks(it.kids, it.size, bx + 3, by + 20, bw - 6, bh - 23, p, depth + 1) : "");
+  }).join("");
+}
+function stDraw() {
+  const map = $("#st-body .st-map"), v = ST.view, d = ST.drives.find(x => x.root === ST.root);
+  if (!map || !v || !map.clientWidth) return;
+  const unseen = !v.parts.length && !v.scan?.cancelled ? d.used - v.size : 0;
+  const extra = unseen > d.used * 0.01 ? [{ unseen: true, name: "Not visible to Lanes", size: unseen }] : [];
+  map.innerHTML = stBlocks(v.items, v.size + (extra[0]?.size || 0), 0, 0, map.clientWidth, map.clientHeight, [], 1, extra);
+}
+function stBasket() {
+  const n = ST_MARK.size, el = $("#st-basket");
+  if (!el) return;
+  el.hidden = !n;
+  el.innerHTML = n ? `<b>${n} marked · ${fmtB([...ST_MARK.values()].reduce((a, b) => a + b, 0))}</b><span class="spacer"></span><button class="btn sm ghost" data-st-none>Clear</button><button class="btn sm danger" data-st-review>Review and recycle…</button>` : "";
+}
+async function stReview() {
+  const list = [...ST_MARK].sort((a, b) => b[1] - a[1]);
+  const ok = await modal({ title: `Move ${list.length} item${list.length === 1 ? "" : "s"} to the Recycle Bin?`, ok: "Recycle", danger: true,
+    body: `${list.slice(0, 10).map(([p, s]) => `${p} (${fmtB(s)})`).join(", ")}${list.length > 10 ? ` and ${list.length - 10} more` : ""}. You can put them back until you empty the Recycle Bin; the space is free after that.` });
+  if (!ok) return;
+  let n = 0, why = "";
+  $$("#st-basket button").forEach(b => b.disabled = true);
+  for (const [p] of list) { const err = await call("storage_recycle", p); if (err) why = `${base(p)}: ${err}`; else { n++; ST_MARK.delete(p); } }
+  toast(why ? `${n} of ${list.length} moved. ${why}` : `${n} moved to the Recycle Bin.`, why ? 6000 : 2600);
+  stLoadView();
+}
 function renderStorage() {
   const body = $("#st-body"), d = ST.drives.find(x => x.root === ST.root), sc = ST.scans[ST.root], v = ST.view;
   if (!d) { body.innerHTML = `<div class="muted small">No drives found.</div>`; return; }
@@ -1904,31 +1954,24 @@ function renderStorage() {
       : `<div class="st-empty"><div class="st-track big"><i style="width:${d.used / d.total * 100}%"></i></div><div class="muted small">Scan ${esc(stName(d))} to see which folders and files fill it. Lanes only reads the folder lists; nothing is changed. Riot, Vanguard and Valorant folders are skipped.</div></div>`;
     return;
   }
-  const items = v.items.filter(it => it.size > 0), small = v.size * 0.003;
-  const tiles = items.filter(it => it.size >= small).slice(0, 60);
-  const restSize = v.size - tiles.reduce((a, t) => a + t.size, 0);
-  const vals = [...tiles.map(t => t.size), ...(restSize > v.size * 0.002 ? [restSize] : [])];
-  const rects = squarify(vals, 0, 0, 100, 100);
   const crumbs = [stName(d), ...v.parts].map((p, i) => i === v.parts.length ? `<b>${esc(p)}</b>` : `<button class="link" data-st-up="${i}">${esc(p)}</button>`).join(`<span class="muted">›</span>`);
-  const tile = (r, it, i) => {
-    const big = r[2] * r[3] > 60 && r[2] > 9 && r[3] > 7;
-    const cls = !it ? "rest" : it.flag === "riot" ? "riot" : it.dir ? "dir" : "file";
-    const tip = it ? `${it.name} · ${fmtB(it.size)}${it.dir ? ` · ${it.files.toLocaleString()} files` : ""}` : `Smaller items · ${fmtB(restSize)}`;
-    return `<div class="st-t ${cls}" style="left:${r[0]}%;top:${r[1]}%;width:${r[2]}%;height:${r[3]}%"${it && it.dir ? ` data-st-in="${i}"` : ""} title="${esc(tip)}">${big ? `<span>${esc(it ? it.name : "Smaller items")}</span><small>${fmtB(it ? it.size : restSize)}</small>` : ""}</div>`;
-  };
+  const tick = (path, size, can) => `<input type="checkbox" class="st-tick" data-st-tick="${esc(path)}" data-size="${size}" ${can ? "" : "disabled"} ${ST_MARK.has(path) ? "checked" : ""} aria-label="Mark ${esc(path)}" ${can ? "" : `title="Lanes leaves this one alone"`}>`;
   const row = (it, i) => `<div class="st-row${it.dir && it.flag !== "riot" ? " in" : ""}"${it.dir && it.flag !== "riot" ? ` data-st-in="${i}"` : ""}>
-      <svg class="i"><use href="#${it.dir ? "folder" : "file"}"/></svg><span class="st-n">${esc(it.name)}</span>
+      ${tick(stPath([...v.parts, it.name]), it.size, !it.flag && !it.stays)}<i class="st-dot k-${it.kind || "other"}"></i><span class="st-n">${esc(it.name)}${it.again ? ` <small class="muted">can be built again</small>` : ""}</span>
       <span class="st-s">${it.flag === "riot" ? `<span class="muted">not read</span>` : fmtB(it.size)}</span>
       <i class="st-bar" style="width:${v.size ? it.size / v.size * 100 : 0}%"></i>
-      ${it.flag === "riot" ? "" : `<button class="btn sm ghost st-show" data-st-show="${esc(it.name)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button>${it.flag || it.stays ? `<button class="btn sm ghost st-show st-gap" disabled aria-hidden="true">Recycle</button>` : `<button class="btn sm ghost st-show" data-st-bin="${esc([v.path.replace(/\\$/, ""), it.name].join("\\"))}" data-size="${it.size}">Recycle</button>`}`}</div>`;
+      ${it.flag === "riot" ? "" : `<button class="btn sm ghost st-show" data-st-show="${esc(it.name)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button>`}</div>`;
   body.innerHTML = `<div class="st-crumbs">${crumbs}<span class="spacer"></span><span class="muted small">${fmtB(v.size)} · ${v.files.toLocaleString()} files${v.scan?.denied ? ` · ${v.scan.denied} folders on this drive Windows didn't let Lanes read` : ""}</span></div>
-    <div class="st-main"><div class="st-map">${rects.map((r, i) => tile(r, tiles[i], i < tiles.length ? v.items.indexOf(tiles[i]) : -1)).join("")}</div>
+    <div class="st-main"><div class="st-map"></div>
       <div class="st-list">${v.items.slice(0, 40).map(row).join("")}${v.rest.n ? `<div class="muted small st-more">${v.rest.n} more · ${fmtB(v.rest.size)}</div>` : ""}</div></div>
+    <div class="st-legend">${Object.entries(ST_KINDS).map(([k, t]) => `<span><i class="st-dot k-${k}"></i>${t}</span>`).join("")}<span><i class="st-dot again"></i>Can be built again</span></div>
+    <div class="st-basket" id="st-basket" hidden></div>
     <div class="st-extra">
-      <div><h3>Biggest files${v.parts.length ? " here" : ""}</h3>${v.big.slice(0, 12).map(b => `<div class="st-row"><svg class="i"><use href="#file"/></svg><span class="st-n" title="${esc(b.path)}">${esc(b.path.split("\\").pop())}<small class="muted"> ${esc(b.path.split("\\").slice(0, -1).join("\\"))}</small></span><span class="st-s">${fmtB(b.size)}</span><button class="btn sm ghost st-show" data-st-path="${esc(b.path)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button>${b.stays ? `<button class="btn sm ghost st-show st-gap" disabled aria-hidden="true">Recycle</button>` : `<button class="btn sm ghost st-show" data-st-bin="${esc(b.path)}" data-size="${b.size}">Recycle</button>`}</div>`).join("") || `<div class="muted small">None</div>`}</div>
+      <div><h3>Biggest files${v.parts.length ? " here" : ""}</h3>${v.big.slice(0, 12).map(b => `<div class="st-row">${tick(b.path, b.size, !b.stays)}<span class="st-n" title="${esc(b.path)}">${esc(b.path.split("\\").pop())}<small class="muted"> ${esc(b.path.split("\\").slice(0, -1).join("\\"))}</small></span><span class="st-s">${fmtB(b.size)}</span><button class="btn sm ghost st-show" data-st-path="${esc(b.path)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button></div>`).join("") || `<div class="muted small">None</div>`}</div>
       ${v.types.length ? `<div><h3>By file type</h3>${v.types.map(t => `<div class="st-row"><span class="st-n">${esc(t.ext)}</span><span class="st-s">${fmtB(t.size)}</span><i class="st-bar" style="width:${t.size / v.types[0].size * 100}%"></i></div>`).join("")}</div>` : ""}
     </div>
-    <div class="muted small">Recycle moves a file or folder to the Recycle Bin; the space is free once you empty it. Windows, installed apps and your keep list are left alone. Sizes are file sizes as Windows lists them.</div>`;
+    <div class="muted small">Tick files and folders anywhere on the map, then review them together. Windows, installed apps and your keep list are left alone. Sizes are file sizes as Windows lists them.${v.scan?.elapsed ? ` Scanned in ${v.scan.elapsed} s.` : ""}</div>`;
+  stDraw(); stBasket();
 }
 async function stLoadView() {
   ST.view = await call("storage_view", ST.root, ST.parts);
@@ -1956,7 +1999,7 @@ function wireStorage() {
     if (s?.running) { await call("storage_cancel", ST.root); return; }
     const r = await call("storage_scan", ST.root);
     if (r?.error) return toast(r.error);
-    ST.view = null; ST.scans[ST.root] = r; stPoll();
+    ST.view = null; ST_MARK.clear(); ST.scans[ST.root] = r; stPoll();
   };
   $("#st-body").addEventListener("click", async e => {
     const show = e.target.closest("[data-st-show],[data-st-path]");
@@ -1965,20 +2008,24 @@ function wireStorage() {
       if (!(await call("storage_reveal", p))) toast("Lanes can't show that one. It may have moved since the scan.");
       return;
     }
-    const bin = e.target.closest("[data-st-bin]");
-    if (bin) {
-      const p = bin.dataset.stBin, name = base(p);
-      if (!(await modal({ title: `Move ${name} to the Recycle Bin?`, body: `${p} · ${fmtB(+bin.dataset.size)}. You can put it back until you empty the Recycle Bin.`, ok: "Recycle", danger: true }))) return;
-      bin.disabled = true; bin.textContent = "Checking…";
-      const err = await call("storage_recycle", p);
-      toast(err || `${name} is in the Recycle Bin.`, err ? 4200 : 2600);
-      return stLoadView();
-    }
+    if (e.target.closest("[data-st-tick]")) return;
+    if (e.target.closest("[data-st-none]")) { ST_MARK.clear(); return renderStorage(); }
+    if (e.target.closest("[data-st-review]")) return stReview();
+    const go = e.target.closest("[data-st-go]");
+    if (go) { ST.parts = [...ST.view.parts, ...go.dataset.stGo.split("\\")]; return stLoadView(); }
     const up = e.target.closest("[data-st-up]");
     if (up) { ST.parts = ST.parts.slice(0, +up.dataset.stUp); return stLoadView(); }
     const into = e.target.closest("[data-st-in]");
     if (into && ST.view) { const it = ST.view.items[+into.dataset.stIn]; if (it?.dir && it.flag !== "riot") { ST.parts = [...ST.parts, it.name]; stLoadView(); } }
   });
+}
+function wireStorageKeys() {
+  $("#st-body").addEventListener("change", e => { const t = e.target.dataset.stTick; if (!t) return; e.target.checked ? ST_MARK.set(t, +e.target.dataset.size) : ST_MARK.delete(t); stDraw(); stBasket(); });
+  $("#st-body").addEventListener("keydown", e => {
+    if (e.key === "Enter" && e.target.matches("[data-st-go]")) e.target.click();
+    if (e.key === "Backspace" && !e.target.matches("input") && ST.view?.parts.length) { ST.parts = ST.parts.slice(0, -1); stLoadView(); }
+  });
+  let t = 0; new ResizeObserver(() => { clearTimeout(t); t = setTimeout(stDraw, 80); }).observe($("#st-body"));
 }
 async function loadClean() {
   if (CL.busy || CL.loading) return;  // one scan at a time
@@ -2606,7 +2653,7 @@ async function showReport() {
 }
 const GUIDE = [
   ["Modes", "gamepad", "A mode sets up your PC for one job. Gaming pauses heavy background jobs, calms other apps, switches the power plan, frees RAM and turns on Do Not Disturb; Focus keeps notifications quiet. Pick one on Overview and press Start. Gaming can wait armed and turn on by itself when a game starts."],
-  ["Hotkeys", "target", "They work anywhere, even inside a game: Ctrl+Alt+G Gaming on or off, Ctrl+Alt+F Focus, Ctrl+Alt+O any mode off, Ctrl+Alt+L shows Lanes. Check Settings for alternate shortcuts if another app already uses these."],
+  ["Hotkeys", "target", "They work anywhere, even inside a game: Ctrl+Alt+G Gaming on or off, Ctrl+Alt+F Focus, Ctrl+Alt+O any mode off, Ctrl+Alt+M frees RAM, Ctrl+Alt+L shows Lanes. Check Settings for alternate shortcuts if another app already uses these."],
   ["Lanes keeps running", "power", "Closing the window keeps Lanes by the clock in the tray, ready for your next game. Use Quit in the tray menu to stop it. When a mode ends, everything goes back the way it was."],
   ["Admin tweaks", "shield", "Pausing Windows Update, upload caps and Windows' own cleanup need admin. Turn on Admin tweaks in Settings once: Windows asks you, then Lanes can do only those things."],
   ["Clean and check", "broom", "The Clean tab frees disk space without touching cookies, passwords or your files. Settings › Drivers and updates shows your BIOS, chipset driver and Windows updates."],
@@ -2656,11 +2703,13 @@ function showTab(v) {
   if (v === "mouse") { loadMouse(); loadDpi(); call("vib").then(v => { V = v; loadGames(); }); }
   if (v === "vibrance") loadVib();
   if (v === "smooth") { loadSmooth(); loadHistory(); }
-  if (v === "settings") { loadKeys(); loadNet(); loadStartup(); loadDriver(); }
+  if (v === "settings") { loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver(); }
   if (v === "focus") renderPomo();
   if (v === "clean" && !CL.scan) loadClean();
   if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); loadBattery(); loadJunk(); }
   if (v === "monitors") loadMonitors();
+  if (v === "search") loadFind();
+  if (v === "downloads") loadDl();
   if (v === "pc") loadPC();
   clearInterval(clockTimer);
   if (v === "focus") { renderFocus(); clockTimer = setInterval(renderFocus, 1000); }
@@ -2779,7 +2828,7 @@ async function nowClick(k, el) {
     run: async () => { const r = await call("now_look", l); toast(r.ok ? `${l} on ${r.ok} of ${r.of} screen${r.of === 1 ? "" : "s"}.` : "No screen took the look. Open Monitors to see why."); loadNow(); } })),
     "-", { label: "Open Monitors", run: () => goTab("monitors") }]);
 }
-const TAB_NAMES = { overview: "Overview", mouse: "Mouse", vibrance: "Vibrance", monitors: "Monitors", smooth: "Smoothness", focus: "Focus", clean: "Clean", pc: "PC", settings: "Settings" };
+const TAB_NAMES = { overview: "Overview", mouse: "Mouse", vibrance: "Vibrance", monitors: "Monitors", smooth: "Smoothness", focus: "Focus", clean: "Clean", search: "Search", downloads: "Downloads", pc: "PC", settings: "Settings" };
 function searchItems() {
   const out = [];
   for (const [v, name] of Object.entries(TAB_NAMES)) {
@@ -2787,10 +2836,13 @@ function searchItems() {
     $$(`#v-${v} .card-head h2`).forEach(h => out.push({ label: h.textContent.trim(), kind: name, run: () => goTab(v, h.closest(".card")) }));
   }
   const acts = [
+    ["Free RAM on its own when it runs low", "Settings", () => goTab("settings")],
     ["Free RAM now", "Action", () => $("#free-ram").click()],
     ["Storage map", "Clean", () => goTab("clean", "#st-card")],
     ["Drive health", "Clean", () => goTab("clean", "#dh-card")],
     ["Project junk, node_modules and build folders", "Clean", () => goTab("clean", "#pj-card")],
+    ["Search inside my files, documents and screenshots", "Search", () => goTab("search")],
+    ["Download a video or its sound from a link", "Downloads", () => goTab("downloads")],
     ["Old installers in Downloads", "Clean", () => goTab("clean", "#oi-card")],
     ["Never clean these folders", "Clean", () => goTab("clean", "#kl-card")],
     ["Optimize a drive, TRIM, defragment", "Clean", () => goTab("clean", "#dh-card")],
@@ -2906,7 +2958,7 @@ function wire() {
   }
   $("#now").addEventListener("click", e => { const c = e.target.closest("[data-now]"); if (c) nowClick(c.dataset.now, c); });
   $("#srch-btn").onclick = showSearch;
-  wireStorage(); wireJunk();
+  wireStorage(); wireStorageKeys(); wireJunk();
 function wireQuick() {
   const el=id=>$("#q-"+id), panel=$("#quick"), note=t=>{el("info").textContent=t;};
   const options=(id,rows)=>el(id).replaceChildren(...rows.map(([value,label])=>new Option(label,value)));

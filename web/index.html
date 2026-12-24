@@ -100,6 +100,8 @@
       <button data-v="smooth"><svg class="i"><use href="#activity"/></svg>Smoothness</button>
       <button data-v="focus"><svg class="i"><use href="#target"/></svg>Focus</button>
       <button data-v="clean"><svg class="i"><use href="#broom"/></svg>Clean</button>
+      <button data-v="search"><svg class="i"><use href="#search"/></svg>Search</button>
+      <button data-v="downloads"><svg class="i"><use href="#download"/></svg>Downloads</button>
       <button data-v="pc"><svg class="i"><use href="#cpu"/></svg>PC</button>
       <button data-v="settings"><svg class="i"><use href="#sliders"/></svg>Settings</button>
     </div>
@@ -405,6 +407,28 @@
       <div id="cl-left"></div></div>
     </div></div>
 
+    <div class="view" id="v-search"><div class="stack">
+      <div class="card"><div class="card-head"><h2>Find a file</h2><span class="sub" id="fd-sub"></span></div>
+        <div class="fd-box"><svg class="i"><use href="#search"/></svg><input id="fd-q" placeholder="A name, or words you remember from inside it" spellcheck="false" autocomplete="off" aria-label="Find a file"></div>
+        <div id="fd-list" role="listbox" aria-label="Results"></div></div>
+      <div class="card" id="fd-card"><div class="card-head"><h2>Where Lanes looks</h2><div class="spacer"></div>
+        <button class="btn sm ghost" id="fd-add"><svg class="i"><use href="#folder"/></svg>Add folder…</button><button class="btn sm" id="fd-update">Update now</button></div>
+        <div class="jn-roots" id="fd-roots"></div><div class="muted small st-cur" id="fd-now"></div>
+        <label class="fd-opt"><span class="switch"><input type="checkbox" id="fd-pics"><span></span></span>Read the words in pictures and screenshots</label>
+        <div class="toolrow"><span class="muted small" id="fd-size"></span><button class="btn sm ghost" id="fd-clear">Delete index</button></div>
+        <div class="muted small">The index holds file names and text from your files. It stays in Lanes' folder on this PC and is never sent anywhere. Hidden files, keys, Riot folders and your never-clean list are left out, and files named like passwords are listed by name only.</div></div>
+    </div></div>
+
+    <div class="view" id="v-downloads"><div class="stack">
+      <div class="card"><div class="card-head"><h2>Save a video or its sound</h2><span class="sub" id="dl-ver"></span></div>
+        <div class="fd-box"><svg class="i"><use href="#download"/></svg><input id="dl-url" placeholder="Paste a link" spellcheck="false" autocomplete="off" aria-label="Link"><button class="btn sm" id="dl-look">Look up</button></div>
+        <div id="dl-got"></div>
+        <div class="toolrow"><span class="muted small">Saves to</span><span class="small st-cur" id="dl-folder"></span><button class="btn sm ghost" id="dl-pick">Change…</button></div>
+        <div class="muted small" id="dl-tools"></div>
+        <div class="muted small">For videos you made or have the right to save. Lanes doesn't use your logins and can't save copy-protected video.</div></div>
+      <div class="card" id="dl-card"><div class="card-head"><h2>Your downloads</h2></div><div id="dl-list"></div></div>
+    </div></div>
+
     <div class="view" id="v-pc"><div class="stack">
       <div class="card" id="machine-card">
         <div class="card-head"><h2>This PC</h2><span class="sub" id="machine-sub"></span><div class="spacer"></div><button class="btn sm" id="machine-refresh">Refresh</button></div>
@@ -681,6 +705,13 @@
         <div class="setting"><div class="txt"><div>Admin tweaks</div><div>Lets modes pause Windows Update, clear cached memory and measure frame rate. Windows asks you once; Lanes can then do only those things as admin.</div></div>
           <span class="pill" id="s-admin-pill"></span><button class="btn sm" id="s-admin"></button></div>
       </div>
+      <div class="card"><div class="card-head"><h2>Keep RAM free</h2></div>
+        <div class="setting"><div class="txt"><div>Free RAM when it runs low</div><div>Asks background apps to give back memory they aren't using. Nothing is closed. Modes do this themselves when they start.</div></div>
+          <select class="field" id="rk-pct" style="width:auto" aria-label="How low"><option value="5">Under 5% left</option><option value="10">Under 10% left</option><option value="15">Under 15% left</option><option value="20">Under 20% left</option></select>
+          <label class="switch"><input type="checkbox" id="rk-on" aria-label="Free RAM when it runs low"><span></span></label></div>
+        <label class="lbl" style="margin-top:8px">Apps to leave alone<input class="field" id="rk-skip" placeholder="blender.exe, chrome.exe" spellcheck="false"></label>
+        <div class="muted small" style="margin-top:8px">Free it yourself any time with Ctrl+Alt+M, or from the tray icon.</div>
+      </div>
       <div class="card"><div class="card-head"><h2>Network during games</h2><span class="sub">Pauses sync and torrent apps, caps other apps' uploads</span>
           <div class="spacer"></div><span class="pill" id="n-admin"></span></div>
         <div class="setting"><div class="txt"><div>Gaming</div><div>While a game runs</div></div><label class="switch"><input type="checkbox" data-net="Gaming"><span></span></label></div>
@@ -864,5 +895,6 @@
 <script src="dashboard.js"></script>
 <script src="app.js"></script>
 <script src="controls_v2.js"></script>
+<script src="find.js"></script>
 </body>
 </html>

@@ -913,13 +913,19 @@ def ram_short():
     return vm.available < vm.total * RAM_SHORT
 
 
+def ram_skip():
+    """Programs the user told Lanes never to trim (lowercase names)."""
+    import store
+    return {n.lower() for n in store.get("ram_skip") or [] if isinstance(n, str)}
+
+
 def free_ram(keep=()):
     """Trim every background app's working set (nothing is closed or paused). keep: pids to leave alone.
     Returns GB trimmed."""
-    fg, before, after = front_pid(), 0, 0
+    fg, before, after, skip = front_pid(), 0, 0, ram_skip()
     for p in psutil.process_iter():
         try:
-            if p.pid == fg or p.pid in keep or protected(p):
+            if p.pid == fg or p.pid in keep or protected(p) or (skip and p.name().lower() in skip):
                 continue
             before += p.memory_info().rss
             trim(p.pid)

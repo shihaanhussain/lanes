@@ -11,7 +11,7 @@ SRC = HERE.parent
 sys.path.insert(0, str(HERE))
 import install_runtime as rt
 
-NAMES = ("psutil", "pillow", "pystray", "pywebview")  # what Lanes imports; each one's own needs are added
+NAMES = ("psutil", "pillow", "pystray", "pywebview", "pypdf", "yt-dlp", "yt-dlp-ejs")  # what Lanes imports; each one's own needs are added
 SKIP = {"site-packages", "test", "tests", "doc", "include", "libs", "scripts", "idlelib", "turtledemo", "ensurepip",
         "__pycache__"}
 README = """Lanes {version} for Windows 11 (64-bit)

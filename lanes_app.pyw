@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers
+import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, ramkeep
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.51.0"
+VERSION = "1.52.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -38,7 +38,7 @@ LINKS = [Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/La
 ICONS = {"Meetings":"radio", "Battery Saver":"battery", "Local AI":"cpu", "Presenting":"monitor", "Photo Editing":"palette",
          "Gaming": "gamepad", "Baseline": "gauge", "Code": "code", "Motion design": "spark", "Animation": "film",
          "3D & Rendering": "cube", "Video editing": "clapper", "Streaming": "radio", "Music": "music", "Focus": "target"}
-HOTKEYS = {"G": "Gaming", "F": "Focus", "O": None, "L": "show"}  # Ctrl+Alt+<key>
+HOTKEYS = {"G": "Gaming", "F": "Focus", "O": None, "L": "show", "M": "ram"}  # Ctrl+Alt+<key>
 NOWIN = 0x08000000
 
 
@@ -444,6 +444,8 @@ class Api(controls.Controls):
         return self.running()
 
     def _daemon(self):
+        finder.busy[0] = fetch.busy[0] = in_game
+        threading.Thread(target=keep_index, daemon=True, name="search updates").start()
         temps.start()  # a temperature reading every minute while Lanes runs, for the PC tab's history
         if store.get("mouse_dpi") and not store.get("desktop_mouse_restore"):
             # Finish the baseline write before an activity can capture it.
@@ -548,6 +550,12 @@ class Api(controls.Controls):
     def focus_toggle(self):
         """Focus tab button: Focus off if it's the mode now, else switch to Focus."""
         return self.activate(None if lanes.ACTIVE == "Focus" else "Focus")
+
+    def ram_keep(self):
+        return ramkeep.settings()
+
+    def ram_keep_set(self, on=None, pct=None, skip=None):
+        return ramkeep.save(on, pct, skip)
 
     def free_ram(self):
         return round(lanes.free_ram(), 1)
@@ -791,6 +799,57 @@ class Api(controls.Controls):
 
     def leftover_open(self, app_id):
         return leftovers.reveal(str(app_id))
+
+    # -- search -------------------------------------------------------------------------
+    def find_state(self):
+        finder.update()  # at most every half hour
+        return finder.state()
+
+    def find(self, q):
+        return finder.search(str(q))
+
+    def find_open(self, path):
+        return finder.open_file(path)
+
+    def find_reveal(self, path):
+        return finder.reveal(path)
+
+    def find_root(self, path, add=True):
+        why = finder.add_root(path) if add else finder.remove_root(path) or ""
+        if not why:
+            finder.update(force=True)
+        return why
+
+    def find_pictures(self, on):
+        finder.set_pictures(on)
+
+    def find_update(self):
+        finder.update(force=True)
+
+    def find_clear(self):
+        return finder.clear()
+
+    # -- downloads ----------------------------------------------------------------------
+    def dl_state(self):
+        return fetch.state()
+
+    def dl_probe(self, url):
+        return fetch.probe(url)
+
+    def dl_add(self, url, kind, title=""):
+        return fetch.add(url, str(kind), title)
+
+    def dl_cancel(self, job):
+        return fetch.cancel(job)
+
+    def dl_forget(self, job):
+        fetch.forget(job)
+
+    def dl_reveal(self, job):
+        return fetch.reveal(job)
+
+    def dl_folder(self, path):
+        return fetch.set_folder(path)
 
     # -- drive optimize ----------------------------------------------------------------
     def optimize_start(self, letter):
@@ -1866,6 +1925,33 @@ def request_exit():
     threading.Thread(target=quit_all, daemon=True).start()
 
 
+def ram_thread():
+    """Free RAM when it runs low, if the user asked for that."""
+    while not QUITTING[0]:
+        time.sleep(15)
+        try:
+            said = ramkeep.tick()
+            if said:
+                notify(said)
+        except Exception as e:
+            lanes.log(f"RAM watch: {e!r}")
+
+
+def in_game():
+    """A game's mode is on: indexing pauses and no new download starts."""
+    st = lanes.load(lanes.STATE, {})
+    return bool(API.running() and st.get("profile") and (st["profile"] == "Gaming" or (st.get("session") or {}).get("game")))
+
+
+def keep_index():
+    """Look for changed files every half hour while Lanes is open, starting a minute after it opens."""
+    time.sleep(60)
+    while not QUITTING[0]:
+        if finder.roots() and not in_game():
+            finder.update()
+        time.sleep(60)
+
+
 def quit_all():
     if not _exit_lock.acquire(blocking=False):
         return
@@ -1876,6 +1962,8 @@ def quit_all():
             log_crash("quit " + label, repr(exc))
     try:
         attempt("reconnect", endpoint_tools.cancel_all)
+        attempt("search", finder.stop)
+        attempt("downloads", fetch.stop)
         attempt("devices", device_sessions.shutdown)
         attempt("gpu_fan", lambda: store.get("nv_fan_override") and __import__("hardware_controls").desktop_gpu_fan(undo=True))
         attempt("wake", pc_platform.awake.update, 0)
@@ -1967,6 +2055,8 @@ def action_thread():
                     notify("Shortcut stopped. "+str(exc)[:120])
             elif kind == "show" or target == "show":
                 show_window()
+            elif kind == "ram" or target == "ram":
+                notify(ramkeep.free())
             elif kind == "quick":
                 show_window()
                 API._window.evaluate_js("window.openQuick()")
@@ -1997,6 +2087,7 @@ def tray_thread():
                              radio=True)]
     menu = pystray.Menu(pystray.MenuItem("Open Lanes", lambda: ACTIONS.put(("show", None)), default=True),
                         pystray.MenuItem("Quick controls", lambda: ACTIONS.put(("quick", None))),
+                        pystray.MenuItem("Free RAM", lambda: ACTIONS.put(("ram", None))),
                         pystray.MenuItem("Mode", pystray.Menu(modes)),
                         pystray.Menu.SEPARATOR,
                         pystray.MenuItem("Quit", request_exit))
@@ -2115,7 +2206,7 @@ def main():
         import setup_files
         threading.Thread(target=setup_files.listen_for_upgrade,
                          args=(HERE / "lanes_app.pyw", request_exit, lambda: QUITTING[0]), daemon=True).start()
-    for t in (hotkey_thread, tray_thread, action_thread, update_thread, pomo_thread, heat_thread, tidy_install,
+    for t in (hotkey_thread, tray_thread, action_thread, update_thread, pomo_thread, heat_thread, ram_thread, tidy_install,
               screen_thread):
         threading.Thread(target=t, daemon=True).start()
     lanes.HOME.mkdir(parents=True, exist_ok=True)
@@ -2454,6 +2545,10 @@ def selftest():
             js_ = API.junk_state()  # read-only: nothing is searched or moved
             check("cleanup lists answer", js_["projects"] is None and js_["installers"] is None and API.keep_list() == []
                   and API.leftovers()["items"] == [] and not API.optimize_state()["running"], js_)
+            check("RAM keeper answers", API.ram_keep()["pct"] in ramkeep.LIMITS and API.ram_keep_set(pct=1) != "")
+            fs, ds = finder.state(), API.dl_state()  # read-only: no indexing, no download
+            check("search and downloads answer", isinstance(fs["roots"], list) and "items" in API.find("x")
+                  and ds["jobs"] == [] and ds["version"] and "error" in API.dl_probe("file:///c:/x"), (fs, ds))
             check("Windows and program folders can't go to the Recycle Bin", all(tobin.refuse(p) for p in (
                 cleaner.WIN, cleaner.WIN / "System32", tweaks._program_files(), Path.home(), "C:\\")))
             rows, end = 0, time.time() + 60  # the restore above reloads the page; the scan asks the admin task
@@ -2548,6 +2643,10 @@ if __name__ == "__main__":
     elif "--clean" in sys.argv:  # started elevated by the admin task: the cleanup places that need admin
         import cleaner
         cleaner.run_job(tweaks.HOME)
+    elif sys.argv[1:2] == ["--find-index"]:  # the packaged exe's own copy of finder.py's and fetch.py's processes
+        finder.index_main(sys.argv[2:])
+    elif sys.argv[1:2] == ["--fetch"]:
+        fetch.worker_main()
     elif "--fps" in sys.argv:  # started elevated by the admin task: one game's frame times
         tweaks.fps_capture(sys.argv[sys.argv.index("--fps") + 1])
     elif getattr(sys, "frozen", False) and Path(sys.executable).stem.lower().startswith("lanes-setup"):

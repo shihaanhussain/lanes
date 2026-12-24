@@ -83,6 +83,23 @@ for _ in range(200):
         break
     time.sleep(0.05)
 check("a scan can be stopped", storage.status(str(T))["done"])
+# what the map draws: kinds, folders inside folders, and what can be built again
+P = WORK / "proj"
+for rel, n in {"app/package.json": 2, "app/node_modules/x/index.js": 90_000, "app/film/a.mp4": 400_000, "app/film/b.mp4": 200_000, "loose/node_modules/y.js": 80_000}.items():
+    (P / rel).parent.mkdir(parents=True, exist_ok=True)
+    (P / rel).write_bytes(b"0" * n)
+storage.start(str(P))
+for _ in range(200):
+    if storage.status(str(P))["done"]:
+        break
+    time.sleep(0.05)
+top = {i["name"]: i for i in storage.view(str(P))["items"]}
+app = {i["name"]: i for i in storage.view(str(P), ["app"])["items"]}
+check("a folder's colour is what fills it", top["app"]["kind"] == "video" and app["film"]["kind"] == "video" and app["node_modules"]["kind"] == "code", top["app"])
+check("blocks hold the folders inside them", {k["name"] for k in top["app"]["kids"]} >= {"film", "node_modules"} and sum(k["size"] for k in top["app"]["kids"]) <= top["app"]["size"])
+check("rebuildable only beside its project file", app["node_modules"]["again"] and not storage.view(str(P), ["loose"])["items"][0]["again"])
+check("sizes add up", storage.view(str(P))["size"] == 770_002, storage.view(str(P))["size"])
+
 check("nothing in the tree changed", all((T / rel).stat().st_size == n for rel, n in files.items()))
 
 if has_junction:

@@ -2,9 +2,10 @@
 one the user asks for: a file or folder moved to the Recycle Bin, through the checks in tobin.py.
 
 Folders are walked with the system's directory listing (os.scandir), which gives each file's size without opening
-it. Links and junctions are not followed, so nothing is counted twice and no loop is possible. Riot, Vanguard and
+it. Several Lanes processes share the work, each listing folders in batches (walk_batch), because one Python process
+can only use one processor core for this. Links and junctions are not followed, so nothing is counted twice and no loop is possible. Riot, Vanguard and
 Valorant folders are never walked (the same names the cleaner leaves alone): they show as one item, not read."""
-import heapq, os, stat, threading, time
+import heapq, marshal, os, stat, struct, subprocess, sys, threading, time
 from pathlib import Path
 
 import psutil
@@ -43,73 +44,206 @@ def drives():
     return out
 
 
-def _worker(q, scan, big, types):
-    """Takes folders from the shared queue, lists them and puts their subfolders back, so every thread stays busy
-    however uneven the drive is. Each folder's node is filled only by the thread that lists it."""
-    cancel = scan["_cancel"]
-    while True:
-        job = q.get()
-        if job is None:
-            q.task_done()
-            return
-        d, node = job
+def walk_batch(path, limit=20000, stop=None):
+    """List one folder and what is under it until about `limit` files and folders are read. Returns
+    (node, folders not listed yet [(names from path down)], biggest files, bytes per type, files, dirs, bytes, denied)."""
+    node, big, types = [os.path.basename(path.rstrip("\\")) or path, 0, 0, {}, ""], [], {}
+    files = dirs = total = denied = seen = 0
+    todo = [(path, node, ())]
+    while todo and seen < limit and not (stop and stop()):
+        d, here, rel = todo.pop()
+        kids = here[3]
         try:
-            if cancel.is_set():
-                continue
-            scan["current"] = d
+            it = os.scandir(d)
+        except PermissionError:
+            here[4] = "denied"
+            denied += 1
+            continue
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                seen += 1
+                name = e.name
+                try:
+                    st = e.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if _never_name(name):  # by name only: never opened, never counted
+                    if not (stat.S_ISDIR(st.st_mode) and st.st_file_attributes & REPARSE):
+                        kids[name] = [name, 0, 0, {} if stat.S_ISDIR(st.st_mode) else None, "riot"]
+                elif stat.S_ISDIR(st.st_mode):
+                    if st.st_file_attributes & REPARSE:
+                        continue  # a junction or link: what it points at is counted where it really lives
+                    kid = kids[name] = [name, 0, 0, {}, ""]
+                    dirs += 1
+                    todo.append((e.path, kid, (*rel, name)))
+                else:
+                    sz = st.st_size
+                    kids[name] = [name, sz, 1, None, ""]
+                    files += 1
+                    total += sz
+                    dot = name.rfind(".")
+                    ext = name[dot:].lower() if dot > 0 else "(none)"
+                    types[ext] = types.get(ext, 0) + sz
+                    if len(big) < TOP_FILES:
+                        heapq.heappush(big, (sz, e.path))
+                    elif sz > big[0][0]:
+                        heapq.heapreplace(big, (sz, e.path))
+    return node, [rel for _, _, rel in todo], big, types, files, dirs, total, denied
+
+
+def _send(f, obj):
+    b = marshal.dumps(obj)
+    f.write(struct.pack("<I", len(b)) + b)
+    f.flush()
+
+
+def _recv(f):
+    head = f.read(4)
+    if len(head) < 4:
+        raise EOFError
+    n = struct.unpack("<I", head)[0]
+    b = f.read(n)
+    if len(b) < n:
+        raise EOFError
+    return marshal.loads(b)
+
+
+def walker_main():
+    """A helper process: folder paths in, listings out, until its input closes."""
+    inp, out = sys.stdin.buffer, sys.stdout.buffer
+    try:
+        while True:
+            _send(out, walk_batch(_recv(inp)))
+    except (EOFError, OSError):
+        pass
+
+
+def _helper():
+    """Start one helper process, or None where that can't work (the packaged Lanes.exe, or Windows refused it)."""
+    if getattr(sys, "frozen", False):
+        return None
+    try:
+        return subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "--walk"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=0x08000000 | 0x4000)
+    except OSError:
+        return None
+
+
+def _feed(q, scan, big, types):
+    """One thread per helper: sends it folders and hangs the listings on the tree. If the helper is lost, this thread
+    lists the folders itself."""
+    stop, proc = scan["_cancel"].is_set, _helper()
+    try:
+        while True:
+            job = q.get()
+            if job is None:
+                return
+            path, node = job
             try:
-                it = os.scandir(d)
-            except PermissionError:
-                node[4] = "denied"
-                scan["denied"] += 1
-                continue
-            except OSError:
-                continue
-            with it:
-                for e in it:
+                if stop():
+                    continue
+                scan["current"] = path
+                got = None
+                if proc:
                     try:
-                        st = e.stat(follow_symlinks=False)
-                    except OSError:
-                        continue
-                    if stat.S_ISDIR(st.st_mode):
-                        if st.st_file_attributes & REPARSE:
-                            continue  # a junction or link: what it points at is counted where it really lives
-                        if _never_name(e.name):
-                            node[3][e.name] = [e.name, 0, 0, {}, "riot"]
-                            continue
-                        kid = [e.name, 0, 0, {}, ""]
-                        node[3][e.name] = kid
-                        scan["dirs"] += 1
-                        q.put((e.path, kid))
-                    elif _never_name(e.name):
-                        node[3][e.name] = [e.name, 0, 0, None, "riot"]  # listed by name only, never counted
-                    else:
-                        sz = st.st_size
-                        node[3][e.name] = [e.name, sz, 1, None, ""]
-                        scan["files"] += 1
-                        scan["bytes"] += sz
-                        ext = os.path.splitext(e.name)[1].lower() or "(none)"
-                        types[ext] = types.get(ext, 0) + sz
-                        if len(big) < TOP_FILES:
-                            heapq.heappush(big, (sz, e.path))
-                        elif sz > big[0][0]:
-                            heapq.heapreplace(big, (sz, e.path))
-        finally:
-            q.task_done()
+                        _send(proc.stdin, path)
+                        got = _recv(proc.stdout)
+                    except (EOFError, OSError, ValueError):
+                        proc.kill()
+                        proc = None
+                if got is None:
+                    got = walk_batch(path, 4000, stop)
+                top, left, b, t, files, dirs, size, denied = got
+                node[3].update(top[3])
+                node[4] = top[4] or node[4]
+                with _LOCK:
+                    scan["files"] += files
+                    scan["dirs"] += dirs
+                    scan["bytes"] += size
+                    scan["denied"] += denied
+                for x in b:
+                    if len(big) < TOP_FILES:
+                        heapq.heappush(big, tuple(x))
+                    elif x[0] > big[0][0]:
+                        heapq.heapreplace(big, tuple(x))
+                for k, v in t.items():
+                    types[k] = types.get(k, 0) + v
+                for rel in left:
+                    n = node
+                    for part in rel:
+                        n = n[3][part]
+                    q.put((os.path.join(path, *rel), n))
+            finally:
+                q.task_done()
+    finally:
+        if proc:
+            try:
+                proc.stdin.close()
+                proc.wait(5)
+            except (OSError, subprocess.TimeoutExpired):
+                proc.kill()
+
+
+KINDS = ("apps", "video", "pictures", "sound", "archives", "documents", "code", "other")
+_KIND_EXT = {e: i for i, exts in enumerate((
+    ".exe .dll .msi .msix .appx .pak .ucas .utoc .cab .jar .apk .node .pyd .lib .nupkg",
+    ".mp4 .mkv .mov .avi .webm .wmv .m4v .mpg .mpeg .ts .flv .mxf .braw .r3d",
+    ".jpg .jpeg .png .gif .webp .bmp .tif .tiff .psd .psb .heic .avif .raw .cr2 .cr3 .nef .arw .dng .svg .ai .exr .hdr",
+    ".mp3 .wav .flac .m4a .aac .ogg .opus .wma .aif .aiff",
+    ".zip .7z .rar .gz .tar .xz .zst .bz2 .iso .vhd .vhdx .vmdk .wim .esd .img .tgz",
+    ".pdf .doc .docx .xls .xlsx .ppt .pptx .txt .md .rtf .odt .epub .csv .eml .pst .one",
+    ".py .js .ts .tsx .jsx .json .html .css .c .cpp .h .hpp .cs .java .rs .go .php .rb .lua .sql .xml .yml .yaml .sh .ps1 "
+    ".map .vue .ipynb .toml")) for e in exts.split()}
+
+
+def _kind(name):
+    dot = name.rfind(".")
+    return _KIND_EXT.get(name[dot:].lower(), 7) if dot > 0 else 7
 
 
 def _total(node):
-    """Fill in folder sizes and file counts from the leaves up, without recursion."""
-    order, stack = [], [node]
+    """Fill in folder sizes and file counts from the leaves up, without recursion. Returns {id(folder): kind}, the
+    kind of file that fills most of each folder, for the map's colours."""
+    order, stack, sums, kinds = [], [node], {}, {}
     while stack:
         n = stack.pop()
         order.append(n)
         if n[3]:
             stack.extend(k for k in n[3].values() if k[3] is not None)
     for n in reversed(order):
-        if n[3] is not None:
-            n[1] = sum(k[1] for k in n[3].values())
-            n[2] = sum(k[2] for k in n[3].values())
+        size = files = 0
+        by = [0] * len(KINDS)
+        for k in n[3].values():
+            size += k[1]
+            files += k[2]
+            if k[3] is None:
+                by[_kind(k[0])] += k[1]
+            else:
+                by = [a + b for a, b in zip(by, sums.pop(id(k)))]
+        n[1], n[2] = size, files
+        sums[id(n)] = by
+        kinds[id(n)] = by.index(max(by)) if size else 7
+    return kinds
+
+
+def _again(node, siblings):
+    """A folder that tools build or download again, by the same proof junk.py asks for (names only)."""
+    from junk import BESIDE, WITHIN
+    name, kids = node[0].lower(), node[3]
+    return bool(kids) and (name == "__pycache__" or any(m in siblings for m in BESIDE.get(name, ()))
+                           or WITHIN.get(name) in kids)
+
+
+def _nest(node, kinds, least, depth):
+    """The bigger things inside a folder, for the smaller blocks drawn inside its block."""
+    if depth == 0 or not node[3]:
+        return []
+    kids = sorted((k for k in node[3].values() if k[1] >= least), key=lambda k: -k[1])[:24]
+    return [{"name": k[0], "size": k[1], "files": k[2], "dir": k[3] is not None, "flag": k[4],
+             "kind": KINDS[_kind(k[0]) if k[3] is None else kinds.get(id(k), 7)], "again": _again(k, node[3]),
+             "kids": _nest(k, kinds, least, depth - 1)} for k in kids]
 
 
 def _run(scan):
@@ -121,9 +255,9 @@ def _run(scan):
     tree = [root, 0, 0, {}, ""]
     q = queue.Queue()
     q.put((root, tree))
-    n = min(12, max(4, os.cpu_count() or 4))
+    n = min(8, max(2, (os.cpu_count() or 4) // 2))  # leaves cores for whatever else is open
     bigs, typess = [[] for _ in range(n)], [{} for _ in range(n)]
-    ts = [threading.Thread(target=_worker, args=(q, scan, bigs[i], typess[i]), daemon=True) for i in range(n)]
+    ts = [threading.Thread(target=_feed, args=(q, scan, bigs[i], typess[i]), daemon=True) for i in range(n)]
     for t in ts:
         t.start()
     q.join()  # every folder listed (or skipped after a cancel)
@@ -136,8 +270,9 @@ def _run(scan):
     for t in typess:
         for k, v in t.items():
             types[k] = types.get(k, 0) + v
-    _total(tree)
-    scan.update(_big=big, _types=types, tree=tree, running=False, done=True,
+    scan["current"] = "Adding it up…"
+    kinds = _total(tree)
+    scan.update(_kinds=kinds, _big=big, _types=types, tree=tree, running=False, done=True,
                 elapsed=round(time.monotonic() - scan["_t0"], 1), cancelled=scan["_cancel"].is_set())
 
 
@@ -187,6 +322,7 @@ def view(root, parts=()):
         return None
     node = s["tree"]
     drive = len(root.rstrip("\\")) == 2
+    kinds = s.get("_kinds") or {}
 
     def stays(rel):  # no Recycle button where tobin.py would always refuse; it still checks every move itself
         top = rel[0].lower()
@@ -206,7 +342,8 @@ def view(root, parts=()):
     types = sorted(s["_types"].items(), key=lambda t: -t[1])[:12]
     return {"root": root, "parts": list(parts or ()), "path": path, "size": node[1], "files": node[2],
             "items": [{"name": k[0], "size": k[1], "files": k[2], "dir": k[3] is not None, "flag": k[4], "stays": stays([*(parts or ()), k[0]]),
-                       "kids": len(k[3]) if k[3] else 0} for k in shown],
+                       "kind": KINDS[_kind(k[0]) if k[3] is None else kinds.get(id(k), 7)], "again": _again(k, node[3]),
+                       "kids": _nest(k, kinds, node[1] * 0.0015, 2)} for k in shown],
             "rest": {"n": len(rest), "size": sum(k[1] for k in rest)},
             "big": [{"path": p, "size": sz, "stays": stays(p[len(root.rstrip(chr(92))) + 1:].split(chr(92)))} for sz, p in big[:25]],
             "types": [{"ext": e, "size": sz} for e, sz in types] if not parts else [],
@@ -275,7 +412,9 @@ def recycle(path):
     return ""
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and "--walk" in sys.argv:
+    walker_main()
+elif __name__ == "__main__":
     import sys
     r = sys.argv[1] if len(sys.argv) > 1 else "C:\\"
     print(drives())
