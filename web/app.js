@@ -2707,7 +2707,7 @@ function showTab(v) {
   if (v === "focus") renderPomo();
   if (v === "clean" && !CL.scan) loadClean();
   if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); loadBattery(); loadJunk(); }
-  if (v === "monitors") loadMonitors();
+  if (v === "monitors") { loadMonitors(); loadBoxes(); }
   if (v === "search") loadFind();
   if (v === "downloads") loadDl();
   if (v === "pc") loadPC();
@@ -2841,6 +2841,7 @@ function searchItems() {
     ["Storage map", "Clean", () => goTab("clean", "#st-card")],
     ["Drive health", "Clean", () => goTab("clean", "#dh-card")],
     ["Project junk, node_modules and build folders", "Clean", () => goTab("clean", "#pj-card")],
+    ["Desktop boxes: folders, notes, to-dos, clock", "Monitors", () => goTab("monitors", "#bx-card")],
     ["Performance check: what holds back my frame rate", "PC", () => goTab("pc", "#tune-card")],
     ["Remove apps that came with Windows, or put them back", "PC", () => goTab("pc", "#wa-card")],
     ["Search inside my files, documents and screenshots", "Search", () => goTab("search")],

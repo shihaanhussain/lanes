@@ -2,6 +2,13 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.55.0
+
+- `boxes.py`, Desktop boxes in the Monitors tab: folder, note, to-do and clock. Lanes saves (store key `boxes`); one tkinter process only draws, and is stopped while a game's mode is on. No hooks, nothing drawn over a game.
+- 24 December 2026, desktop: four real boxes used 25 MB and under 1% of one core, stayed behind windows, came up with Show desktop and went back. Riot's folders are refused and shortcuts to Riot get a plain logo.
+- Left out for now: dragging files into a box, thumbnails, grouping boxes, weather, music and clipboard history.
+- Not tested for real: two screens, screens with different text sizes, a laptop being docked, a cloud-only file, a box coming back after a real game.
+
 # Lanes 1.54.0
 
 - `tune.py`, the Performance check in the PC tab: reads the hardware and Windows, ranks what is worth fixing, changes only four groups of this user's own settings (with Undo) and explains BIOS steps. Never offered: turning off Memory integrity, Defender or Secure Boot, boot timers, services in bulk. Riot and FACEIT can require Memory integrity.

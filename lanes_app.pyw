@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune
+import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.54.0"
+VERSION = "1.55.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -929,6 +929,21 @@ class Api(controls.Controls):
 
     def tune_open(self, page):
         return tune.show(str(page))
+
+    def boxes(self):
+        return boxes.status()
+
+    def box_add(self, kind, title="", path=""):
+        return boxes.add(str(kind), str(title or ""), str(path or ""))
+
+    def box_rename(self, i, title):
+        return boxes.rename(str(i), str(title or ""))
+
+    def box_remove(self, i):
+        return boxes.remove(str(i))
+
+    def boxes_on(self, on):
+        return boxes.turn(bool(on))
 
     def win_apps_restore(self, pfn):
         return winapps.restore(str(pfn))
@@ -1987,6 +2002,17 @@ def keep_index():
         time.sleep(60)
 
 
+def keep_boxes():
+    """The desktop boxes: shown while Lanes runs, gone while a game's mode is on."""
+    while not QUITTING[0]:
+        try:
+            boxes.tick(BOXES_OFF[0] or in_game())
+        except Exception as exc:
+            log_crash("boxes", repr(exc))
+        time.sleep(3)
+    boxes.stop()
+
+
 def quit_all():
     if not _exit_lock.acquire(blocking=False):
         return
@@ -1999,6 +2025,8 @@ def quit_all():
         attempt("reconnect", endpoint_tools.cancel_all)
         attempt("search", finder.stop)
         attempt("downloads", fetch.stop)
+        BOXES_OFF[0] = True
+        attempt("boxes", boxes.tick, True)
         attempt("devices", device_sessions.shutdown)
         attempt("gpu_fan", lambda: store.get("nv_fan_override") and __import__("hardware_controls").desktop_gpu_fan(undo=True))
         attempt("wake", pc_platform.awake.update, 0)
@@ -2026,6 +2054,7 @@ def quit_all():
 
 
 QUITTING = [False]
+BOXES_OFF = [False]  # Lanes is quitting
 
 
 def hotkey_thread():
@@ -2583,6 +2612,7 @@ def selftest():
             wa = API.win_apps()  # read-only: Windows' own list
             check("Windows' own apps are read", "error" not in wa and wa["apps"] and all(a["advice"] in ("safe", "choice", "keep") for a in wa["apps"]), wa)
             tn = API.tune_scan()  # read-only: nothing is changed
+            check("desktop boxes can be drawn", boxes.trial() and API.boxes()["list"] == [], API.boxes())
             check("the performance check reads this PC", len(tn["rows"]) >= 5 and all(r["state"] in ("do", "ok", "note") for r in tn["rows"]), tn)
             check("RAM keeper answers", API.ram_keep()["pct"] in ramkeep.LIMITS and API.ram_keep_set(pct=1) != "")
             fs, ds = finder.state(), API.dl_state()  # read-only: no indexing, no download
@@ -2686,6 +2716,8 @@ if __name__ == "__main__":
         finder.index_main(sys.argv[2:])
     elif sys.argv[1:2] == ["--fetch"]:
         fetch.worker_main()
+    elif sys.argv[1:2] == ["--boxes"]:
+        boxes.worker_main()
     elif "--fps" in sys.argv:  # started elevated by the admin task: one game's frame times
         tweaks.fps_capture(sys.argv[sys.argv.index("--fps") + 1])
     elif getattr(sys, "frozen", False) and Path(sys.executable).stem.lower().startswith("lanes-setup"):

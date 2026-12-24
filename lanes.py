@@ -1435,8 +1435,9 @@ def _ico(pid, name):
     return i
 
 
-def _icon_png(path):
-    """The program's own logo (the one Explorer shows for the exe) as a PNG data URL, or ''."""
+def _icon_png(path, kind=0):
+    """The program's own logo (the one Explorer shows for the exe) as a PNG data URL, or ''. With kind (file attributes):
+    the logo for that type of name, without looking at any file."""
     import base64, io
     from ctypes import wintypes as w
     try:
@@ -1469,7 +1470,7 @@ def _icon_png(path):
     g.GetObjectW.argtypes = [V, ctypes.c_int, V]
     g.GetDIBits.argtypes = [V, V, ctypes.c_uint, ctypes.c_uint, V, V, ctypes.c_uint]
     info, ii = SHFILEINFO(), ICONINFO()
-    if not sh.SHGetFileInfoW(path, 0, ctypes.byref(info), ctypes.sizeof(info), 0x100) or not info.hIcon:  # SHGFI_ICON
+    if not sh.SHGetFileInfoW(path, kind, ctypes.byref(info), ctypes.sizeof(info), 0x110 if kind else 0x100) or not info.hIcon:  # SHGFI_ICON
         return ""
     hdc = None
     try:

@@ -95,10 +95,11 @@ above apply. Anything that talks to another device or program is off until the u
 - What holds the frame rate back, what each fix is worth, one-click changes with Undo, and BIOS steps in plain words.
 - Apps that came with the PC, removed for everyone, and makers' trials.
 
-## 1.55: Desktop
+## 1.55: Desktop (built 24 December 2026)
 
 - Boxes on the desktop that show real folders, notes, to-dos and the clock, placed per screen. Files stay ordinary files.
-- Prompted by DeskBox (GPL-3.0): ideas only, no code. Nothing is drawn over a game, and it all hides in a gaming mode.
+- Prompted by DeskBox (GPL-3.0): ideas only, no code. Nothing is drawn over a game, and it all closes in a gaming mode.
+- Later: drag files into a box, thumbnails, boxes grouped in tabs, clipboard history, weather and music.
 
 ## 1.56: Files
 

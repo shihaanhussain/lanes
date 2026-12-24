@@ -435,6 +435,7 @@ header > [data-tip]:last-child:hover::after, header .btn[data-tip]:hover::after 
 .fd-tips { display: flex; flex-wrap: wrap; gap: 6px; } .fd-tips .chip { border: 0; cursor: pointer; font: inherit; font-size: 12.5px; }
 .fd-empty { display: flex; flex-direction: column; gap: 6px; } .fd-meant { padding: 0 10px 8px; }
 .fd-opt { display: flex; align-items: center; gap: 10px; margin: 10px 0; font-size: 13px; }
+.bx-stack { margin-top: 14px; } .bx-add { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .tn-row { display: flex; align-items: center; gap: 10px; padding: 10px 2px; font-size: 13px; } .tn-row + .tn-row { border-top: 1px solid var(--line); } .tn-row .st-n { white-space: normal; } .tn-row .chip { white-space: nowrap; } .tn-row .chip.ok { color: var(--up); } .tn-steps { margin: 8px 0 2px; padding-left: 20px; line-height: 1.6; } .tn-more { margin: 10px 0 4px; }
 .wa-row { display: flex; align-items: center; gap: 12px; padding: 8px 2px; font-size: 13px; } .wa-row + .wa-row { border-top: 1px solid var(--line); } .wa-row .st-n { white-space: normal; } .wa-row .chip.ok { color: var(--up); } .wa-head { font-size: 12.5px; font-weight: 600; margin: 14px 0 2px; }
 #dl-at { width: 130px; } .dl-need { display: flex; align-items: center; gap: 10px; margin: 4px 0; } .dl-set { margin: 0 0 8px; }
