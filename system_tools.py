@@ -8,12 +8,18 @@ PS = SYSTEM / "WindowsPowerShell/v1.0/powershell.exe"
 _LOCK = threading.Lock()
 
 
+def ps_env(env=None):
+    """The environment for Windows PowerShell. Started from PowerShell 7, Lanes inherits a module path whose modules
+    Windows PowerShell can't load, so it is left out and Windows PowerShell uses its own."""
+    return {k: v for k, v in (env or os.environ).items() if k.upper() != "PSMODULEPATH"}
+
+
 def ps(script, timeout=25, env=None):
     prefix = "$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new();"
     try:
         r = subprocess.run([str(PS),"-NoProfile","-NonInteractive","-Command",prefix+script],
                            creationflags=subprocess.CREATE_NO_WINDOW,timeout=timeout,
-                           capture_output=True,encoding="utf8",errors="replace",env=env)
+                           capture_output=True,encoding="utf8",errors="replace",env=ps_env(env))
     except subprocess.TimeoutExpired as exc:  # callers handle RuntimeError; a busy PC must not crash them
         raise RuntimeError("Windows took too long to answer.") from exc
     if r.returncode:

@@ -6,6 +6,8 @@ The explanations use each event's fields, not its message text, so they work in 
 naming Vanguard is left out."""
 import base64, json, re, subprocess, threading, time
 
+import system_tools
+
 PERIODS = {"24h": 1, "7d": 7, "30d": 30}
 MAX_EVENTS = 6000
 _CACHE = {}
@@ -188,7 +190,7 @@ def _read(days):
     code = SCRIPT.replace("__DAYS__", str(int(days))).replace("__MAX__", str(MAX_EVENTS))
     enc = base64.b64encode(code.encode("utf-16-le")).decode()
     r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                        "-EncodedCommand", enc], capture_output=True, timeout=120,
+                        "-EncodedCommand", enc], capture_output=True, timeout=120, env=system_tools.ps_env(),
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     text = r.stdout.decode("utf-8", "replace").strip()
     if not text:

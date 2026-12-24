@@ -4,8 +4,9 @@ Runs inside a download's own process (fetch.worker_main). The file is fetched in
 file; a note beside it says how far each piece got. A later run carries on only when the site can send parts of a file
 and says it is still the same file. Redirects are checked like the link itself."""
 import collections, json, mimetypes, os, re, shutil, threading, time, urllib.error, urllib.request
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urldefrag, urljoin, urlsplit, urlunsplit
 
 PIECE = 8 << 20
 LINKS = 4  # connections for one file
@@ -91,6 +92,76 @@ def sniff(url):
                 "page": kind in PAGES and not (h.get_content_disposition() == "attachment")}
 
 
+TYPES = {"Pictures": "jpg jpeg png gif webp avif bmp svg tif tiff heic ico psd",
+         "Documents": "pdf doc docx xls xlsx ppt pptx odt ods odp rtf txt csv epub mobi md",
+         "Archives and apps": "zip 7z rar gz tgz xz bz2 zst tar iso exe msi msix msixbundle appx apk jar whl deb rpm dmg",
+         "Video": "mp4 mkv webm mov avi m4v wmv", "Sound": "mp3 m4a flac wav ogg opus aac"}
+TYPE = {"." + e: t for t, es in TYPES.items() for e in es.split()}
+PAGE_MAX, FILES_MAX = 8 << 20, 300
+
+
+class _Files(HTMLParser):
+    """The addresses a page links to or shows. Nothing on the page is run."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.base, self.title, self.found, self._in = "", "", [], False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        self._in = tag == "title"
+        if tag == "base" and not self.base:
+            self.base = a.get("href") or ""
+        for u in (a.get("href") if tag == "a" else None, a.get("src") if tag in ("img", "video", "audio", "source") else None):
+            if u:
+                self.found.append(u.strip())
+
+    def handle_endtag(self, tag):
+        self._in = False
+
+    def handle_data(self, data):
+        if self._in and not self.title:
+            self.title = " ".join(data.split())[:150]
+
+
+def page_files(url):
+    """The files a web page links to: {url, title, items: [{url, title, type}], total}."""
+    import fetch
+    with _open(url) as r:
+        if r.headers.get_content_type() not in ("text/html", "application/xhtml+xml"):
+            raise ValueError("That link is a file, not a page. Use Look up.")
+        raw, at = r.read(PAGE_MAX), r.url
+        try:
+            text = raw.decode(r.headers.get_content_charset() or "utf-8", "replace")
+        except LookupError:
+            text = raw.decode("utf-8", "replace")
+    p = _Files()
+    p.feed(text)
+    base, out = urljoin(at, p.base), {}
+    for u in p.found:
+        try:
+            u = fetch.check_url(quote(urldefrag(urljoin(base, u))[0], "/%:@!$&'()*+,;=~?[]#"))
+        except ValueError:
+            continue
+        name = clean(unquote(urlsplit(u).path.rsplit("/", 1)[-1]))
+        kind = TYPE.get(os.path.splitext(name)[1].lower())
+        if kind:
+            out.setdefault(u, {"url": u, "title": name, "type": kind})
+    return {"url": at, "title": p.title or urlsplit(at).hostname, "items": list(out.values())[:FILES_MAX], "total": len(out)}
+
+
+def continues(url, work):
+    """Whether a new link is to the very file whose part is in work. None when there is no part to lose."""
+    try:
+        old = json.loads(Path(work, "data.json").read_text(encoding="utf-8"))
+        if not any(old["got"]):
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    i = sniff(url)
+    return bool(i["ranges"] and i["same"] and i["same"] == old.get("same") and i["total"] == old.get("total"))
+
+
 def _room(work, need):
     if need > shutil.disk_usage(work).free:
         raise OSError(28, "No space left on the drive")
@@ -99,6 +170,8 @@ def _room(work, need):
 def run(url, work, say, pace):
     """Fetch url into work. Returns (part file, name)."""
     i = sniff(url)
+    if i["page"]:
+        raise ValueError("The site sent a web page instead of the file. The link may have run out.")
     part, note = os.path.join(work, "data.part"), os.path.join(work, "data.json")
     resume = bool(i["ranges"] and i["same"])
     say(title=i["name"], resume=resume)

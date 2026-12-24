@@ -64,6 +64,8 @@ FAKE.write_text(r'''
 import json, os, subprocess, sys, time
 j = json.loads(sys.stdin.readline()); say = lambda **k: print(json.dumps(k), flush=True)
 u = j["url"]
+if j["do"] == "page": say(ok=True, url=u, title="P", items=[] if "none" in u else [{"url": u + "/a.pdf", "title": "a.pdf", "type": "Documents"}], total=1); sys.exit()
+if j["do"] == "same": say(ok=True, same="other" not in u); sys.exit()
 if j["do"] == "probe": say(ok=True, list=False, title="T"); sys.exit()
 f = os.path.join(j["work"], "clip.mp4"); open(f, "wb").write(b"x" * 1000)
 say(pct=50, speed=1, eta=1, size=1000)
@@ -88,6 +90,7 @@ fetch._start = fake
 job = lambda u: next(j for j in fetch.state()["jobs"] if j["url"] == u)
 idle = lambda: all(j["state"] not in ("waiting", "running") for j in fetch.state()["jobs"])
 B = "https://example.com/"
+check("a page on this PC is refused", "error" in fetch.page("file:///c:/x"))
 check("a link is looked up", fetch.probe(B + "v")["title"] == "T" and "error" in fetch.probe("file:///c:/x"))
 for n in ("one", "two", "crash", "fail", "outside"):
     fetch.add(B + n, "best")
@@ -142,7 +145,7 @@ again()
 check("a paused one stays paused after Lanes opens again", job(S1)["state"] == "paused" and parts(S1) and not fetch._RUN["threads"])
 check("resume carries on", fetch.resume(job(S1)["id"]) and wait(lambda: job(S1)["state"] == "running" and fetch._RUN["procs"]))
 again()
-check("a running one carries on after Lanes opens again", wait(lambda: job(S1)["state"] == "running") and parts(S1))
+check("a running one carries on after Lanes opens again", wait(lambda: job(S1)["state"] == "running" and parts(S1)))
 check("the same link isn't added twice while one is live", "already" in fetch.add(S1, "best"))
 wait(lambda: fetch._RUN["procs"])
 check("limits are checked", fetch.set_prefs(5, "slow") and not fetch.set_prefs(3, "slow") and not fetch.set_prefs(5, "x"))
@@ -198,6 +201,53 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet,
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 fetch._start, fetch.check_url = real, lambda u: u
 L = f"http://127.0.0.1:{srv.server_port}/tone.wav"
+# after the last download, and the extras on a finished or stopped one
+import hashlib
+fetch._start = fake
+fetch.busy[0], fetch.GRACE = (lambda: False), 0.6
+down, shown, told = [], [], []
+fetch.power[0], fetch.warn[0], fetch.can_sleep = (lambda w: down.append(w) or "It said no."), (lambda: shown.append(1)), (lambda: False)
+for j in list(fetch.JOBS):
+    fetch.cancel(j["id"]); fetch.forget(j["id"])
+wait(lambda: not fetch._RUN["threads"])
+check("only what this PC can do is offered", not fetch.set_after("sleep") and not fetch.set_after("format") and fetch.set_after("off") and not fetch.state()["sleep"])
+fetch.add(B + "p1"); fetch.add(B + "slowp")
+wait(lambda: job(B + "p1")["state"] == "done"); time.sleep(0.9)
+check("it waits for every download", not down and fetch.state()["after"] == "off")
+fetch.cancel(job(B + "slowp")["id"]); wait(lambda: not fetch._RUN["threads"]); time.sleep(0.9)
+check("cancelling the last one doesn't turn the PC off", not down and not shown)
+fetch.add(B + "p2")
+check("a countdown shows first", wait(lambda: fetch.state()["power"]) and fetch.state()["power"]["what"] == "off" and shown and not down)
+fetch.stay_on(); time.sleep(0.9)
+check("Cancel keeps the PC on, and it is asked for each time", not down and not fetch.state()["power"] and fetch.state()["after"] == "")
+fetch.set_after("off"); fetch.add(B + "p3"); wait(lambda: fetch.state()["power"]); fetch.add(B + "slowq"); time.sleep(1)
+check("a download added meanwhile keeps it on", not down)
+fetch.cancel(job(B + "slowq")["id"]); wait(lambda: not fetch._RUN["threads"])
+fetch.set_after("off"); fetch.add(B + "p4"); wait(lambda: fetch.state()["power"]); fetch.busy[0] = lambda: True; time.sleep(1)
+check("so does a game", not down)
+fetch.busy[0] = lambda: False
+fetch.set_after("off"); fetch.add(B + "p5")
+check("otherwise it happens, once, and a refusal is told", wait(lambda: down == ["off"], 5) and wait(lambda: told.append(fetch.state()["why"]) or any(told)) and [t for t in told if t] == ["It said no."] and fetch.state()["why"] == "", (down, told))
+d = job(B + "p5")
+sums = [hashlib.new(n, Path(d["file"]).read_bytes()).hexdigest() for n in ("md5", "sha1", "sha256", "sha384", "sha512")]
+check("every usual checksum is understood", all(fetch.verify(d["id"], f"  {s.upper()} *clip.mp4")["ok"] for s in sums), sums)
+check("a wrong one, no checksum and a missing file are told", "not match" in fetch.verify(d["id"], "0" * 64)["said"] and "isn't a checksum" in fetch.verify(d["id"], "hello")["said"]
+      and "any more" in fetch.verify("0" * 12, sums[2])["said"])
+pages = [fetch.page(x) for x in (B + "docs", B + "none")]
+check("a page's files are asked for", pages[0].get("items") and "error" in pages[1], pages)
+fetch.add(B + "slowfile", "file"); wait(lambda: job(B + "slowfile")["pct"] == 50)
+f = job(B + "slowfile")["id"]
+check("a new link needs a stopped download", "Pause" in fetch.relink(f, B + "slownew"))
+fetch.pause(f); wait(lambda: not fetch._RUN["threads"])
+check("a link to another file is refused and changes nothing", "different" in fetch.relink(f, B + "other") and job(B + "slowfile")["state"] == "paused")
+check("the right one carries on in the same part files", fetch.relink(f, B + "slownew") == "" and job(B + "slownew")["id"] == f and wait(lambda: job(B + "slownew")["state"] == "running") and (D / f".lanes-{f}").is_dir())
+fetch.cancel(f); wait(lambda: not fetch._RUN["threads"])
+fetch.add(B + "slowvid"); v = job(B + "slowvid")["id"]; fetch.pause(v)
+check("a video has no new link", "Pause" in fetch.relink(v, B + "x"))
+fetch.cancel(v)
+for j in list(fetch.JOBS):
+    fetch.forget(j["id"])
+fetch._start = real
 check("the bundled yt-dlp has a version", fetch.version())
 check("yt-dlp starts in its own process", fetch._ask({"do": "trial", "lib": ""}, 60).get("version"))
 fetch.tools = lambda: bare  # the same on every PC

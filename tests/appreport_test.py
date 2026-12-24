@@ -143,6 +143,12 @@ try:
     system_tools.ps = real_ps
     got = A._signed({"exe": os.path.join(os.environ["SystemRoot"], "explorer.exe"), "folder": str(P / "Paint"), "store": False})
     check("Windows' own answer on a signature", got["signed"]["state"] == "yes" and "Microsoft" in got["signed"]["by"] and got["tasks"] == [], got)
+    mods = WORK / "ps7" / "Microsoft.PowerShell.Security"
+    mods.mkdir(parents=True)
+    (mods / "Microsoft.PowerShell.Security.psd1").write_text("@{ModuleVersion='7.0.0.0';PowerShellVersion='3.0';NestedModules='Nope.dll';CmdletsToExport=@('Get-AuthenticodeSignature')}")
+    os.environ["PSModulePath"] = f"{mods.parent};{os.environ.get('PSModulePath', '')}"
+    got = A._signed({"exe": os.path.join(os.environ["SystemRoot"], "explorer.exe"), "folder": str(P / "Paint"), "store": False})
+    check("also when Lanes was started from PowerShell 7", got["signed"]["state"] == "yes", got)
     got = A._signed({"exe": str(P / "Paint" / "paint.exe"), "folder": str(P / "Paint"), "store": False})
     check("and on an unsigned file", got["signed"] == {"state": "no", "by": ""}, got)
 finally:

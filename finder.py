@@ -222,9 +222,10 @@ class Ocr:
             return ""
         try:
             if not self.p or self.p.poll() is not None:
+                import system_tools
                 ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
                 self.p = subprocess.Popen([str(ps), "-NoProfile", "-NonInteractive", "-Command", OCR_PS], stdin=subprocess.PIPE,
-                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", creationflags=NOWIN)
+                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", creationflags=NOWIN, env=system_tools.ps_env())
                 if self.p.stdout.readline().strip() != "ready":  # no language Windows can read, or no such feature
                     self.close()
                     self.off = True

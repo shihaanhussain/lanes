@@ -272,8 +272,8 @@ def _catalogue(d, licence_file):
 # ---------- the slower parts, each in its own thread ----------
 SIGN = r"""
 $o=@{status='';signer='';tasks=@()}
-if ($env:LANES_EXE) { $s=Get-AuthenticodeSignature -LiteralPath $env:LANES_EXE; $o.status=[string]$s.Status
- if ($s.SignerCertificate) { $o.signer=$s.SignerCertificate.GetNameInfo('SimpleName',$false) } }
+if ($env:LANES_EXE) { try { $s=Get-AuthenticodeSignature -LiteralPath $env:LANES_EXE; $o.status=[string]$s.Status
+ if ($s.SignerCertificate) { $o.signer=$s.SignerCertificate.GetNameInfo('SimpleName',$false) } } catch {} }
 if ($env:LANES_DIR) { $o.tasks=@(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' } | ForEach-Object { $t=$_
  foreach ($a in $t.Actions) { if ($a.Execute -and [Environment]::ExpandEnvironmentVariables($a.Execute).Trim('"').StartsWith($env:LANES_DIR+'\',[StringComparison]::OrdinalIgnoreCase)) { $t.TaskName; break } } }) }
 ConvertTo-Json -InputObject $o -Compress

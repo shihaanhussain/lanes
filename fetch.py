@@ -7,7 +7,7 @@ the part files stay when Lanes closes, so downloads carry on the next time it op
 
 ffmpeg (joining the best picture and sound, making MP3) and Deno or Node (some YouTube videos) are used when the PC
 has them; without them the simpler choices still work."""
-import json, mimetypes, os, re, shutil, subprocess, sys, threading, time, uuid
+import hashlib, json, mimetypes, os, re, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -38,10 +38,15 @@ _LOCK, _NAME, _SAVE = threading.RLock(), threading.Lock(), threading.Lock()
 AT_ONCE = 3
 LIMITS = (0, 1, 2, 5, 10, 20, 50)  # MB a second, 0 for none
 GAME = ("slow", "pause", "off")  # while a game is on: at most 1 MB a second, stopped, or no change
-_RUN = {"procs": {}, "threads": {}, "sent": {}, "share": 0, "manager": None, "closing": False, "loaded": False}
+_RUN = {"procs": {}, "threads": {}, "sent": {}, "share": 0, "manager": None, "closing": False, "loaded": False, "after": "", "power": None}
 _WAKE = threading.Event()
 _TOOLS = {"t": -99.0, "v": None}
 busy = [lambda: False]  # set by lanes_app: a game is on
+power = [lambda what: ""]  # set by lanes_app: sleep or shut down, "" or why not
+warn = [lambda: None]  # set by lanes_app: show the window, as the countdown has begun
+AFTER = ("", "sleep", "off")  # once everything has finished
+GRACE = 60  # seconds to say no
+SUMS = {32: "md5", 40: "sha1", 64: "sha256", 96: "sha384", 128: "sha512"}  # by how many digits a checksum has
 
 
 def check_url(url):
@@ -263,6 +268,10 @@ def worker_main():
             _say(ok=os.path.realpath(yt_dlp.__file__).startswith(os.path.realpath(job["lib"])), version=yt_dlp.version.__version__)
         elif job["do"] == "probe":
             _probe(job)
+        elif job["do"] == "page":
+            _say(ok=True, **filedl.page_files(job["url"]))
+        elif job["do"] == "same":
+            _say(ok=True, same=filedl.continues(job["url"], job["work"]))
         else:
             _download(job, pace)
     except Exception as e:
@@ -286,7 +295,9 @@ def _end(p):
     """End a worker and the ffmpeg it started."""
     import psutil
     try:
-        kids = psutil.Process(p.pid).children(recursive=True)
+        me = psutil.Process(p.pid)
+        me.suspend()  # so it can't start another one between the count and the end
+        kids = me.children(recursive=True)
     except psutil.Error:
         kids = []
     for x in [*kids, p]:
@@ -332,6 +343,18 @@ def probe(url):
     if not out.get("ok"):
         return {"error": out.get("error") or "The site took too long to answer. Try again."}
     return {**out, "url": u}
+
+
+def page(url):
+    """The files a page links to: {url, title, items: [{url, title, type}], total}, or {"error"}."""
+    try:
+        u = check_url(url)
+    except ValueError as e:
+        return {"error": str(e)}
+    out = _ask({"do": "page", "url": u}, 60)
+    if not out.get("ok"):
+        return {"error": out.get("error") or "The site took too long to answer. Try again."}
+    return out if out["items"] else {"error": "That page doesn't link to any files Lanes can see. Pages that build their list with scripts show none."}
 
 
 KEPT = ("id", "url", "title", "kind", "fmt", "subs", "tags", "auto", "at", "folder", "state", "pct", "size", "resume", "file", "error", "t")
@@ -478,6 +501,7 @@ def _guard(job):
     finally:
         with _LOCK:
             _RUN["threads"].pop(job["id"], None)
+            ended = job["state"] in ("done", "failed")
             if job["state"] in ("done", "cancelled"):
                 _clear(job)
             elif job["state"] == "failed":
@@ -487,6 +511,104 @@ def _guard(job):
                     pass
         _save()
         _WAKE.set()
+        if ended:
+            _all_done()
+
+
+def _busy_jobs():
+    return any(j["state"] in ("waiting", "running") for j in JOBS)
+
+
+def set_after(what):
+    """What the PC does once nothing is left to download. Asked for each time: it is off again when Lanes opens."""
+    if what not in AFTER or what == "sleep" and not can_sleep():
+        return False
+    with _LOCK:
+        _RUN["after"] = what
+    return True
+
+
+def can_sleep():
+    """False on PCs without ordinary sleep, such as laptops that only have Modern Standby."""
+    import ctypes
+    try:
+        return bool(ctypes.WinDLL("powrprof").IsPwrSuspendAllowed())
+    except OSError:
+        return False
+
+
+def _all_done():
+    """The last download has ended: start the countdown if one was asked for."""
+    game = bool(busy[0]())
+    with _LOCK:
+        what = _RUN["after"]
+        if not what or _RUN["closing"] or _busy_jobs():
+            return
+        _RUN["after"] = ""
+        if game:
+            return
+        _RUN["power"] = p = {"what": what, "at": time.time() + GRACE, "no": threading.Event()}
+    threading.Thread(target=_countdown, args=(p,), daemon=True, name="after downloads").start()
+
+
+def _countdown(p):
+    warn[0]()
+    said = p["no"].wait(max(0, p["at"] - time.time()))
+    game = bool(busy[0]())
+    with _LOCK:
+        _RUN["power"] = None
+        if said or game or _RUN["closing"] or _busy_jobs():  # told not to, or there is something to stay on for
+            return
+    _RUN["why"] = power[0](p["what"]) or ""
+
+
+def stay_on():
+    """No to the countdown."""
+    with _LOCK:
+        if _RUN["power"]:
+            _RUN["power"]["no"].set()
+
+
+def verify(job_id, text):
+    """Does a finished file match the checksum its site gives? {"ok", "said"}"""
+    j = next((x for x in JOBS if x["id"] == job_id), None)
+    if not j or j["state"] != "done" or not os.path.isfile(j["file"] or ""):
+        return {"ok": False, "said": "That file isn't there any more."}
+    want = next((w.lower() for w in re.findall(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,128}(?![0-9A-Za-z])", str(text or "")) if len(w) in SUMS), "")
+    if not want:
+        return {"ok": False, "said": "That isn't a checksum. It is a line of 32 to 128 digits and letters from a to f."}
+    try:
+        with open(j["file"], "rb") as f:
+            got = hashlib.file_digest(f, SUMS[len(want)]).hexdigest()
+    except OSError:
+        return {"ok": False, "said": "Lanes couldn't read the file."}
+    name = SUMS[len(want)].upper().replace("SHA", "SHA-")
+    if got != want:
+        return {"ok": False, "said": f"It does not match. The file is damaged, a different version, or not the one the site means. Its {name} is {got}."}
+    return {"ok": True, "said": f"It matches the {name}, so the file is whole." + (" This kind of checksum finds damage, but can be faked." if len(want) < 64 else "")}
+
+
+def relink(job_id, url):
+    """Carry on with a stopped file download from a new link, when the old one has run out. "" or why not."""
+    try:
+        u = check_url(url)
+    except ValueError as e:
+        return str(e)
+    can = lambda j: j and j["kind"] == "file" and j["state"] in ("paused", "failed")
+    j = next((x for x in JOBS if x["id"] == job_id), None)
+    if not can(j):
+        return "Pause the download first."
+    out = _ask({"do": "same", "url": u, "work": _work(j)}, 60)
+    if not out.get("ok"):
+        return out.get("error") or "The site took too long to answer. Try again."
+    if out["same"] is False:
+        return "That link is to a different or newer file, so what you have can't be carried on. Add it as a new download."
+    with _LOCK:
+        if not can(j):
+            return "Pause the download first."
+        j["url"] = u
+    resume(job_id)
+    return ""
 
 
 def _free_name(dest):
@@ -626,12 +748,13 @@ def state():
     _load()
     have, want = tools(), prefs()
     with _LOCK:
-        jobs = [dict(j) for j in reversed(JOBS)]
+        jobs, p = [dict(j) for j in reversed(JOBS)], _RUN["power"]
     for j in jobs:
         j["gone"] = j["state"] == "done" and not os.path.exists(j["file"] or "")
     game = any(j["state"] in ("waiting", "running") for j in jobs) and want["game"] != "off" and bool(busy[0]())
     return {"jobs": jobs, "folder": folder(), "ffmpeg": bool(have["ffmpeg"]), "blocked": bool(have.get("blocked")), "js": bool(have["js"]), "version": version(),
             "formats": {"video": formats("best", have["ffmpeg"]), "sound": formats("sound", have["ffmpeg"]), "file": (AS_IS,)},
+            "after": _RUN["after"], "sleep": can_sleep(), "power": p and {"what": p["what"], "left": max(0, round(p["at"] - time.time()))}, "why": _RUN.pop("why", ""),
             "held": game, "limits": LIMITS, **want, "helper": dict(dltools.STATE)}
 
 

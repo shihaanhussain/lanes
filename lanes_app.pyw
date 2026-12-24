@@ -25,7 +25,7 @@ import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, check
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.58.0"
+VERSION = "1.59.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -445,6 +445,7 @@ class Api(controls.Controls):
 
     def _daemon(self):
         finder.busy[0] = fetch.busy[0] = in_game
+        fetch.power[0], fetch.warn[0] = power_down, downloads_ended
         threading.Thread(target=keep_index, daemon=True, name="search updates").start()
         threading.Thread(target=keep_tidy, daemon=True, name="tidy").start()
         if store.get("cli"):
@@ -863,6 +864,21 @@ class Api(controls.Controls):
 
     def dl_reveal(self, job):
         return fetch.reveal(job)
+
+    def dl_page(self, url):
+        return fetch.page(url)
+
+    def dl_check(self, job, text):
+        return fetch.verify(job, text)
+
+    def dl_relink(self, job, url):
+        return fetch.relink(job, url)
+
+    def dl_after(self, what):
+        return fetch.set_after(str(what or ""))
+
+    def dl_stay_on(self):
+        fetch.stay_on()
 
     def dl_folder(self, path):
         return fetch.set_folder(path)
@@ -2044,6 +2060,21 @@ def in_game():
     """A game's mode is on: indexing pauses and no new download starts."""
     st = lanes.load(lanes.STATE, {})
     return bool(API.running() and st.get("profile") and (st["profile"] == "Gaming" or (st.get("session") or {}).get("game")))
+
+
+def downloads_ended():
+    """Every download has ended and the PC will sleep or shut down: show the countdown and its Cancel button."""
+    if API._window:
+        show_window()
+        API._window.evaluate_js("goTab('downloads')")
+
+
+def power_down(what):
+    """Sleep or shut down as the user asked. Shutting down doesn't force apps, so unsaved work can still hold it up."""
+    if what == "sleep":
+        return "" if ctypes.WinDLL("powrprof").SetSuspendState(0, 0, 0) else "Windows wouldn't put the PC to sleep."
+    r = subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "shutdown.exe"), "/s", "/t", "0"], capture_output=True, creationflags=0x08000000)
+    return "Windows wouldn't shut the PC down." if r.returncode else ""
 
 
 def keep_index():

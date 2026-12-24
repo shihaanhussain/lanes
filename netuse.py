@@ -5,6 +5,7 @@ They are read through Windows' NetworkInformation API in Windows PowerShell, whi
 No admin, nothing changed. Riot, Vanguard and anti-cheat programs are left out."""
 import base64, json, ntpath, os, subprocess, threading, time
 
+import system_tools
 from cleaner import _never_name
 
 PERIODS = {"today": None, "7d": 7, "30d": 30}
@@ -49,7 +50,7 @@ def _read(start):
     code = SCRIPT.replace("__START__", str(int(start)))
     enc = base64.b64encode(code.encode("utf-16-le")).decode()
     r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                        "-EncodedCommand", enc], capture_output=True, timeout=90,
+                        "-EncodedCommand", enc], capture_output=True, timeout=90, env=system_tools.ps_env(),
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     text = r.stdout.decode("utf-8", "replace").strip()
     if r.returncode or not text:

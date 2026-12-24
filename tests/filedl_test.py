@@ -39,6 +39,11 @@ class Site(http.server.BaseHTTPRequestHandler):
                 self.send_response(302); self.send_header("Location", "http://192.168.1.1/admin"); self.send_header("Content-Length", "0"); self.end_headers(); return
             if path == "/gone":
                 self.send_error(404); return
+            if path == "/list/files.html":
+                body = """<html><head><title> My  files </title><base href="/files/"></head><body><a href="a%20b.pdf#p2">A</a><a href="a%20b.pdf">again</a>
+                    <a href="caf&eacute;.zip?x=1&amp;y=2">Z</a><img src="//example.com/pic.JPG"><a href="next.html">page</a><a href="javascript:alert(1)">j</a>
+                    <a href="http://192.168.1.1/secret.pdf">router</a><a href="file:///c:/x.pdf">local</a><a href="https://example.com/set.exe">S</a><video><source src="https://example.com/v.mp4"></video>""".encode()
+                self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
             if path == "/page":
                 self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"hi"); return
             if path == "/plain.bin" or not rng:  # a site that can't send parts
@@ -118,6 +123,31 @@ part, name = run("/plain.bin", "d")
 check("a site that can't send parts still works", same(part) and says[0]["resume"] is False and name == "plain.bin")
 check("a missing file says so", fails(run, "/gone", "e").code == 404 and "isn't there" in fetch.plain_error(fails(run, "/gone", "e")))
 check("being sent on to a home address is refused", isinstance(fails(filedl.sniff, L + "/inside"), ValueError))
+real_check = fetch.check_url
+fetch.check_url = lambda u: u if u.startswith(L) else real_check(u)  # the test's own server is on this PC
+got = filedl.page_files(L + "/list/files.html")
+fetch.check_url = real_check
+check("a page's files are listed once, by type", [(i["title"], i["type"]) for i in got["items"]] == [("a b.pdf", "Documents"), ("café.zip", "Archives and apps"), ("pic.JPG", "Pictures"), ("set.exe", "Archives and apps"), ("v.mp4", "Video")] and got["title"] == "My files" and got["total"] == 5, got)
+check("their addresses follow the page's base", got["items"][0]["url"] == L + "/files/a%20b.pdf" and got["items"][1]["url"] == L + "/files/caf%C3%A9.zip?x=1&y=2", got)
+try:
+    filedl.page_files(L + "/set.exe")
+    said = ""
+except ValueError as e:
+    said = str(e)
+check("a file isn't read as a page", "Look up" in said, said)
+try:
+    run("/page", "sentpage")
+    said = ""
+except ValueError as e:
+    said = str(e)
+check("a web page is never saved as if it were the file", "web page instead" in said, said)
+w = WORK / "again"
+w.mkdir()
+check("no part yet means nothing to lose", filedl.continues(L + "/set.exe", str(w)) is None)
+(w / "data.json").write_text(json.dumps({"same": S["etag"], "total": len(DATA), "piece": filedl.PIECE, "got": [5]}))
+check("a new link to the same file is recognised", filedl.continues(L + "/other-name.exe", str(w)) is True)
+(w / "data.json").write_text(json.dumps({"same": '"else"', "total": len(DATA), "piece": filedl.PIECE, "got": [5]}))
+check("a link to another file is not", filedl.continues(L + "/set.exe", str(w)) is False)
 check("a web page is told apart from a file", filedl.sniff(L + "/page")["page"] and not filedl.sniff(L + "/set.exe")["page"])
 
 # stop half way, then carry on

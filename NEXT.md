@@ -2,6 +2,17 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.59.0
+
+- Downloads, prompted by XDM (GPL-3.0: ideas only, no code read or copied). `filedl.page_files` lists the files a page's own HTML links to, at most 300, by type; scripts on the page aren't run, and addresses on the home network are refused as before. `[01-20]` in a link is a series, also at most 300.
+- `fetch.verify` compares a finished file with a pasted checksum. `fetch.relink` carries on from a new link only when size and the site's own mark (ETag or date) match the part already here; otherwise nothing changes.
+- "When all are finished" sleeps or shuts down after a 60 second countdown with Cancel. Asked for each time, never kept. A game, a new download or closing Lanes calls it off. Apps aren't forced shut, so unsaved work still holds it up. Sleep is only offered where Windows has ordinary sleep, so not on Modern Standby laptops.
+- A web page sent in place of the file now fails with the reason, instead of being saved under the file's name.
+- Fixed: pausing or cancelling a video in the instant its helper program started could leave that helper running.
+- Fixed: started from PowerShell 7, Lanes handed Windows PowerShell a module path it can't use, and the app report lost its signature check. GitHub's tests found it in 1.58.0, which was never published.
+- XDM parts not taken: signing in to sites and whole social profiles (Lanes uses no logins), proxies set by hand (Windows' own proxy is used), an extra virus scan (files carry Windows' internet mark, so Windows checks them). Torrents and the browser button keep their own versions.
+- Not tested for real: the PC actually sleeping or shutting down (stand-in only), an expired link from a real site, a laptop.
+
 # Lanes 1.58.0
 
 - `appreport.py`: a report on one installed app, from Windows' own lists, file names, its licence file and winget. Only program headers are looked at. The base part answers at once; signature and scheduled tasks, winget, internet use and running programs follow in their own threads, and the page asks again until `loading` is empty.
