@@ -46,11 +46,16 @@ fetch._load()
 check("the list from an older Lanes still loads", len(fetch.JOBS) == 1 and fetch.JOBS[0]["ref"] == "", fetch.JOBS)
 
 
+played = threading.Event()
+
+
 class Site(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
     def do_GET(self):
+        if "index.m3u8" in self.path:
+            played.set()
         self.send_response(200)
         self.send_header("Content-Type", "text/html" if self.path == "/" else "application/octet-stream")
         self.end_headers()
@@ -66,15 +71,15 @@ home, out = webview.create_window("home", html="x", hidden=True), {}
 def user():
     made = []
     go = siteview.window(lambda a: made.append(webview.create_window("site", a, hidden=True, focus=False)) or made[0])
-    threading.Timer(7, lambda: made[0].destroy()).start()  # the user closes it
+    threading.Thread(target=lambda: (played.wait(40), time.sleep(3), made[0].destroy()), daemon=True).start()  # the user closes it after watching
     t = time.monotonic()
     out.update(go(f"http://127.0.0.1:{srv.server_port}/"), took=time.monotonic() - t)
     home.destroy()
 
 
-threading.Timer(50, lambda: os._exit(1)).start()
+threading.Timer(80, lambda: os._exit(1)).start()
 webview.start(user, private_mode=True)
-check("a real window sees what the page played, until it is closed", out.get("title") == "Played here" and any("/live/index.m3u8?key=1" in u for u in out["found"]) and out["took"] < 30, out)
+check("a real window sees what the page played, until it is closed", out.get("title") == "Played here" and any("/live/index.m3u8?key=1" in u for u in out["found"]) and out["took"] < 45, out)
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.stdout.flush()
 os._exit(0 if all(results) else 1)
