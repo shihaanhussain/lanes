@@ -1,9 +1,10 @@
-"""Build Lanes-<version>-win64.zip: Lanes plus its own copy of Python, for a PC with no Python installed.
+"""Build Lanes-<version>-win64.zip and Lanes-Setup-<version>.exe: Lanes plus its own copy of Python, for a PC with no
+Python installed. The .exe is the same download in one file (setup_exe.cs) and opens the same setup window.
 
-Nothing is compiled. python.exe and pythonw.exe keep the Python Software Foundation's signature, so the installed
+Nothing of Lanes is compiled. python.exe and pythonw.exe keep the Python Software Foundation's signature, so the installed
 Lanes works with Smart App Control on. Usage: python -B build/make_bundle.py [output folder]
 """
-import hashlib, importlib.metadata as md, re, shutil, subprocess, sys, tempfile, zipfile
+import hashlib, importlib.metadata as md, os, re, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -80,6 +81,39 @@ def copy_python(dest):
     (dest / rt.RUNTIME_MARK).write_text(sys.version + "\n", encoding="utf-8")
 
 
+MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2"><security><requestedPrivileges>
+    <requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>
+    <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application>
+</assembly>
+"""
+
+
+def note_hash(target):
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    target.with_name(target.name + ".sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii", newline="\n")
+
+
+def build_exe(bundle, version):
+    """The zip inside one Lanes-Setup-<version>.exe, made with Windows' own C# compiler."""
+    csc = Path(os.environ["SystemRoot"], "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe")
+    target = bundle.with_name(f"Lanes-Setup-{version}.exe")
+    with tempfile.TemporaryDirectory() as tmp:
+        code, manifest = Path(tmp, "setup.cs"), Path(tmp, "setup.manifest")
+        code.write_text((HERE / "setup_exe.cs").read_text(encoding="utf-8").replace("@VERSION@", version), encoding="utf-8")
+        manifest.write_text(MANIFEST, encoding="utf-8")
+        r = subprocess.run([str(csc), "/nologo", "/target:winexe", "/platform:x64", "/optimize+", f"/out:{target}",
+                            f"/win32icon:{SRC / 'lanes.ico'}", f"/win32manifest:{manifest}", f"/resource:{bundle},lanes.zip",
+                            "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll", str(code)],
+                           capture_output=True, text=True, creationflags=rt.NOWIN, timeout=120)
+    if r.returncode or not target.is_file():
+        raise RuntimeError("The setup .exe was not built: " + (r.stdout + r.stderr)[-1500:])
+    note_hash(target)
+    return target
+
+
 def build(out):
     version = rt.read_version(SRC / "lanes_app.pyw")
     name = f"Lanes-{version}-win64"
@@ -103,11 +137,10 @@ def build(out):
             for f in sorted(root.rglob("*")):
                 if f.is_file():
                     z.write(f, f.relative_to(root.parent))
-    digest = hashlib.sha256(target.read_bytes()).hexdigest()
-    target.with_name(target.name + ".sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii", newline="\n")
-    return target
+    note_hash(target)
+    return target, build_exe(target, version)
 
 
 if __name__ == "__main__":
-    made = build(Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "dist")
-    print(f"{made}  {made.stat().st_size / 2 ** 20:.0f} MB")
+    for made in build(Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "dist"):
+        print(f"{made}  {made.stat().st_size / 2 ** 20:.0f} MB")

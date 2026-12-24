@@ -29,3 +29,4 @@ jobs:
         run: |
           python -B build/make_bundle.py bundle
           python -B tests/bundle_trial.py (Get-ChildItem bundle\*.zip).FullName
+          python -B tests/bundle_trial.py (Get-ChildItem bundle\Lanes-Setup-*.exe).FullName

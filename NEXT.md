@@ -6,6 +6,7 @@ Run `build/install_runtime.py` with Python 3.14. It starts and checks the new co
 
 - `boxes.py`, Desktop boxes in the Monitors tab: folder, note, to-do and clock. Lanes saves (store key `boxes`); one tkinter process only draws, and is stopped while a game's mode is on. No hooks, nothing drawn over a game.
 - 24 December 2026, desktop: four real boxes used 25 MB and under 1% of one core, stayed behind windows, came up with Show desktop and went back. Riot's folders are refused and shortcuts to Riot get a plain logo.
+- Each release now has `Lanes-Setup-<version>.exe` beside the zip (`build/setup_exe.cs`, built by `make_bundle.py` with Windows' own C# compiler). It unpacks to a temporary folder and opens the same setup window, which offers Install, Update, Repair or Uninstall after looking at the PC. Not signed yet: Smart App Control refuses it.
 - Left out for now: dragging files into a box, thumbnails, grouping boxes, weather, music and clipboard history.
 - Not tested for real: two screens, screens with different text sizes, a laptop being docked, a cloud-only file, a box coming back after a real game.
 

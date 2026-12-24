@@ -1,6 +1,6 @@
 """Install, start and remove Lanes from the download that brings its own Python.
 
-Run: python -B tests/bundle_trial.py Lanes-x.y.z-win64.zip [self-test report]
+Run: python -B tests/bundle_trial.py Lanes-x.y.z-win64.zip (or Lanes-Setup-x.y.z.exe) [self-test report]
 Everything goes to a temporary folder and a disposable registry key; the admin helper is never touched.
 """
 import json, os, subprocess, sys, tempfile, time, uuid, winreg, zipfile
@@ -25,8 +25,11 @@ def main(zip_path, report=None):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         base = Path(tmp).resolve() / "Zoë's PC"  # a name with a space, an accent and an apostrophe
         base.mkdir()
-        with zipfile.ZipFile(zip_path) as z:
-            z.extractall(base)
+        if str(zip_path).lower().endswith(".exe"):
+            subprocess.run([str(zip_path), "--unpack", str(base / "Lanes-setup")], check=True, timeout=120)
+        else:
+            with zipfile.ZipFile(zip_path) as z:
+                z.extractall(base)
         root = next(base.glob("Lanes-*"))
         inner = base / "inner.py"
         inner.write_text(INNER, encoding="utf-8")

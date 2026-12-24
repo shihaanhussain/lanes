@@ -18,7 +18,7 @@ A Windows 11 desktop & laptop control hub that tunes your PC only while you need
 ## Install & Run
 
 ### Option 1 — Download with Python included (no setup needed)
-From `v1.50.0`, each release carries `Lanes-<version>-win64.zip`. Extract it and double-click **Lanes Setup**. A new PC gets **Install**; a PC that already has Lanes gets **Update** (when the download is newer), **Repair** and **Uninstall**. It installs for your account only, needs no administrator and no Python. Lanes starts through the signed `pythonw.exe` in its own folder, so Smart App Control stays on. The small install script itself is not signed yet, so Windows may ask before running it or, with Smart App Control on, refuse it; use Option 2 then.
+From `v1.55.0`, each release carries `Lanes-Setup-<version>.exe`: download it and open it. `Lanes-<version>-win64.zip` is the same thing as a folder (from `v1.50.0`): extract it and double-click **Lanes Setup**. Setup looks at the PC first. A new PC gets **Install**; a PC that already has Lanes gets **Update** (when the download is newer), **Repair** and **Uninstall**. It installs for your account only, needs no administrator and no Python. Lanes starts through the signed `pythonw.exe` in its own folder, so Smart App Control stays on. Setup itself is not signed yet, so Windows may ask before running it or, with Smart App Control on, refuse it; use Option 2 then.
 
 Build it yourself with `python -B build/make_bundle.py`.
 
