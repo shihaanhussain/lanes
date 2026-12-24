@@ -58,6 +58,12 @@ def main(zip_path, report=None):
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
                     assert str(app) in winreg.QueryValueEx(k, "UninstallString")[0]
                 print(f"PASS {turn}: Lanes {done['version']} with its own Python")
+            hook = ("import sys; sys.path.insert(0, sys.argv[1]); import cli, subprocess; cli._path = lambda add: None; "
+                    "print(cli.hook()); r = subprocess.run([str(cli.BIN / ('lanes.exe' if (cli.BIN / 'lanes.exe').exists() else 'lanes.cmd')), 'status'], capture_output=True); "
+                    "sys.exit(0 if r.returncode == 3 and b\"isn't open\" in r.stderr else 1)")
+            r = subprocess.run([str(app / "py" / "pythonw.exe").replace("pythonw", "python"), "-B", "-s", "-c", hook, str(app)], env=env, cwd=base, capture_output=True, text=True, timeout=60)
+            assert r.returncode == 0, r.stdout + r.stderr[-1500:]
+            print(f"PASS the lanes command starts from the installed copy ({r.stdout.strip()})")
             r = subprocess.run([done["pythonw"], "-B", str(app / "lanes_app.pyw"), "--verify-install"], env=env, cwd=base,
                                timeout=60)
             assert r.returncode == 42, r.returncode

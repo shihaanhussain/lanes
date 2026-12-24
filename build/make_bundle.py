@@ -96,15 +96,28 @@ def note_hash(target):
     target.with_name(target.name + ".sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii", newline="\n")
 
 
+CSC = Path(os.environ["SystemRoot"], "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe")
+
+
+def build_cli(target, version):
+    """The small lanes.exe behind the "lanes" command. Lanes uses a plain script instead where Windows blocks it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        code = Path(tmp, "cli.cs")
+        code.write_text((HERE / "cli_exe.cs").read_text(encoding="utf-8").replace("@VERSION@", version), encoding="utf-8")
+        r = subprocess.run([str(CSC), "/nologo", "/target:exe", "/platform:x64", "/optimize+", f"/out:{target}",
+                            f"/win32icon:{SRC / 'lanes.ico'}", str(code)], capture_output=True, text=True, creationflags=rt.NOWIN, timeout=120)
+    if r.returncode or not target.is_file():
+        raise RuntimeError("lanes.exe was not built: " + (r.stdout + r.stderr)[-1500:])
+
+
 def build_exe(bundle, version):
     """The zip inside one Lanes-Setup-<version>.exe, made with Windows' own C# compiler."""
-    csc = Path(os.environ["SystemRoot"], "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe")
     target = bundle.with_name(f"Lanes-Setup-{version}.exe")
     with tempfile.TemporaryDirectory() as tmp:
         code, manifest = Path(tmp, "setup.cs"), Path(tmp, "setup.manifest")
         code.write_text((HERE / "setup_exe.cs").read_text(encoding="utf-8").replace("@VERSION@", version), encoding="utf-8")
         manifest.write_text(MANIFEST, encoding="utf-8")
-        r = subprocess.run([str(csc), "/nologo", "/target:winexe", "/platform:x64", "/optimize+", f"/out:{target}",
+        r = subprocess.run([str(CSC), "/nologo", "/target:winexe", "/platform:x64", "/optimize+", f"/out:{target}",
                             f"/win32icon:{SRC / 'lanes.ico'}", f"/win32manifest:{manifest}", f"/resource:{bundle},lanes.zip",
                             "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll", str(code)],
                            capture_output=True, text=True, creationflags=rt.NOWIN, timeout=120)
@@ -122,6 +135,7 @@ def build(out):
         root = Path(tmp) / name
         copy_python(root / "py")
         rt.copy_app(SRC, root / "app")
+        build_cli(root / "app" / "tools" / "lanes.exe", version)
         (root / "app" / "build").mkdir()
         for part in ("install_runtime.py", "setup_window.py"):
             shutil.copy2(HERE / part, root / "app" / "build")

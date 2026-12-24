@@ -261,6 +261,12 @@ def uninstall(settings=False):
     """Remove Lanes. settings: also its data folder, only when the user ticked that. Returns "helper" when the admin
     helper is still there because its Windows prompt was declined."""
     left = not remove_helper()
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        import cli
+        cli.unhook()  # the "lanes" command and its PATH entry
+    except (ImportError, OSError):
+        pass
     for lnk in (desktop_dir() / "Lanes.lnk", START_MENU_LNK, STARTUP_LNK):
         try:
             lnk.unlink(missing_ok=True)

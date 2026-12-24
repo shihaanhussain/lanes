@@ -756,6 +756,9 @@
       <div class="card"><div class="card-head"><h2>Help</h2><span class="sub">Nothing is sent without you</span><div class="spacer"></div>
           <button class="btn sm ghost" id="h-guide">Show the guide</button><button class="btn sm" id="h-report">Report a problem…</button></div>
         <div class="muted small">A report opens a GitHub issue in your browser with Lanes' version, your Windows and hardware, and the last errors filled in. Your name, PC name and folders are taken out, and you see everything before you post it.</div></div>
+      <div class="card" id="cli-card"><div class="card-head"><h2>Command line</h2></div>
+        <div class="setting"><div class="txt"><div>Let scripts and AI apps use Lanes</div><div>Adds the <code>lanes</code> command for your Windows user. It can look things up, change mode, download and free RAM. Moving files asks you here first. It can't delete, uninstall or change settings, and nothing outside this PC can reach it.</div></div><label class="switch"><input type="checkbox" id="cli-on" aria-label="Let scripts and AI apps use Lanes"><span></span></label></div>
+        <div id="cli-body"></div></div>
       <div class="card"><div class="card-head"><h2>Hotkeys</h2><span class="sub">Work anywhere, even in a game</span></div>
         <table id="shortcut-keys"><tbody>
           <tr><td style="width:180px"><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>G</kbd></td><td>Gaming on / off</td></tr>
@@ -918,5 +921,6 @@
 <script src="tune.js"></script>
 <script src="boxes.js"></script>
 <script src="tidy.js"></script>
+<script src="commands.js"></script>
 </body>
 </html>

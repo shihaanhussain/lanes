@@ -107,19 +107,45 @@ above apply. Anything that talks to another device or program is off until the u
   Off, Suggest or Automatic.
 - Prompted by Mouzi (MIT): ideas only, no code.
 
-## 1.57: Files
+## 1.57: Lanes from the command line (built 24 December 2026)
+
+- `lanes status`, `mode`, `tidy`, `download`, `find` and `ram`, for scripts and AI apps. Plain text, or `--json`.
+- Off until the user turns on "Let scripts and AI apps use Lanes" in Settings. That also adds `lanes` to the user's
+  PATH; turning it off or uninstalling takes it out again.
+- A command talks to the running Lanes through a named pipe for this Windows user only, with a key kept in Lanes'
+  folder. No network port. If Lanes is closed, the command says so.
+- Three levels. Looking (status, find, previews) just answers. Doing (mode, downloads, free RAM) works and shows in a
+  list of recent commands. Moving files (`tidy --go`, undo) asks in Lanes first.
+- Not reachable at all: deleting, uninstalling, admin changes, Lanes' own settings, starting other programs, anything of
+  Riot, Vanguard or FACEIT. While a game's mode is on, only `status` and `mode off` answer.
+- The same commands become the tools of AI control (1.64). Prompted by CLI-Anything (Apache-2.0): the idea only.
+- Where Smart App Control blocks the small `lanes` program, a script takes its place. `lanes status` takes about a second.
+
+## 1.58: App report
+
+- Pick any installed app, free or paid, and see: who makes it and whether it is signed, version, size and where its files
+  are, what it starts with Windows, the RAM, processor and internet it uses, and whether an update is waiting.
+- Licence: open source, free or paid where the app's own licence file or winget's catalogue says so; otherwise "not known".
+- What can drive it: its own command line, Windows automation (COM), scripts, plug-ins or a local interface. Found from
+  its files and its registration in Windows; the app is not started to find out.
+- Also as `lanes apps` and `lanes app <name>`, so an AI app can see what it could use.
+- Read-only. No unpacking or reading of an app's code, nothing about getting round a licence, and Riot, Vanguard and
+  other anti-cheat are left out. Results stay on this PC.
+- To check first: how many of this PC's apps winget knows a licence for.
+
+## 1.59: Files
 
 - A Files tab: folder tabs, tags, preview, copy, move, rename, recycle, with Search inside it. File Explorer stays.
 - Search reads scanned PDFs and old Office files. One "do this next" line on Overview.
 
-## 1.58: Windows settings
+## 1.60: Windows settings
 
 - Privacy, taskbar, Start and Explorer settings, each showing its present state and with Undo; app installs with winget.
 - Compress game folders with Windows' own compression.
 - Left out: lowering UAC, turning off updates or virus protection, custom Windows installers.
 - Written from Microsoft's documentation. Winhance's licence doesn't allow its code or settings list here.
 
-## 1.59: Torrents and magnet links
+## 1.61: Torrents and magnet links
 
 - Through aria2 (GPL-2.0) as a separate program the user chooses to install; Lanes talks to it on this PC only.
   libtorrent had no build for Python 3.14 in December 2026.
@@ -127,25 +153,25 @@ above apply. Anything that talks to another device or program is off until the u
 - Say plainly that other people in a torrent can see the user's internet address.
 - To check first: whether Smart App Control allows aria2, and what routers and firewalls need.
 
-## 1.60: Send to Lanes from the browser
+## 1.62: Send to Lanes from the browser
 
 - A small extension for Edge, Chrome and Firefox: a right-click "Download with Lanes" first, taking over all downloads
   as a choice. It reaches Lanes through the browser's own native messaging, with no open port.
 - Needs the owner: store accounts, and Google's one-time fee for the Chrome store. Edge and Firefox come first.
 
-## 1.61: Lanes on your phone
+## 1.63: Lanes on your phone
 
 - A page on the home network, opened by scanning a code: see the PC, change mode, add and pause downloads.
 - Off by default. Each phone is approved on the PC and can be removed. No file browsing, no admin actions, nothing
   reachable from outside the home. Needs a security review before release.
 
-## 1.62: AI control
+## 1.64: AI control
 
-- An MCP server started by the AI app on this PC, with no open port: search files, manage downloads, read the PC's state.
+- An MCP server on top of the 1.57 commands, started by the AI app on this PC, with no open port: search files, manage downloads, read the PC's state.
 - The user picks which actions are allowed. Deleting, uninstalling and admin actions always ask in Lanes. Nothing in
   Riot, Vanguard or FACEIT is reachable, and it stops while a protected game runs.
 
-## 1.63: The same Lanes on every PC
+## 1.65: The same Lanes on every PC
 
 - Sync settings and modes through a folder the user already has, such as OneDrive. No Lanes account and no server.
   The search index, history and anything private stay on each PC.
@@ -153,7 +179,7 @@ above apply. Anything that talks to another device or program is off until the u
 
 ## Not dated
 
-- eD2K: few people still use it and there is no maintained library that suits Lanes. Look again after 1.59.
+- eD2K: few people still use it and there is no maintained library that suits Lanes. Look again after 1.61.
 - Window layouts and virtual desktops per mode.
 - The Android version of the app remover, over USB.
 - 2.0 still waits for tests on the laptop and on AMD and Intel hardware, and for a signed download.

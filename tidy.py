@@ -396,8 +396,8 @@ def _make(root, only=None):
             "projects": sum(f["ext"] in PROJECT for f in files)}
 
 
-def plan(root, new=False):
-    """Look at one folder. Nothing is moved."""
+def plan(root, new=False, keep=True):
+    """Look at one folder. Nothing is moved. keep: this is the list go() may move next."""
     r = _root(root)
     if not r:
         return {"error": "Lanes doesn't tidy that folder."}
@@ -405,9 +405,10 @@ def plan(root, new=False):
         p = _make(r, {f["name"] for f in _fresh(r)} if new else None)
     except OSError:
         return {"error": "That folder isn't here right now."}
-    with _LOCK:
-        _PLAN.clear()
-        _PLAN[p["id"]] = p
+    if keep:
+        with _LOCK:
+            _PLAN.clear()
+            _PLAN[p["id"]] = p
     return {**p, "items": [{"i": i["i"], "name": i["name"], "new": i["new"], "size": i["size"], "rule": i["rule"],
                             "folder": _short(i["folder"], r)} for i in p["items"]]}
 

@@ -2708,7 +2708,7 @@ function showTab(v) {
   if (v === "mouse") { loadMouse(); loadDpi(); call("vib").then(v => { V = v; loadGames(); }); }
   if (v === "vibrance") loadVib();
   if (v === "smooth") { loadSmooth(); loadHistory(); }
-  if (v === "settings") { loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver(); }
+  if (v === "settings") { loadCli(); loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver(); }
   if (v === "focus") renderPomo();
   if (v === "clean" && !CL.scan) loadClean();
   if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); loadBattery(); loadJunk(); }
@@ -2851,6 +2851,7 @@ function searchItems() {
     ["Remove apps that came with Windows, or put them back", "PC", () => goTab("pc", "#wa-card")],
     ["Search inside my files, documents and screenshots", "Search", () => goTab("search")],
     ["Download a video or its sound from a link", "Downloads", () => goTab("downloads")],
+    ["Command line, let scripts and AI apps use Lanes", "Settings", () => goTab("settings", "#cli-card")],
     ["Tidy my Downloads folder, sort files into folders", "Downloads", () => goTab("downloads", "#td-card")],
     ["Old installers in Downloads", "Clean", () => goTab("clean", "#oi-card")],
     ["Never clean these folders", "Clean", () => goTab("clean", "#kl-card")],

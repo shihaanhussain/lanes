@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy
+import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.56.0"
+VERSION = "1.57.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -447,6 +447,8 @@ class Api(controls.Controls):
         finder.busy[0] = fetch.busy[0] = in_game
         threading.Thread(target=keep_index, daemon=True, name="search updates").start()
         threading.Thread(target=keep_tidy, daemon=True, name="tidy").start()
+        if store.get("cli"):
+            threading.Thread(target=cli_switch, daemon=True, name="command line").start()
         fetch.start()
         temps.start()  # a temperature reading every minute while Lanes runs, for the PC tab's history
         if store.get("mouse_dpi") and not store.get("desktop_mouse_restore"):
@@ -864,6 +866,19 @@ class Api(controls.Controls):
 
     def dl_folder(self, path):
         return fetch.set_folder(path)
+
+    # -- the command line ------------------------------------------------------------
+    def cli_state(self):
+        return {"on": bool(store.get("cli")) and COMMANDS.on, "wanted": bool(store.get("cli")), "busy": CLI_BUSY.locked(), "error": COMMANDS.error,
+                "kind": CLI_KIND[0], "folder": str(cli.BIN), "recent": list(COMMANDS.recent)}
+
+    def cli_set(self, on):
+        store.put("cli", bool(on))
+        cli_switch()
+        return COMMANDS.error
+
+    def cli_answer(self, i, yes):
+        return COMMANDS.answer(str(i), yes)
 
     # -- tidy a folder ----------------------------------------------------------------
     def tidy_state(self):
@@ -2037,6 +2052,28 @@ def keep_index():
         time.sleep(60)
 
 
+def cli_ask(q):
+    """A command wants something that needs the user's yes: bring Lanes forward and ask."""
+    show_window()
+    API._window.evaluate_js(f"window.cliAsk({json.dumps(q)})")
+
+
+def cli_switch():
+    """Make the command line match the setting: starter, PATH, key and channel, or none of them."""
+    with CLI_BUSY:
+        COMMANDS.error = ""
+        try:
+            if store.get("cli"):
+                CLI_KIND[0] = cli.hook()
+                COMMANDS.start()
+            else:
+                COMMANDS.stop()
+                cli.unhook()
+        except Exception as e:
+            COMMANDS.error = str(e) if isinstance(e, RuntimeError) else f"Windows didn't allow it: {e}"
+            log_crash("command line", repr(e))
+
+
 def keep_tidy():
     """New files in Downloads: counted or tidied, never while a game's mode is on."""
     time.sleep(30)
@@ -2074,6 +2111,7 @@ def quit_all():
         attempt("search", finder.stop)
         attempt("downloads", fetch.stop)
         attempt("tidy", tidy.stop)
+        attempt("commands", COMMANDS.stop)
         BOXES_OFF[0] = True
         attempt("boxes", boxes.tick, True)
         attempt("devices", device_sessions.shutdown)
@@ -2102,6 +2140,8 @@ def quit_all():
             _exit_lock.release()
 
 
+COMMANDS = cli.Serve(API, in_game, cli_ask, VERSION)
+CLI_BUSY, CLI_KIND = threading.Lock(), [""]
 QUITTING = [False]
 BOXES_OFF = [False]  # Lanes is quitting
 
@@ -2667,6 +2707,18 @@ def selftest():
             fs, ds = finder.state(), API.dl_state()  # read-only: no indexing, no download
             check("search and downloads answer", isinstance(fs["roots"], list) and "items" in API.find("x")
                   and ds["jobs"] == [] and ds["version"] and "error" in API.dl_probe("file:///c:/x"), (fs, ds))
+            cs = API.cli_state()  # read-only: nothing is switched on
+            check("the command line is off until asked for", not cs["on"] and not cs["wanted"] and COMMANDS.run(["status"])["ok"]
+                  and COMMANDS.run(["format"])["code"] == 2, cs)
+            said = []
+            asker = threading.Thread(target=lambda: said.append(COMMANDS._ask("Test question", "Nothing happens.", "Yes")), daemon=True)
+            asker.start()
+            end = time.time() + 15
+            while not js("!!document.querySelector('.modal [data-ok]')") and time.time() < end:
+                time.sleep(0.1)
+            js("document.querySelector('.modal [data-ok]')?.click()")
+            asker.join(10)
+            check("a command's question reaches the window and its answer comes back", said == [""], said)
             td = API.tidy_state()  # read-only: nothing is moved
             check("folder tidying answers", td["mode"] == "suggest" and len(td["rules"]) == 6 and td["roots"] and td["log"] == []
                   and "error" in API.tidy_plan("C:\\Windows"), td)

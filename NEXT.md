@@ -2,6 +2,14 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.57.0
+
+- `cli.py`: the `lanes` command. The client is standard library only; the serving half (`Serve`) runs in the app. They talk over a named pipe whose access list holds only this user, closed to other PCs, and both sides prove they know `~/.lanes/cli.key` (HMAC, a new number each time). Off by default (store key `cli`).
+- Switching it on makes `~/.lanes/bin` with the starter and adds that folder to the user's PATH; off and uninstall take both out. `lanes.exe` (`build/cli_exe.cs`, not signed) is tried once; where Windows blocks it, `lanes.cmd` and a shell script are used instead. The .exe exists because a link with & breaks a .cmd in PowerShell.
+- Levels: status, find, downloads and the tidy preview answer; mode, download and ram act and are listed; `tidy --go` and `--undo` ask in Lanes' window for up to 2 minutes, and after a no it doesn't ask again for a minute. While a game's mode is on only `status` and `mode off` work.
+- Prompted by CLI-Anything (Apache-2.0): the idea only.
+- Not tested for real: a PC with Smart App Control on (the fallback was tested with a stand-in), a laptop, a real game, an AI app using it.
+
 # Lanes 1.56.0
 
 - `tidy.py`, "Tidy your folders" in the Downloads tab: sorts loose files by rules (store key `tidy_rules`; the first that fits decides). `plan()` only looks, `go()` rechecks each file and moves it with Windows' own MoveFileEx, which refuses to overwrite. The undo record (`tidy_log`, last 30 runs) is written before the first file moves.
