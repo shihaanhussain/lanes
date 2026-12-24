@@ -428,14 +428,16 @@ header > [data-tip]:last-child:hover::after, header .btn[data-tip]:hover::after 
 .cl-row .jn-n ~ .tags { align-items: center; flex-wrap: nowrap; }
 .fd-box { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 8px 0 14px; margin-bottom: 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); } .fd-box:focus-within { border-color: var(--accent); }
 .fd-box .i { color: var(--muted); } .fd-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: 16px; }
-.fd-row, .dl-row, .dl-got { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; font-size: 13px; }
+.fd-row, .dl-row { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; font-size: 13px; }
 .fd-row.on { background: var(--soft); } .fd-row > .i { color: var(--muted); } .fd-row .sz { width: 70px; text-align: right; font-variant-numeric: tabular-nums; }
 .fd-n { flex: 1; min-width: 0; } .fd-n .nm { font-weight: 500; } .fd-n .nm, .fd-n .nt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fd-n .nt { color: var(--muted); font-size: 12.5px; } .fd-n .nt.bad { color: var(--down); white-space: normal; }
 .fd-s { color: var(--ink-2); margin-top: 2px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .fd-s mark { background: color-mix(in srgb, var(--accent) 26%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 .fd-tips { display: flex; flex-wrap: wrap; gap: 6px; } .fd-tips .chip { border: 0; cursor: pointer; font: inherit; font-size: 12.5px; }
 .fd-empty { display: flex; flex-direction: column; gap: 6px; } .fd-meant { padding: 0 10px 8px; }
 .fd-opt { display: flex; align-items: center; gap: 10px; margin: 10px 0; font-size: 13px; }
-.dl-got select.field { width: auto; flex: none; } .dl-got { background: var(--soft); margin-bottom: 10px; } .dl-err { color: var(--down); margin-bottom: 10px; } .dl-row .st-track { margin-top: 6px; }
+.wa-row { display: flex; align-items: center; gap: 12px; padding: 8px 2px; font-size: 13px; } .wa-row + .wa-row { border-top: 1px solid var(--line); } .wa-row .st-n { white-space: normal; } .wa-row .chip.ok { color: var(--up); } .wa-head { font-size: 12.5px; font-weight: 600; margin: 14px 0 2px; }
+.dl-card .seg { background: color-mix(in srgb, var(--ink) 8%, var(--soft)); }
+.dl-tags { margin: 10px 0 0; color: var(--ink-2); } .dl-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; } .dl-picks select.field { width: auto; flex: none; } .dl-card { padding: 12px; border-radius: 10px; font-size: 13px; background: var(--soft); margin-bottom: 10px; } .dl-err { color: var(--down); margin-bottom: 10px; } .dl-row .st-track { margin-top: 6px; }
 .dl-items { max-height: 240px; overflow: auto; margin-bottom: 10px; } .dl-item { display: flex; align-items: center; gap: 10px; padding: 5px 10px; font-size: 13px; }
 .jn-n { min-width: 0; } .jn-n .nm, .jn-n .nt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jn-roots { display: flex; flex-wrap: wrap; gap: 6px; } .jn-roots:not(:empty) { margin-bottom: 10px; }

@@ -1,6 +1,6 @@
 """Downloads: save a video or its sound from a link, with yt-dlp (Unlicense, github.com/yt-dlp/yt-dlp).
 
-yt-dlp runs in its own process (worker_main), one download at a time, and only ever writes to the folder the user
+yt-dlp runs in its own process per download (worker_main), at most three at once, and only ever writes to the folder the user
 chose. It is given no browser cookies, no sign-in and no way to run other commands. Copy-protected video isn't
 supported. A download is built in a hidden folder beside its destination and moved out when it is whole.
 
@@ -16,10 +16,22 @@ NOWIN = 0x08000000
 KEEP = 40
 LIST_MAX = 50
 QUALITY = {"best": 0, "2160": 2160, "1440": 1440, "1080": 1080, "720": 720, "480": 480}
-KINDS = {*QUALITY, "sound", "mp3"}
+KINDS = {*QUALITY, "sound"}
+VIDEO = ("mp4", "mkv", "webm")
+SOUND = ("mp3-320", "mp3-192", "mp3-128", "m4a", "opus", "flac", "wav")
+SUBS = re.compile(r"[A-Za-z0-9-]{1,24}")  # a subtitle language, like en or pt-BR
+AS_IS = "original"  # as the site has it: all there is without ffmpeg, and always offered for sound
+
+
+def formats(kind, ffmpeg):
+    """The file formats on offer for a kind; the first is the usual one."""
+    if not ffmpeg:
+        return (AS_IS,)
+    return (*SOUND, AS_IS) if kind == "sound" else VIDEO
 JOBS = []  # newest last: {id, url, title, kind, folder, state, pct, speed, eta, size, file, error, t}
-_LOCK = threading.Lock()
-_RUN = {"proc": None, "id": None, "thread": None}
+_LOCK, _NAME = threading.Lock(), threading.Lock()
+AT_ONCE = 3
+_RUN = {"procs": {}, "threads": set()}  # job id: its yt-dlp process
 busy = [lambda: False]  # set by lanes_app: a game is on
 
 
@@ -74,6 +86,7 @@ def plain_error(msg):
     m = re.sub(r"^(ERROR:\s*)?(\[[^\]]+\]\s*)?([\w-]{6,20}:\s+)?", "", m)
     low = m.lower()
     for words, say in (
+            (("subtitles",), "The subtitles couldn't be fetched. Try without them."),
             (("unsupported url",), "That site or page isn't supported."),
             (("drm",), "That video is copy-protected, so it can't be saved."),
             (("confirm you're not a bot", "confirm you’re not a bot", "login required", "sign in", "log in", "cookies", "members-only"),
@@ -81,7 +94,7 @@ def plain_error(msg):
             (("private video", "video is private"), "That video is private."),
             (("not available in your country", "geo restrict", "geo-restrict"), "The site blocks that video in your country."),
             (("video unavailable", "has been removed", "http error 404", "http error 410"), "That video isn't there any more."),
-            (("requested format is not available",), "The site doesn't offer that quality. Pick another."),
+            (("requested format is not available",), "The site doesn't offer that quality or format. Pick another."),
             (("getaddrinfo", "timed out", "unable to connect", "connection", "resolve host"), "Couldn't reach the site. Check your connection."),
             (("no space left", "errno 28"), "The drive is full."),
             (("http error 403", "http error 429"), "The site refused the download. Try again later.")):
@@ -100,19 +113,32 @@ def options(job, tell):
          "paths": {"home": job["work"]}, "updatetime": False, "progress_hooks": [tell]}
     if have["ffmpeg"]:
         o["ffmpeg_location"] = have["ffmpeg"]
-    top = QUALITY.get(kind, 0)
-    if kind == "mp3" and have["ffmpeg"]:
-        o["format"] = "ba/b"
-        o["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}]
-    elif kind in ("sound", "mp3"):
-        o["format"] = "ba[ext=m4a]/ba/b"
-    elif have["ffmpeg"]:
-        o["format"] = "bv*+ba/b"
-        o["format_sort"] = ([f"res:{top}"] if top else ["res"]) + ["fps", "ext:mp4:m4a"]
-        o["merge_output_format"] = "mp4/mkv"
+    top, fmt = QUALITY.get(kind, 0), job.get("fmt") or AS_IS
+    res = [f"res:{top}"] if top else ["res"]
+    if kind == "sound":
+        o["format"] = "ba[acodec=opus]/ba/b" if fmt == "opus" else "ba[ext=m4a]/ba/b" if fmt in ("m4a", AS_IS) else "ba/b"
+        if have["ffmpeg"]:  # "best": the sound taken out of the file as it is, for sites with no separate sound
+            codec, _, rate = ("best" if fmt == AS_IS else fmt).partition("-")
+            o["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": codec, "preferredquality": rate or "192"}]
+    elif fmt in VIDEO:
+        # nothing is encoded again, which would take longer than the video: the parts are put in the format asked for
+        o["format"] = "bv*[ext=webm]+ba[ext=webm]/b[ext=webm]" if fmt == "webm" else "bv*+ba/b"
+        o["format_sort"] = res + ["fps"] + (["vcodec:h264", "acodec:aac"] if fmt == "mp4" else [])  # what most players know
+        o["merge_output_format"] = fmt
+        o["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": fmt}]
     else:
         o["format"] = "b"
-        o["format_sort"] = ([f"res:{top}"] if top else ["res"]) + ["ext:mp4:m4a"]
+        o["format_sort"] = res + ["ext:mp4:m4a"]
+    if have["ffmpeg"]:
+        after = o.setdefault("postprocessors", [])
+        if job.get("subs") and kind != "sound":
+            o.update(writesubtitles=True, writeautomaticsub=True, subtitleslangs=[job["subs"]], subtitlesformat="vtt/srt/best")
+            after.append({"key": "FFmpegEmbedSubtitle"})
+        if job.get("tags"):
+            after.append({"key": "FFmpegMetadata", "add_chapters": True, "add_metadata": True})
+            if fmt.partition("-")[0] in ("mp3", "m4a", "mp4", "mkv"):  # the formats ffmpeg can put a cover in
+                o["writethumbnail"] = True
+                after += [{"key": "FFmpegThumbnailsConvertor", "format": "jpg", "when": "before_dl"}, {"key": "EmbedThumbnail"}]
     return o
 
 
@@ -137,7 +163,9 @@ def _probe(job):
     fs = i.get("formats") or [i]
     heights = sorted({f["height"] for f in fs if f.get("height") and f.get("vcodec") != "none"
                       and (job["tools"]["ffmpeg"] or f.get("acodec") != "none")}, reverse=True)
-    _say(ok=True, list=False, title=(i.get("title") or "Untitled")[:200], by=(i.get("uploader") or i.get("channel") or "")[:100],
+    subs = [[k, (v[0].get("name") or k)[:60]] for k, v in (i.get("subtitles") or {}).items() if v and k != "live_chat"]
+    subs += [[k, (v[0].get("name") or k)[:50] + ", automatic"] for k, v in (i.get("automatic_captions") or {}).items() if v and k.endswith("-orig")]
+    _say(ok=True, list=False, subs=[s for s in subs if SUBS.fullmatch(s[0])][:60], title=(i.get("title") or "Untitled")[:200], by=(i.get("uploader") or i.get("channel") or "")[:100],
          secs=i.get("duration"), site=(i.get("extractor_key") or "")[:40], heights=heights[:12])
 
 
@@ -228,25 +256,32 @@ def probe(url):
     return {**out, "url": u}
 
 
-def add(url, kind="best", title=""):
-    """Queue one download. "" when added, else why not."""
+def add(url, kind="best", title="", fmt="", subs="", tags=True):
+    """Queue one download. "" when added, else why not. fmt: one of formats(kind), or "" for the usual one."""
     try:
         u = check_url(url)
     except ValueError as e:
         return str(e)
     if kind not in KINDS:
         return "Pick a quality."
+    offered = formats(kind, tools()["ffmpeg"])
+    fmt = fmt or offered[0]
+    if fmt not in offered:
+        return "That format needs ffmpeg on this PC." if fmt in VIDEO + SOUND and offered == (AS_IS,) else "Pick a format."
+    if subs and not SUBS.fullmatch(str(subs)):
+        return "Pick a subtitle language."
     with _LOCK:
-        if any(j["url"] == u and j["kind"] == kind and j["state"] in ("waiting", "running") for j in JOBS):
+        if any(j["url"] == u and j["kind"] == kind and j["fmt"] == fmt and j["state"] in ("waiting", "running") for j in JOBS):
             return "It's already in the list."
-        JOBS.append({"id": uuid.uuid4().hex[:12], "url": u, "title": str(title or u)[:200], "kind": kind, "folder": folder(),
+        JOBS.append({"id": uuid.uuid4().hex[:12], "url": u, "title": str(title or u)[:200], "kind": kind, "fmt": fmt, "subs": str(subs or ""), "tags": bool(tags), "folder": folder(),
                      "state": "waiting", "pct": None, "speed": None, "eta": None, "size": 0, "file": None, "error": None, "t": time.time()})
         done = [j for j in JOBS if j["state"] not in ("waiting", "running")]
         for j in done[:max(0, len(done) - KEEP)]:
             JOBS.remove(j)
-        if not _RUN["thread"] or not _RUN["thread"].is_alive():
-            _RUN["thread"] = threading.Thread(target=_loop, daemon=True, name="downloads")
-            _RUN["thread"].start()
+        if len(_RUN["threads"]) < AT_ONCE:
+            t = threading.Thread(target=_loop, daemon=True, name="downloads")
+            _RUN["threads"].add(t)
+            t.start()
     return ""
 
 
@@ -255,7 +290,7 @@ def _loop():
         with _LOCK:
             job = next((j for j in JOBS if j["state"] == "waiting"), None)
             if not job:
-                _RUN["thread"] = None
+                _RUN["threads"].discard(threading.current_thread())
                 return
             if not busy[0]():
                 job["state"] = "running"
@@ -286,9 +321,9 @@ def _one(job):
     try:
         import ctypes
         ctypes.windll.kernel32.SetFileAttributesW(work, 0x2)
-        p = _start({"do": "get", "url": job["url"], "kind": job["kind"], "work": work, "tools": tools()})
+        p = _start({"do": "get", "url": job["url"], "kind": job["kind"], "fmt": job["fmt"], "subs": job["subs"], "tags": job["tags"], "work": work, "tools": tools()})
         with _LOCK:
-            _RUN.update(proc=p, id=job["id"])
+            _RUN["procs"][job["id"]] = p
             gone = job["state"] != "running"  # cancelled in the moment before it started
         if gone:
             _end(p)
@@ -308,14 +343,15 @@ def _one(job):
             return
         src = end.get("file")
         if end.get("done") and src and os.path.isfile(src) and os.path.dirname(os.path.realpath(src)) == os.path.realpath(work):
-            dest = _free_name(os.path.join(job["folder"], os.path.basename(src)))
-            os.rename(src, dest)
+            with _NAME:  # two downloads finishing together mustn't pick the same name
+                dest = _free_name(os.path.join(job["folder"], os.path.basename(src)))
+                os.rename(src, dest)
             job.update(state="done", pct=100, file=str(dest), size=os.path.getsize(dest), title=end.get("title") or job["title"])
         else:
             job.update(state="failed", error=end.get("error") or "The download stopped before it was finished.")
     finally:
         with _LOCK:
-            _RUN.update(proc=None, id=None)
+            _RUN["procs"].pop(job["id"], None)
         shutil.rmtree(work, ignore_errors=True)  # only this job's own part files
 
 
@@ -325,7 +361,7 @@ def cancel(job_id):
         if not j or j["state"] not in ("waiting", "running"):
             return False
         j["state"] = "cancelled"
-        p = _RUN["proc"] if _RUN["id"] == job_id else None
+        p = _RUN["procs"].get(job_id)
     if p:
         _end(p)
     return True
@@ -343,11 +379,12 @@ def stop():
         for j in JOBS:
             if j["state"] in ("waiting", "running"):
                 j["state"] = "cancelled"
-        p, t = _RUN["proc"], _RUN["thread"]
-    if p:
+        procs, threads = list(_RUN["procs"].values()), list(_RUN["threads"])
+    for p in procs:
         _end(p)
-    if t and t is not threading.current_thread():
-        t.join(4)
+    end = time.monotonic() + 4
+    for t in threads:
+        t.join(max(0, end - time.monotonic()))
 
 
 def state():
@@ -357,6 +394,7 @@ def state():
     for j in jobs:
         j["gone"] = j["state"] == "done" and not os.path.exists(j["file"] or "")
     return {"jobs": jobs, "folder": folder(), "ffmpeg": bool(have["ffmpeg"]), "js": bool(have["js"]), "version": version(),
+            "formats": {"video": formats("best", have["ffmpeg"]), "sound": formats("sound", have["ffmpeg"])},
             "held": any(j["state"] == "waiting" for j in jobs) and bool(busy[0]())}
 
 

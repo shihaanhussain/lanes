@@ -21,7 +21,7 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, ramkeep
+import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, ramkeep, winapps
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
@@ -836,8 +836,8 @@ class Api(controls.Controls):
     def dl_probe(self, url):
         return fetch.probe(url)
 
-    def dl_add(self, url, kind, title=""):
-        return fetch.add(url, str(kind), title)
+    def dl_add(self, url, kind, title="", fmt="", subs="", tags=True):
+        return fetch.add(url, str(kind), title, str(fmt or ""), str(subs or ""), bool(tags))
 
     def dl_cancel(self, job):
         return fetch.cancel(job)
@@ -897,6 +897,15 @@ class Api(controls.Controls):
 
     def app_uninstall(self, app_id):
         return installed.uninstall(str(app_id))
+
+    def win_apps(self):
+        return winapps.listing()
+
+    def win_apps_remove(self, ids):
+        return winapps.remove(ids if isinstance(ids, list) else [])
+
+    def win_apps_restore(self, pfn):
+        return winapps.restore(str(pfn))
 
     def machine(self):
         import pc_report
@@ -2545,6 +2554,8 @@ def selftest():
             js_ = API.junk_state()  # read-only: nothing is searched or moved
             check("cleanup lists answer", js_["projects"] is None and js_["installers"] is None and API.keep_list() == []
                   and API.leftovers()["items"] == [] and not API.optimize_state()["running"], js_)
+            wa = API.win_apps()  # read-only: Windows' own list
+            check("Windows' own apps are read", "error" not in wa and wa["apps"] and all(a["advice"] in ("safe", "choice", "keep") for a in wa["apps"]), wa)
             check("RAM keeper answers", API.ram_keep()["pct"] in ramkeep.LIMITS and API.ram_keep_set(pct=1) != "")
             fs, ds = finder.state(), API.dl_state()  # read-only: no indexing, no download
             check("search and downloads answer", isinstance(fs["roots"], list) and "items" in API.find("x")

@@ -11,7 +11,7 @@ A Windows 11 desktop & laptop control hub that tunes your PC only while you need
 - **GPU & Monitoring**: Intel PresentMon FPS & 1% lows, floating performance overlay, NVIDIA per-game DRS tuning (frame limit, Low Latency, Power Mode, Texture Quality), AMD ADL2 & Intel IGCL interfaces, display driver update verification, plus HWiNFO64 / LibreHardwareMonitor / ACPI sensors.
 - **System-Wide Audio & Native Tray Controls**: Per-mode audio routing & app mixer, managed Equalizer APO playback & capture DSP (10-band EQ, channel mix, spatial crossfeed, mic rumble/voice cut), plus native Windows Power Mode, Light/Dark theme, Display Refresh Rate (`Hz`), Do Not Disturb, and Taskbar controls.
 - **Search & Downloads**: Find files by name or by the words inside PDFs, Office files, notes, code and screenshots, with the index kept on your PC. Save videos or their sound from a link with yt-dlp.
-- **Cleanup & Local AI Queue**: Junk/duplicate/storage analyzer with a Recycle Bin button, project junk (`node_modules`, `venv`, build output), old installers, uninstall leftovers, Microsoft Store apps, a never-clean list, Windows drive optimize, privacy permission review, backup-first orphan task & Win32 service cleanup, local Ollama/LM Studio/CLI verification, multi-GPU VRAM budgeting, Ollama VRAM unload, and GGUF GPU layer recommendations.
+- **Cleanup & Local AI Queue**: Junk/duplicate/storage analyzer with a Recycle Bin button, project junk (`node_modules`, `venv`, build output), old installers, uninstall leftovers, Microsoft Store apps, apps that came with Windows (with advice, and a way back), a never-clean list, Windows drive optimize, privacy permission review, backup-first orphan task & Win32 service cleanup, local Ollama/LM Studio/CLI verification, multi-GPU VRAM budgeting, Ollama VRAM unload, and GGUF GPU layer recommendations.
 
 ## Install & Run
 
@@ -35,7 +35,7 @@ Download from [GitHub Releases](https://github.com/shihaanhussain/lanes/releases
 ## Testing
 
 ```powershell
-# Run the 40 isolated Python source test suites (add --all for 17 more that read this PC)
+# Run the 41 isolated Python source test suites (add --all for 17 more that read this PC)
 python -B tests/run_checks.py
 
 # Run JS syntax checks and network watcher unit tests

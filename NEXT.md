@@ -5,9 +5,10 @@ Run `build/install_runtime.py` with Python 3.14. It starts and checks the new co
 # Lanes 1.52.0
 
 - Search tab (`finder.py`): names and text in the folders the user picks, one SQLite index (`search.db`) in Lanes' folder, read by a separate low-priority process that waits during games. Idea and query words from Kensaku (MIT); the code is Lanes' own.
-- Downloads tab (`fetch.py`): yt-dlp (Unlicense) in its own process, one job at a time. No cookies, logins, config files or plugins. ffmpeg and Deno or Node are used when the PC has them. yt-dlp only updates with Lanes, so a site can stop working until the next version.
+- Downloads tab (`fetch.py`): yt-dlp (Unlicense) in a process per download, three at once. Formats, subtitles, tags and cover need ffmpeg; the last three were prompted by Parabolic, no code used. No cookies, logins, config files or plugins. ffmpeg and Deno or Node are used when the PC has them. yt-dlp only updates with Lanes, so a site can stop working until the next version.
 - Storage map: scans with several processes (C: on the desktop, 1.21 million files: 21.8 s before, about 9 s now, same totals), folders inside folders, colour by kind, marks across folders. Prompted by disktree (MIT). Its direct reading of the NTFS file table was left out: it needs administrator rights and works on NTFS only.
 - `ramkeep.py`: frees RAM when it runs low (off by default), apps to leave alone, Ctrl+Alt+M and a tray item. Prompted by WinMemoryCleaner (GPL-3.0, no code used). Left out: cleaning every X hours, and flushing the registry and file caches.
+- `winapps.py`: apps that came with Windows, with Lanes' own advice, removal of several and a way back (`Add-AppxPackage -RegisterByFamilyName`, else the Store page). Prompted by Canta (LGPL-3.0, no code used). Not tested for real: removing or restoring an app.
 - Decision, 24 December 2026: Lanes stays on Python.
 
 # Lanes 1.51.0

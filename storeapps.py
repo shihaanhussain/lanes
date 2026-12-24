@@ -52,6 +52,11 @@ def rows():
         return _S["rows"], _S["running"]
 
 
+def forget():
+    """The list changed: read it again next time it's asked for."""
+    _S["t"] = 0.0
+
+
 def remove(app_id):
     """Remove one Store app for this user. "" when done, else why not. The name is looked up again from Windows."""
     try:
@@ -67,6 +72,9 @@ def remove(app_id):
                         env={**os.environ, "LANES_PKG": row["id"].split("|", 1)[1]})
     except (RuntimeError, OSError, ValueError):
         return "Windows couldn't remove it. Close the app and try again."
+    import winapps
+    parts = row["id"].split("|", 1)[1].split("_")
+    winapps.note_removed(parts[0] + "_" + parts[-1], row["name"])  # name_version_kind_region_publisher
     with _LOCK:
         _S["rows"] = [r for r in _S["rows"] or [] if r["id"] != row["id"]]
     return ""

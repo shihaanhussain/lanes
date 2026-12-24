@@ -99,36 +99,46 @@ function wireFind() {
 // ---------- downloads ----------
 const DL = { s: null, got: null, busy: false, timer: 0, pick: new Set() };
 const secs = s => { if (s == null) return ""; s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
-function dlKinds() {
-  const g = DL.got, ff = DL.s.ffmpeg, hs = g.list ? [2160, 1080, 720, 480] : g.heights;
-  const steps = [2160, 1440, 1080, 720, 480].filter(h => g.list || (hs.includes(h) && h < Math.max(...hs)));
-  return [["best", g.list || !hs.length ? "Best video" : `Best video (${hs[0]}p)`], ...steps.map(h => [String(h), g.list ? `Up to ${h}p` : `${h}p`]),
-    ff ? ["mp3", "Sound only (MP3)"] : null, ["sound", ff ? "Sound only (original)" : "Sound only"]].filter(Boolean);
+const FMT = { mp4: "MP4 · plays almost anywhere", mkv: "MKV · keeps the best quality", webm: "WebM", original: "As the site has it",
+  "mp3-320": "MP3 · 320 kbps", "mp3-192": "MP3 · 192 kbps", "mp3-128": "MP3 · 128 kbps, smallest", m4a: "M4A", opus: "Opus", flac: "FLAC · large", wav: "WAV · largest" };
+const PICK = { what: "video", kind: "best", video: "", sound: "", subs: "", tags: true };  // kept for the next link
+function dlQualities() {
+  const g = DL.got, hs = g.list ? [2160, 1440, 1080, 720, 480] : g.heights, top = Math.max(0, ...hs);
+  return [["best", g.list || !top ? "Best quality" : `Best (${top}p)`], ...[2160, 1440, 1080, 720, 480].filter(h => g.list || (hs.includes(h) && h < top)).map(h => [String(h), g.list ? `Up to ${h}p` : `${h}p`])];
 }
+const opts = (list, on) => list.map(([v, t]) => `<option value="${v}" ${v === on ? "selected" : ""}>${esc(t)}</option>`).join("");
 function renderGot() {
   const g = DL.got, el = $("#dl-got");
   if (DL.busy) { el.innerHTML = `<div class="st-prog"><span class="spin"></span><b>Looking it up…</b></div>`; return; }
   if (!g) { el.innerHTML = ""; return; }
   if (g.error) { el.innerHTML = `<div class="dl-err small">${esc(g.error)}</div>`; return; }
-  el.innerHTML = `<div class="dl-got"><div class="fd-n"><div class="nm">${esc(g.title)}</div><div class="nt">${esc(g.list ? `Playlist · ${g.items.length}${g.total > g.items.length ? ` of ${g.total}` : ""} videos` : [g.by, secs(g.secs), g.site].filter(Boolean).join(" · "))}</div></div>
-      <select class="field" id="dl-kind" aria-label="Quality">${dlKinds().map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join("")}</select>
+  const sound = PICK.what === "sound", fs = DL.s.formats[PICK.what], qs = dlQualities();
+  const fmt = fs.includes(PICK[PICK.what]) ? PICK[PICK.what] : fs[0], q = qs.some(x => x[0] === PICK.kind) ? PICK.kind : "best";
+  el.innerHTML = `<div class="dl-card"><div class="fd-n"><div class="nm">${esc(g.title)}</div><div class="nt">${esc(g.list ? `Playlist · ${g.items.length}${g.total > g.items.length ? ` of ${g.total}` : ""} videos` : [g.by, secs(g.secs), g.site].filter(Boolean).join(" · "))}</div></div>
+      <div class="dl-picks"><div class="seg" id="dl-what" role="group" aria-label="What to save"><button data-v="video" class="${sound ? "" : "on"}" aria-pressed="${!sound}">${icon("film")}Video</button><button data-v="sound" class="${sound ? "on" : ""}" aria-pressed="${sound}">${icon("music")}Sound only</button></div>
+      ${sound ? "" : `<select class="field" id="dl-kind" aria-label="Quality">${opts(qs, q)}</select>`}
+      <select class="field" id="dl-fmt" aria-label="Format">${opts(fs.map(f => [f, FMT[f] || f]), fmt)}</select>
+      ${sound || !DL.s.ffmpeg || !(g.list || g.subs?.length) ? "" : `<select class="field" id="dl-subs" aria-label="Subtitles">${opts([["", "No subtitles"], ...(g.list ? [["en", "English subtitles, if any"]] : g.subs)], PICK.subs)}</select>`}<span class="spacer"></span>
       <button class="btn primary" id="dl-add">${icon("download")}${g.list ? `Download ${DL.pick.size}` : "Download"}</button></div>
+      ${DL.s.ffmpeg ? `<label class="fd-opt dl-tags"><input type="checkbox" id="dl-tags" ${PICK.tags ? "checked" : ""}>Save the title, artist and cover inside the file</label>` : ""}</div>
     ${g.list ? `<div class="dl-items">${g.items.map((x, i) => `<label class="dl-item"><input type="checkbox" data-dl-i="${i}" ${DL.pick.has(i) ? "checked" : ""}><span class="st-n">${esc(x.title)}</span><span class="muted small">${secs(x.secs)}</span></label>`).join("")}</div>` : ""}`;
   $("#dl-add").disabled = g.list && !DL.pick.size;
+  seg($("#dl-what"), PICK.what, v => { if (v !== PICK.what) { PICK.what = v; renderGot(); } });
 }
+const dlWhat = j => [j.kind === "sound" ? "Sound" : j.kind === "best" ? "Best quality" : `${j.kind}p`, j.fmt === "original" ? "" : j.fmt.toUpperCase().replace("-", " ")].filter(Boolean).join(" · ");
 function renderDl() {
   const s = DL.s;
   $("#dl-folder").textContent = s.folder;
   $("#dl-folder").title = s.folder;
-  $("#dl-tools").innerHTML = [s.ffmpeg ? "" : "Without ffmpeg on this PC, video comes in the site's ready-made quality (often 720p or lower) and MP3 isn't offered.",
+  $("#dl-tools").innerHTML = [s.ffmpeg ? "" : "Choosing a format, MP3 and the highest qualities need ffmpeg, which isn't on this PC.",
     s.js ? "" : "Some YouTube videos also need Deno or Node installed."].filter(Boolean).map(t => `<div>${t}</div>`).join("");
   $("#dl-ver").textContent = s.version ? `yt-dlp ${s.version}` : "";
   const word = { waiting: s.held ? "Waiting for your game to end" : "Waiting", cancelled: "Cancelled" };
   $("#dl-list").innerHTML = s.jobs.map(j => {
     const live = j.state === "running" || j.state === "waiting";
-    const line = j.state === "running" ? (j.pct == null ? "Starting…" : [`${j.pct}%`, j.size ? fmtB(j.size) : "", j.speed ? `${fmtB(j.speed)}/s` : "", j.eta ? `${secs(j.eta)} left` : ""].filter(Boolean).join(" · "))
+    const line = j.state === "running" ? (j.pct == null ? "Starting…" : j.pct >= 99 ? "Finishing the file…" : [`${j.pct}%`, j.size ? fmtB(j.size) : "", j.speed ? `${fmtB(j.speed)}/s` : "", j.eta ? `${secs(j.eta)} left` : ""].filter(Boolean).join(" · "))
       : j.state === "done" ? (j.gone ? "Moved or deleted since" : `${fmtB(j.size)} · ${j.folder}`) : j.state === "failed" ? j.error : word[j.state];
-    return `<div class="dl-row"><div class="fd-n"><div class="nm">${esc(j.title)}</div><div class="nt${j.state === "failed" ? " bad" : ""}">${esc(line)}</div>${j.state === "running" ? `<div class="st-track"><i style="width:${j.pct || 0}%"></i></div>` : ""}</div>
+    return `<div class="dl-row"><div class="fd-n"><div class="nm">${esc(j.title)}</div><div class="nt${j.state === "failed" ? " bad" : ""}">${esc(`${dlWhat(j)} · ${line}`)}</div>${j.state === "running" ? `<div class="st-track"><i style="width:${j.pct || 0}%"></i></div>` : ""}</div>
       ${j.state === "done" && !j.gone ? `<button class="btn sm ghost" data-dl-show="${j.id}">Show</button>` : ""}${j.state === "failed" || j.state === "cancelled" ? `<button class="btn sm ghost" data-dl-again="${j.id}">Try again</button>` : ""}
       <button class="btn sm ghost" ${live ? `data-dl-stop="${j.id}">Cancel` : `data-dl-rm="${j.id}">Remove`}</button></div>`;
   }).join("") || `<div class="muted small">Nothing downloaded yet.</div>`;
@@ -152,15 +162,19 @@ function wireDl() {
   $("#dl-look").onclick = dlLook;
   $("#dl-url").addEventListener("keydown", e => { if (e.key === "Enter") dlLook(); });
   $("#dl-url").addEventListener("paste", () => setTimeout(dlLook, 0));
-  $("#dl-got").addEventListener("change", e => { const i = e.target.dataset.dlI; if (i == null) return; e.target.checked ? DL.pick.add(+i) : DL.pick.delete(+i);
+  $("#dl-got").addEventListener("change", e => { if (e.target.id === "dl-kind") PICK.kind = e.target.value;
+    if (e.target.id === "dl-fmt") PICK[PICK.what] = e.target.value;
+    if (e.target.id === "dl-subs") PICK.subs = e.target.value;
+    if (e.target.id === "dl-tags") PICK.tags = e.target.checked;
+    const i = e.target.dataset.dlI; if (i == null) return; e.target.checked ? DL.pick.add(+i) : DL.pick.delete(+i);
     $("#dl-add").innerHTML = `${icon("download")}Download ${DL.pick.size}`; $("#dl-add").disabled = !DL.pick.size; });
   $("#dl-got").addEventListener("click", async e => {
     if (!e.target.closest("#dl-add")) return;
-    const g = DL.got, kind = $("#dl-kind").value, list = g.list ? g.items.filter((_, i) => DL.pick.has(i)) : [g];
+    const g = DL.got, kind = PICK.what === "sound" ? "sound" : $("#dl-kind").value, fmt = $("#dl-fmt").value, subs = $("#dl-subs")?.value || "", list = g.list ? g.items.filter((_, i) => DL.pick.has(i)) : [g];
     let why = "", n = 0;
-    for (const x of list) { const w = await call("dl_add", x.url, kind, x.title); if (w) why = w; else n++; }
+    for (const x of list) { const w = await call("dl_add", x.url, kind, x.title, fmt, subs, PICK.tags); if (w) why = w; else n++; }
     if (why) toast(why, 4200);
-    if (n) { DL.got = null; $("#dl-url").value = ""; renderGot(); }
+    if (n) toast(n > 1 ? `${n} downloads added.` : "Download added.");  // the link stays, to save it another way too
     dlPoll();
   });
   $("#dl-pick").onclick = async () => { const p = await call("pick_folder"); if (!p) return; const why = await call("dl_folder", p); if (why) toast(why); dlPoll(); };
@@ -170,7 +184,7 @@ function wireDl() {
     if (d.dlStop) await call("dl_cancel", d.dlStop);
     else if (d.dlRm) await call("dl_forget", d.dlRm);
     else if (d.dlShow) { if (!(await call("dl_reveal", d.dlShow))) toast("That file isn't there any more."); }
-    else if (d.dlAgain) { const j = DL.s.jobs.find(x => x.id === d.dlAgain); await call("dl_forget", j.id); const why = await call("dl_add", j.url, j.kind, j.title); if (why) toast(why); }
+    else if (d.dlAgain) { const j = DL.s.jobs.find(x => x.id === d.dlAgain); await call("dl_forget", j.id); const why = await call("dl_add", j.url, j.kind, j.title, j.fmt, j.subs, j.tags); if (why) toast(why); }
     dlPoll();
   });
 }

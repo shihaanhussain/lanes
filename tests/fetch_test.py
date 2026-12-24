@@ -41,11 +41,17 @@ check("other addresses are refused", all(map(bad, ("", None, "ftp://a.b/c", "fil
 check("the folder is kept", fetch.set_folder(str(D)) == "" and fetch.folder() == str(D) and fetch.set_folder("nope") != "" and fetch.folder() == str(D))
 
 full, bare = {"ffmpeg": "C:/f/ffmpeg.exe", "js": {"node": "C:/n/node.exe"}}, {"ffmpeg": None, "js": {}}
-o = lambda kind, t: fetch.options({"kind": kind, "tools": t, "work": "W"}, print)
+o = lambda kind, t, fmt="": fetch.options({"kind": kind, "tools": t, "work": "W", "fmt": fmt or fetch.formats(kind, t["ffmpeg"])[0]}, print)
 check("quality with ffmpeg", o("1080", full)["format"] == "bv*+ba/b" and o("1080", full)["format_sort"][0] == "res:1080" and o("best", full)["format_sort"][0] == "res")
-check("without ffmpeg nothing needs joining", all("+" not in o(k, bare)["format"] and "postprocessors" not in o(k, bare) and "merge_output_format" not in o(k, bare) for k in fetch.KINDS))
-check("MP3 only with ffmpeg", o("mp3", full)["postprocessors"][0]["preferredcodec"] == "mp3" and o("sound", full)["format"].startswith("ba"))
-every = [o(k, t) for k in fetch.KINDS for t in (full, bare)]
+check("each video format is asked for", all(o("best", full, f)["merge_output_format"] == f and o("best", full, f)["postprocessors"][0]["preferedformat"] == f for f in fetch.VIDEO))
+check("each sound format is asked for", [o("sound", full, f)["postprocessors"][0]["preferredcodec"] for f in fetch.SOUND] == ["mp3", "mp3", "mp3", "m4a", "opus", "flac", "wav"]
+      and o("sound", full, "mp3-320")["postprocessors"][0]["preferredquality"] == "320")
+check("sound as the site has it is taken out, not converted", o("sound", full, "original")["postprocessors"][0]["preferredcodec"] == "best")
+x = fetch.options({"kind": "best", "tools": full, "work": "W", "fmt": "mkv", "subs": "en", "tags": True}, print)
+check("subtitles, tags and cover", x["subtitleslangs"] == ["en"] and [p["key"] for p in x["postprocessors"]] == ["FFmpegVideoRemuxer", "FFmpegEmbedSubtitle", "FFmpegMetadata", "FFmpegThumbnailsConvertor", "EmbedThumbnail"])
+check("none of them unless asked", not {"writesubtitles", "writethumbnail"} & set(o("best", full)))
+check("without ffmpeg nothing needs joining or converting", all("+" not in o(k, bare)["format"] and "postprocessors" not in o(k, bare) and "merge_output_format" not in o(k, bare) for k in fetch.KINDS))
+every = [o(k, t, f) for k in fetch.KINDS for t in (full, bare) for f in fetch.formats(k, t['ffmpeg'])]
 check("no logins, commands or loose certificates", not any(k in x for x in every for k in ("cookiefile", "cookiesfrombrowser", "username", "password", "usenetrc", "nocheckcertificate", "exec_cmd", "allow_unplayable_formats", "enable_file_urls")))
 check("files stay in the job's own folder", all(x["paths"] == {"home": "W"} and x["noplaylist"] and x["windowsfilenames"] for x in every))
 for msg, word in (("ERROR: [youtube] abc123XYZ_-: Private video. Sign in", "sign-in"), ("ERROR: Unsupported URL: https://x", "isn't supported"), ("This video is DRM protected", "copy-protected"),
@@ -86,6 +92,10 @@ check("a link is looked up", fetch.probe(B + "v")["title"] == "T" and "error" in
 for n in ("one", "two", "crash", "fail", "outside"):
     fetch.add(B + n, "best")
 check("the same download isn't queued twice", fetch.add(B + "outside", "best") != "" and fetch.add(B + "one", "4k") != "")
+fetch.tools, keep = lambda: bare, fetch.tools
+check("a format this PC can't make is refused", "ffmpeg" in fetch.add(B + "z", "sound", "", "mp3-320") and fetch.add(B + "z", "best", "", "exe") == "Pick a format.")
+check("odd subtitle languages are refused", all(fetch.add(B + "z", "best", "", "", s) for s in (".*", "en,es", "all;", "a" * 40)))
+fetch.tools = keep
 check("the queue runs to its end", wait(idle, 40))
 check("finished files get free names", sorted(p.name for p in D.iterdir()) == ["clip (2).mp4", "clip.mp4"], list(D.iterdir()))
 check("a crash and an error are told", job(B + "crash")["state"] == "failed" and job(B + "fail")["error"] == "No luck.")
@@ -100,6 +110,14 @@ import psutil
 pid = int(child.read_text())
 check("cancel works", fetch.cancel(job(B + "slow")["id"]) and wait(idle) and job(B + "slow")["state"] == "cancelled")
 check("cancel ends the helper it started and clears part files", wait(lambda: not psutil.pid_exists(pid)) and wait(lambda: len(list(D.glob(".lanes-*"))) == 1))
+child.unlink()
+for n in ("slow1", "slow2", "slow3", "slow4"):
+    fetch.add(B + n, "best")
+wait(lambda: sum(j["state"] == "running" for j in fetch.state()["jobs"]) == 3); time.sleep(0.5)
+check("three run at once, the fourth waits", [job(B + n)["state"] for n in ("slow1", "slow2", "slow3", "slow4")] == ["running"] * 3 + ["waiting"])
+for n in ("slow4", "slow1", "slow2", "slow3"):
+    fetch.cancel(job(B + n)["id"])
+check("each is cancelled on its own", wait(idle) and wait(lambda: not fetch._RUN["procs"]))
 fetch.busy[0] = lambda: True
 fetch.add(B + "held", "best"); time.sleep(0.6)
 check("a new download waits for the game to end", fetch.state()["held"] and job(B + "held")["state"] == "waiting")
@@ -126,7 +144,8 @@ fetch._start, fetch.check_url = real, lambda u: u
 L = f"http://127.0.0.1:{srv.server_port}/tone.wav"
 check("the bundled yt-dlp has a version", fetch.version())
 check("yt-dlp looks up a real file", fetch.probe(L).get("title") == "tone", fetch.probe(L))
-fetch.add(L, "best")
+fetch.tools = lambda: bare  # the same on every PC
+fetch.add(L, "sound")
 wait(idle, 40)
 check("yt-dlp saves it", job(L)["state"] == "done" and os.path.getsize(job(L)["file"]) == os.path.getsize(WORK / "www" / "tone.wav"), job(L))
 check("a missing page is told in plain words", "error" in fetch.probe(L + "x"))
