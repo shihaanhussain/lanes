@@ -815,6 +815,7 @@ function renderDisks() {
       <div class="dh-m"><small>Powered on</small><b>${hoursTxt(c.hours)}</b></div>
       <div class="dh-m"><small>Errors</small><b>${d.c ? (c.read_err || 0) + (c.write_err || 0) : "—"}</b></div>
       ${d.notes.length || trend ? `<div class="dh-notes muted small">${[...d.notes.map(esc), trend].filter(Boolean).join(" ")}</div>` : ""}
+      ${d.letters.length && d.bus !== "USB" && d.level !== "bad" ? `<div class="dh-notes">${d.letters.map(l => l[0]).map(l => `<button class="btn sm ghost" data-opt="${l}" ${OP.running || !r.admin ? "disabled" : ""} data-tip="${r.admin ? "Windows' own drive optimize: TRIM on an SSD, defragment on a hard disk" : "Needs Admin tweaks in Settings"}">${OP.running && OP.letter === l ? `Optimizing ${l}:…` : `Optimize ${l}:`}</button>`).join("")}</div>` : ""}
     </div>`;
   };
   const need = !r.drives.some(d => d.c) || r.why;
@@ -829,6 +830,110 @@ async function loadDisks(fresh = false) {
   DH.busy = true; renderDisks();
   try { DH.r = await call("disk_health", fresh); } finally { DH.busy = false; }
   renderDisks();
+}
+
+// ---------- project junk, old installers, keep list ----------
+const JN = { s: null, keep: [], sel: { projects: new Set(), installers: new Set() }, timer: 0, busy: null };
+const JN_UI = { projects: ["#pj-body", "#pj-go", "#pj-sub"], installers: ["#oi-body", "#oi-go", "#oi-sub"] };
+const base = p => p.slice(p.lastIndexOf("\\") + 1);
+function renderJunk(kind) {
+  const [bodySel, goSel, subSel] = JN_UI[kind], s = JN.s?.[kind], sel = JN.sel[kind], proj = kind === "projects", roots = JN.s?.roots || [];
+  $(goSel).innerHTML = s?.running ? `${icon("x")}Stop` : `${icon("search")}Find`;
+  $(goSel).disabled = JN.busy === kind || (proj && !roots.length);
+  $(subSel).textContent = s?.done && !s.error ? `${s.items.length + s.more} found · ${fmtB(s.total)}` : "";
+  if (proj) $("#pj-roots").innerHTML = roots.map(r => `<span class="chip">${esc(r)}<button class="chip-x" data-pj-rm="${esc(r)}" aria-label="Stop looking in ${esc(r)}">${icon("x")}</button></span>`).join("");
+  const body = $(bodySel);
+  if (!s) {
+    body.innerHTML = `<div class="muted small">${proj ? (roots.length ? "Press Find to look for folders your tools can build again: node_modules, venv, caches and build output." : "Add the folder that holds your code projects, then press Find. Lanes looks for folders your tools can build again: node_modules, venv, caches and build output.")
+      : "Press Find to list installers that have been in Downloads for over 14 days."}</div>`;
+    return;
+  }
+  if (s.running && !s.items.length) { body.innerHTML = `<div class="st-prog"><span class="spin"></span><div><b>Looking…</b><div class="muted small st-cur">${esc(s.current)}</div></div></div>`; return; }
+  if (s.error) { body.innerHTML = `<div class="muted small">${esc(s.error)}</div>`; return; }
+  const locked = s.running || JN.busy === kind;
+  for (const p of [...sel]) if (!s.items.some(x => x.path === p)) sel.delete(p);
+  const pick = s.items.filter(x => sel.has(x.path)), sum = pick.reduce((a, x) => a + x.size, 0);
+  body.innerHTML = (s.running ? `<div class="st-prog"><span class="spin"></span><div class="muted small st-cur">${esc(s.current)}</div></div>` : "")
+    + (s.items.map(x => `<div class="cl-row"><input type="checkbox" data-jn="${esc(x.path)}" aria-label="${esc(x.path)}" ${sel.has(x.path) ? "checked" : ""} ${locked ? "disabled" : ""}>
+      <div class="jn-n"><div class="nm">${esc(proj ? `${base(x.project)} · ${base(x.path)}` : x.name)}</div><div class="nt" title="${esc(x.path)}">${esc(x.path)}</div></div>
+      <div class="tags">${x.recent ? `<span class="chip warn" data-tip="Something in it changed in the last 7 days">Used this week</span>` : `<span class="muted small" data-tip="${proj ? "Last change" : "Arrived"}">${ago(x.newest)}</span>`}
+        <button class="btn sm ghost" data-jn-show="${esc(x.path)}" data-tip="Show in File Explorer" aria-label="Show in File Explorer">${icon("external")}</button></div><span class="sz">${fmtB(x.size)}</span></div>`).join("")
+      || `<div class="muted small">${proj ? "Nothing to clear here." : "No old installers in Downloads."}</div>`)
+    + (s.more ? `<div class="muted small st-more">${s.more} smaller ones not shown.</div>` : "")
+    + (s.left ? `<div class="muted small st-more">${s.left} left out: they hold a repository, keys or protected files, or are too big to check.</div>` : "")
+    + (s.items.length ? `<div class="toolrow"><button class="btn danger" data-jn-go ${pick.length && !locked ? "" : "disabled"}>${JN.busy === kind ? "Moving…" : pick.length ? `Move ${pick.length} to the Recycle Bin · ${fmtB(sum)}` : "Tick what can go"}</button></div>` : "");
+}
+function renderKeep() {
+  $("#kl-body").innerHTML = JN.keep.map(p => `<div class="st-row">${icon("lock")}<span class="st-n" title="${esc(p)}">${esc(p)}</span><button class="btn sm ghost" data-kl-rm="${esc(p)}">Remove</button></div>`).join("")
+    || `<div class="muted small">Nothing yet. Add a folder and Lanes won't clean it or move it to the Recycle Bin.</div>`;
+}
+async function junkPoll() {
+  clearTimeout(JN.timer);
+  JN.s = await call("junk_state");
+  renderJunk("projects"); renderJunk("installers");
+  if ((JN.s.projects?.running || JN.s.installers?.running) && tab === "clean") JN.timer = setTimeout(junkPoll, 800);
+}
+async function loadJunk() { JN.keep = await call("keep_list"); renderKeep(); await junkPoll(); }
+async function junkMove(kind) {
+  const pick = JN.s[kind].items.filter(x => JN.sel[kind].has(x.path));
+  if (!pick.length) return;
+  const recent = pick.filter(x => x.recent).length;
+  const ok = await modal({ title: `Move ${pick.length} ${kind === "projects" ? "folder" : "installer"}${pick.length === 1 ? "" : "s"} to the Recycle Bin?`, ok: "Recycle", danger: true,
+    body: `${pick.slice(0, 6).map(x => x.path).join(", ")}${pick.length > 6 ? ` and ${pick.length - 6} more` : ""}. ${recent ? `${recent} changed in the last 7 days. ` : ""}${kind === "projects" ? "Your tools can build these again, but a project may need its install step first. " : ""}The space is free once you empty the Recycle Bin.` });
+  if (!ok) return;
+  JN.busy = kind; renderJunk(kind);
+  let n = 0, why = "";
+  try {
+    for (const x of pick) { const err = await call("junk_recycle", kind, x.path); if (err) why = `${base(x.path)}: ${err}`; else { n++; JN.sel[kind].delete(x.path); } }
+  } finally { JN.busy = null; }
+  toast(why ? `${n} of ${pick.length} moved. ${why}` : `${n} moved to the Recycle Bin.`, why ? 6000 : 2600);
+  await junkPoll();
+}
+function wireJunk() {
+  for (const kind of ["projects", "installers"]) {
+    const [bodySel, goSel] = JN_UI[kind];
+    $(goSel).onclick = async () => {
+      if (JN.s?.[kind]?.running) { await call("junk_cancel", kind); return; }
+      const r = await call("junk_start", kind);
+      if (r?.error) return toast(r.error);
+      JN.sel[kind].clear(); junkPoll();
+    };
+    $(bodySel).addEventListener("change", e => { const p = e.target.dataset.jn; if (!p) return; e.target.checked ? JN.sel[kind].add(p) : JN.sel[kind].delete(p); renderJunk(kind); });
+    $(bodySel).addEventListener("click", async e => {
+      const sh = e.target.closest("[data-jn-show]");
+      if (sh) { if (!(await call("junk_reveal", kind, sh.dataset.jnShow))) toast("It isn't there any more."); return; }
+      if (e.target.closest("[data-jn-go]")) junkMove(kind);
+    });
+  }
+  $("#pj-add").onclick = async () => { const p = await call("pick_folder"); if (!p) return; const err = await call("junk_root", p, true); if (err) toast(err); junkPoll(); };
+  $("#pj-roots").addEventListener("click", async e => { const b = e.target.closest("[data-pj-rm]"); if (b) { await call("junk_root", b.dataset.pjRm, false); junkPoll(); } });
+  $("#kl-add").onclick = async () => { const p = await call("pick_folder"); if (!p) return; const err = await call("keep_add", p); if (err) return toast(err); JN.keep = await call("keep_list"); renderKeep(); loadClean(); };
+  $("#kl-body").addEventListener("click", async e => { const b = e.target.closest("[data-kl-rm]"); if (b) { JN.keep = await call("keep_remove", b.dataset.klRm); renderKeep(); loadClean(); } });
+}
+// ---------- drive optimize ----------
+let OP = { running: false };
+async function optimizeDrive(letter) {
+  const ok = await modal({ title: `Optimize drive ${letter}?`, body: "Windows' own tool runs in the background: seconds to minutes on an SSD, up to hours on a hard disk. Windows already does this on a schedule, so it's rarely needed.", ok: "Optimize" });
+  if (!ok) return;
+  const r = await call("optimize_start", letter);
+  if (r.error) return toast(r.error, 4200);
+  OP = r; renderDisks(); optimizePoll();
+}
+async function optimizePoll() {
+  while (OP.running) { await new Promise(res => setTimeout(res, 2000)); OP = await call("optimize_state"); }
+  renderDisks();
+  toast(OP.why ? `Drive ${OP.letter}: ${OP.why}` : `Drive ${OP.letter} is optimized.`, 4200);
+}
+// ---------- uninstall leftovers ----------
+async function loadLeftovers() {
+  clearTimeout(PC.loTimer);
+  PC.lo = await call("leftovers");
+  renderLeftovers();
+  if (PC.lo.waiting && tab === "pc") PC.loTimer = setTimeout(async () => { const had = PC.lo.items.length; await loadLeftovers(); if (PC.lo.items.length > had) loadInstalled(); }, 10000);
+}
+function renderLeftovers() {
+  $("#ia-left").innerHTML = (PC.lo?.items || []).map(a => `<div class="lo-row"><div class="st-n"><b>${esc(a.name)} is gone, but its folder is still here</b><div class="muted small" title="${esc(a.folder)}">${esc(a.folder)} · ${fmtB(a.size)} · ${a.files.toLocaleString()} files</div></div>
+    <div class="acts"><button class="btn sm ghost" data-lo-show="${esc(a.id)}">Open</button><button class="btn sm ghost" data-lo-keep="${esc(a.id)}">Keep</button><button class="btn sm" data-lo-bin="${esc(a.id)}">Recycle</button></div></div>`).join("");
 }
 
 // ---------- PC tab: temperatures, network use, Windows events, installed apps, duplicate files ----------
@@ -915,17 +1020,17 @@ function renderInstalled() {
   const r = PC.ia, body = $("#ia-body");
   if (!r) return;
   if (r.error) { body.innerHTML = `<div class="muted small">${esc(r.error)}</div>`; return; }
-  $("#ia-sub").textContent = `${r.apps.length} apps · ${fmtB(r.total)}${r.measuring ? ` · measuring ${r.measuring} folders` : ""}`;
+  $("#ia-sub").textContent = `${r.apps.length} apps · ${fmtB(r.total)}${r.measuring ? ` · measuring ${r.measuring} folders` : ""}${r.store_loading && !r.store_ok ? " · reading Store apps" : ""}`;
   const f = PC.iaFind.trim().toLowerCase();
   let apps = r.apps.filter(a => !f || `${a.name} ${a.publisher}`.toLowerCase().includes(f));
   apps = [...apps].sort(PC.iaSort === "name" ? (a, b) => a.name.localeCompare(b.name) : PC.iaSort === "date" ? (a, b) => (b.date || "").localeCompare(a.date || "") : (a, b) => (b.size || 0) - (a.size || 0));
   const size = a => a.size ? `<span${a.how === "installer" ? ` data-tip="The size the app gave Windows when it installed"` : a.how === "partial" ? ` data-tip="At least this much: the folder was too big to measure fully"` : ` data-tip="Its folder, measured by Lanes"`}>${fmtB(a.size)}</span>` : a.folder && r.measuring ? `<span class="muted">measuring…</span>` : `<span class="muted" data-tip="The app didn't tell Windows its size or folder">—</span>`;
   body.innerHTML = (apps.length ? apps.map(a => `<div class="ia-row">${appIco(a)}<div class="st-n"><b>${esc(a.name)}</b><div class="muted small">${esc([a.publisher, a.version].filter(Boolean).join(" · "))}</div></div>
       <span class="st-s">${ymd(a.date)}</span><span class="st-s">${size(a)}</span>
-      <div class="acts">${a.riot ? `<span class="muted small" data-tip="Lanes never touches Riot's apps or files.">Left alone</span>` : `${a.folder ? `<button class="btn sm ghost" data-ia-dir="${esc(a.id)}" data-tip="Open its folder">${icon("folder")}</button>` : ""}
-        ${a.can_uninstall ? `<button class="btn sm ghost" data-ia-un="${esc(a.id)}">Uninstall</button>` : `<span class="muted small" data-tip="It has no uninstaller of its own. Windows Settings may still remove it.">—</span>`}`}</div></div>`).join("")
+      <div class="acts">${a.riot ? `<span class="muted small" data-tip="Lanes never touches Riot's apps or files.">Left alone</span>` : `${a.folder && !a.store ? `<button class="btn sm ghost" data-ia-dir="${esc(a.id)}" data-tip="Open its folder">${icon("folder")}</button>` : ""}
+        ${a.can_uninstall ? `<button class="btn sm ghost" data-ia-un="${esc(a.id)}">Uninstall</button>` : `<span class="muted small" data-tip="${a.store ? "Windows needs this one" : "It has no uninstaller of its own. Windows Settings may still remove it."}">—</span>`}`}</div></div>`).join("")
     : `<div class="muted small">No app matches.</div>`)
-    + `<div class="muted small pc-foot">Store apps and some Windows parts are listed in Windows Settings. <button class="link" id="ia-settings">Open Installed apps</button></div>`;
+    + `<div class="muted small pc-foot">${r.store_ok || r.store_loading ? "Some" : "Store apps couldn't be read this time. They and some"} Windows parts are listed in Windows Settings. <button class="link" id="ia-settings">Open Installed apps</button></div>`;
   pcIcons(apps.slice(0, 200), renderInstalledIcons);
 }
 function renderInstalledIcons() { if (tab === "pc") renderInstalled(); }
@@ -933,7 +1038,7 @@ async function loadInstalled() {
   clearTimeout(PC.iaTimer);
   PC.ia = await call("installed_apps");
   renderInstalled();
-  if (PC.ia.measuring && tab === "pc") PC.iaTimer = setTimeout(loadInstalled, 4000);
+  if ((PC.ia.measuring || PC.ia.store_loading) && tab === "pc") PC.iaTimer = setTimeout(loadInstalled, 4000);
 }
 function renderDupes() {
   const body = $("#du-body"), s = PC.du, res = PC.duRes;
@@ -983,10 +1088,18 @@ async function loadDupes() {
   await duPoll();
 }
 async function confirmUninstall(id, name, protect=false) {
+    if (id.startsWith("STORE|")) {
+      if (!(await modal({ title: `Uninstall ${name}?`, body: "Windows removes this Store app and its settings for your account. You can install it again from the Store.", ok: "Uninstall", danger: true }))) return;
+      toast(`Removing ${name}…`);
+      const err = await call("app_uninstall", id);
+      toast(err || `${name} is removed.`, 4200);
+      return loadInstalled();
+    }
     const ok = await modal({ title: `Uninstall ${name || "this app"}?`, body: protect ? "Lanes will first create and verify a new Windows restore point. If that fails, the uninstaller will not run." : "Its own uninstaller opens and asks its own questions. Windows may ask for permission first.", ok: "Uninstall", danger: true });
     if (!ok) return;
     const err = await call(protect ? "protected_remove" : "app_uninstall", id);
     toast(err || `${name || "The app"}'s uninstaller is open. The list updates when you come back here.`, 4200);
+    if (!err) loadLeftovers();
 }
 async function detailedScan() {
   const button = $("#dx-scan"), box = $("#dx-results");
@@ -1070,7 +1183,7 @@ async function refreshInventory() {
   btn.disabled = false;
 }
 
-function loadPC() { window.loadControls(); refreshInventory(); loadTemps(); loadNetUse(); if (!PC.evR) loadEvents(); loadInstalled(); loadDupes(); }
+function loadPC() { window.loadControls(); refreshInventory(); loadTemps(); loadNetUse(); if (!PC.evR) loadEvents(); loadInstalled(); loadLeftovers(); loadDupes(); }
 function wireControls() {
   let audio, plans;
   const add = (id, fn) => {
@@ -1720,6 +1833,17 @@ function wirePC() {
     const a = PC.ia.apps.find(x => x.id === u.dataset.iaUn);
     return confirmUninstall(u.dataset.iaUn, a?.name);
   });
+  $("#ia-left").addEventListener("click", async e => {
+    const b = e.target.closest("[data-lo-show],[data-lo-keep],[data-lo-bin]");
+    if (!b) return;
+    const id = b.dataset.loShow || b.dataset.loKeep || b.dataset.loBin, a = PC.lo.items.find(x => x.id === id);
+    if (b.dataset.loShow) { if (!(await call("leftover_open", id))) toast("That folder isn't there any more."); return; }
+    if (b.dataset.loKeep) { await call("leftover_keep", id); return loadLeftovers(); }
+    if (!(await modal({ title: `Move ${a.name}'s folder to the Recycle Bin?`, body: `${a.folder}. It may still hold your settings or saved files, so look first if you're unsure. Windows may ask for permission.`, ok: "Recycle", danger: true }))) return;
+    const err = await call("leftover_recycle", id);
+    toast(err || `${a.name}'s folder is in the Recycle Bin.`, 4200);
+    loadLeftovers();
+  });
   $("#du-pick").onclick = async () => { const p = await call("pick_folder"); if (p) { PC.duRoot = p; loadDupes(); } };
   $("#du-go").onclick = async () => {
     if (PC.du?.running) { await call("dupes_cancel"); return; }
@@ -1796,15 +1920,15 @@ function renderStorage() {
       <svg class="i"><use href="#${it.dir ? "folder" : "file"}"/></svg><span class="st-n">${esc(it.name)}</span>
       <span class="st-s">${it.flag === "riot" ? `<span class="muted">not read</span>` : fmtB(it.size)}</span>
       <i class="st-bar" style="width:${v.size ? it.size / v.size * 100 : 0}%"></i>
-      ${it.flag === "riot" ? "" : `<button class="btn sm ghost st-show" data-st-show="${esc(it.name)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button>`}</div>`;
+      ${it.flag === "riot" ? "" : `<button class="btn sm ghost st-show" data-st-show="${esc(it.name)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button>${it.flag || it.stays ? `<button class="btn sm ghost st-show st-gap" disabled aria-hidden="true">Recycle</button>` : `<button class="btn sm ghost st-show" data-st-bin="${esc([v.path.replace(/\\$/, ""), it.name].join("\\"))}" data-size="${it.size}">Recycle</button>`}`}</div>`;
   body.innerHTML = `<div class="st-crumbs">${crumbs}<span class="spacer"></span><span class="muted small">${fmtB(v.size)} · ${v.files.toLocaleString()} files${v.scan?.denied ? ` · ${v.scan.denied} folders on this drive Windows didn't let Lanes read` : ""}</span></div>
     <div class="st-main"><div class="st-map">${rects.map((r, i) => tile(r, tiles[i], i < tiles.length ? v.items.indexOf(tiles[i]) : -1)).join("")}</div>
       <div class="st-list">${v.items.slice(0, 40).map(row).join("")}${v.rest.n ? `<div class="muted small st-more">${v.rest.n} more · ${fmtB(v.rest.size)}</div>` : ""}</div></div>
     <div class="st-extra">
-      <div><h3>Biggest files${v.parts.length ? " here" : ""}</h3>${v.big.slice(0, 12).map(b => `<div class="st-row"><svg class="i"><use href="#file"/></svg><span class="st-n" title="${esc(b.path)}">${esc(b.path.split("\\").pop())}<small class="muted"> ${esc(b.path.split("\\").slice(0, -1).join("\\"))}</small></span><span class="st-s">${fmtB(b.size)}</span><button class="btn sm ghost st-show" data-st-path="${esc(b.path)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button></div>`).join("") || `<div class="muted small">None</div>`}</div>
+      <div><h3>Biggest files${v.parts.length ? " here" : ""}</h3>${v.big.slice(0, 12).map(b => `<div class="st-row"><svg class="i"><use href="#file"/></svg><span class="st-n" title="${esc(b.path)}">${esc(b.path.split("\\").pop())}<small class="muted"> ${esc(b.path.split("\\").slice(0, -1).join("\\"))}</small></span><span class="st-s">${fmtB(b.size)}</span><button class="btn sm ghost st-show" data-st-path="${esc(b.path)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button>${b.stays ? `<button class="btn sm ghost st-show st-gap" disabled aria-hidden="true">Recycle</button>` : `<button class="btn sm ghost st-show" data-st-bin="${esc(b.path)}" data-size="${b.size}">Recycle</button>`}</div>`).join("") || `<div class="muted small">None</div>`}</div>
       ${v.types.length ? `<div><h3>By file type</h3>${v.types.map(t => `<div class="st-row"><span class="st-n">${esc(t.ext)}</span><span class="st-s">${fmtB(t.size)}</span><i class="st-bar" style="width:${t.size / v.types[0].size * 100}%"></i></div>`).join("")}</div>` : ""}
     </div>
-    <div class="muted small">To free space, use the Clean scan above, or delete what you don't need from File Explorer. The map only reads. Sizes are file sizes as Windows lists them.</div>`;
+    <div class="muted small">Recycle moves a file or folder to the Recycle Bin; the space is free once you empty it. Windows, installed apps and your keep list are left alone. Sizes are file sizes as Windows lists them.</div>`;
 }
 async function stLoadView() {
   ST.view = await call("storage_view", ST.root, ST.parts);
@@ -1840,6 +1964,15 @@ function wireStorage() {
       const p = show.dataset.stPath || [ST.view.path.replace(/\\$/, ""), show.dataset.stShow].join("\\");
       if (!(await call("storage_reveal", p))) toast("Lanes can't show that one. It may have moved since the scan.");
       return;
+    }
+    const bin = e.target.closest("[data-st-bin]");
+    if (bin) {
+      const p = bin.dataset.stBin, name = base(p);
+      if (!(await modal({ title: `Move ${name} to the Recycle Bin?`, body: `${p} · ${fmtB(+bin.dataset.size)}. You can put it back until you empty the Recycle Bin.`, ok: "Recycle", danger: true }))) return;
+      bin.disabled = true; bin.textContent = "Checking…";
+      const err = await call("storage_recycle", p);
+      toast(err || `${name} is in the Recycle Bin.`, err ? 4200 : 2600);
+      return stLoadView();
     }
     const up = e.target.closest("[data-st-up]");
     if (up) { ST.parts = ST.parts.slice(0, +up.dataset.stUp); return stLoadView(); }
@@ -1916,6 +2049,7 @@ async function startClean() {
   $("#cl-busy").hidden = false;
   try {
     let st = await call("clean_start", pick.map(c => c.id)), misses = 0;
+    if (st?.error) { toast(st.error, 4200); return; }
     while (st?.running || (!st && misses < 30)) {
       if (st) { misses = 0; $("#cl-busy-t").textContent = st.step_name ? `Cleaning ${st.step_name}…` : "Cleaning…"; }
       await new Promise(res => setTimeout(res, 1000));
@@ -2525,7 +2659,7 @@ function showTab(v) {
   if (v === "settings") { loadKeys(); loadNet(); loadStartup(); loadDriver(); }
   if (v === "focus") renderPomo();
   if (v === "clean" && !CL.scan) loadClean();
-  if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); loadBattery(); }
+  if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); loadBattery(); loadJunk(); }
   if (v === "monitors") loadMonitors();
   if (v === "pc") loadPC();
   clearInterval(clockTimer);
@@ -2656,6 +2790,10 @@ function searchItems() {
     ["Free RAM now", "Action", () => $("#free-ram").click()],
     ["Storage map", "Clean", () => goTab("clean", "#st-card")],
     ["Drive health", "Clean", () => goTab("clean", "#dh-card")],
+    ["Project junk, node_modules and build folders", "Clean", () => goTab("clean", "#pj-card")],
+    ["Old installers in Downloads", "Clean", () => goTab("clean", "#oi-card")],
+    ["Never clean these folders", "Clean", () => goTab("clean", "#kl-card")],
+    ["Optimize a drive, TRIM, defragment", "Clean", () => goTab("clean", "#dh-card")],
     ...(NOW?.battery ? [["Battery health", "Clean", () => goTab("clean", "#bat-card")], ["Battery report", "Battery", () => goTab("clean", "#bat-card")]] : []),
     ["SSD wear and disk temperature", "Drive health", () => goTab("clean", "#dh-card")],
     ["What fills my drive", "Storage map", () => goTab("clean", "#st-card")],
@@ -2768,7 +2906,7 @@ function wire() {
   }
   $("#now").addEventListener("click", e => { const c = e.target.closest("[data-now]"); if (c) nowClick(c.dataset.now, c); });
   $("#srch-btn").onclick = showSearch;
-  wireStorage();
+  wireStorage(); wireJunk();
 function wireQuick() {
   const el=id=>$("#q-"+id), panel=$("#quick"), note=t=>{el("info").textContent=t;};
   const options=(id,rows)=>el(id).replaceChildren(...rows.map(([value,label])=>new Option(label,value)));
@@ -3089,7 +3227,7 @@ wireQuick();
 wirePC();
   $("#dh-read").onclick = e => busy(e.currentTarget, () => loadDisks(true));
   $("#bat-read").onclick = e => busy(e.currentTarget, () => loadBattery(true));
-  $("#dh-body").addEventListener("click", e => { const a = e.target.closest("[data-act]"); if (a && ACTS[a.dataset.act]) ACTS[a.dataset.act](a); });
+  $("#dh-body").addEventListener("click", e => { const o = e.target.closest("[data-opt]"); if (o) return optimizeDrive(o.dataset.opt); const a = e.target.closest("[data-act]"); if (a && ACTS[a.dataset.act]) ACTS[a.dataset.act](a); });
   document.addEventListener("keydown", e => { if (!$("dialog[open]") && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); showSearch(); } });
   loadNow(); setInterval(() => { if (!document.hidden) loadNow(); }, 4000);
   seg($("#tabs"), "overview", showTab);

@@ -1,5 +1,5 @@
-"""Storage map: what fills each drive, by folder, by file and by file type. Read-only: nothing is moved, changed or
-deleted here (cleaning stays in the Clean tab with its own checks).
+"""Storage map: what fills each drive, by folder, by file and by file type. Scanning only reads. The one change is the
+one the user asks for: a file or folder moved to the Recycle Bin, through the checks in tobin.py.
 
 Folders are walked with the system's directory listing (os.scandir), which gives each file's size without opening
 it. Links and junctions are not followed, so nothing is counted twice and no loop is possible. Riot, Vanguard and
@@ -181,10 +181,16 @@ def status(root=None):
 def view(root, parts=()):
     """One folder of a finished scan: its biggest items, the biggest files and the biggest file types.
     parts are folder names from the drive down."""
+    from tobin import ROOT_FILES, TOP_SYSTEM
     s = _SCANS.get(root)
     if not s or not s["tree"]:
         return None
     node = s["tree"]
+    drive = len(root.rstrip("\\")) == 2
+
+    def stays(rel):  # no Recycle button where tobin.py would always refuse; it still checks every move itself
+        top = rel[0].lower()
+        return drive and (top in TOP_SYSTEM or (len(rel) == 1 and top in ROOT_FILES))
     for p in parts or ():
         k = node[3].get(p) if node[3] else None
         if not k or k[3] is None:
@@ -199,10 +205,10 @@ def view(root, parts=()):
         big = [b for b in big if os.path.normcase(b[1]).startswith(pre)]
     types = sorted(s["_types"].items(), key=lambda t: -t[1])[:12]
     return {"root": root, "parts": list(parts or ()), "path": path, "size": node[1], "files": node[2],
-            "items": [{"name": k[0], "size": k[1], "files": k[2], "dir": k[3] is not None, "flag": k[4],
+            "items": [{"name": k[0], "size": k[1], "files": k[2], "dir": k[3] is not None, "flag": k[4], "stays": stays([*(parts or ()), k[0]]),
                        "kids": len(k[3]) if k[3] else 0} for k in shown],
             "rest": {"n": len(rest), "size": sum(k[1] for k in rest)},
-            "big": [{"path": p, "size": sz} for sz, p in big[:25]],
+            "big": [{"path": p, "size": sz, "stays": stays(p[len(root.rstrip(chr(92))) + 1:].split(chr(92)))} for sz, p in big[:25]],
             "types": [{"ext": e, "size": sz} for e, sz in types] if not parts else [],
             "scan": status(root)}
 
@@ -219,6 +225,54 @@ def reveal(path):
     import subprocess
     subprocess.Popen(["explorer.exe", "/select,", str(p)])
     return True
+
+
+def _trail(path):
+    """(scan, [nodes from the drive down to this item]) for a path in a finished scan, else (None, None)."""
+    p = os.path.abspath(str(path))
+    for root, s in _SCANS.items():
+        r = root.rstrip("\\")
+        if not s["tree"] or not os.path.normcase(p).startswith(os.path.normcase(r) + "\\"):
+            continue
+        nodes = [s["tree"]]
+        for part in p[len(r) + 1:].split("\\"):
+            kids = nodes[-1][3] or {}
+            k = kids.get(part) or next((v for n, v in kids.items() if n.lower() == part.lower()), None)
+            if not k:
+                break
+            nodes.append(k)
+        else:
+            return s, nodes
+    return None, None
+
+
+def recycle(path):
+    """Move one item of the map to the Recycle Bin and take it off the map. "" when done, else why not."""
+    import tobin
+    s, nodes = _trail(path)
+    if not s:
+        return "Lanes only moves what its last scan found. Scan again."
+    item = nodes[-1]
+    if item[4]:
+        return "Lanes didn't look inside that one, so it stays."
+    why = tobin.move(path)
+    if why:
+        return why
+    stack = [item]
+    while stack:  # what left the drive leaves the file-type totals too
+        n = stack.pop()
+        if n[3] is not None:
+            stack.extend(n[3].values())
+        elif n[1]:
+            ext = os.path.splitext(n[0])[1].lower() or "(none)"
+            s["_types"][ext] = max(0, s["_types"].get(ext, 0) - n[1])
+    nodes[-2][3].pop(item[0], None)
+    for n in nodes[:-1]:
+        n[1] -= item[1]
+        n[2] -= item[2]
+    root = tobin.norm(path)
+    s["_big"] = [b for b in s["_big"] if not tobin.inside(tobin.norm(b[1]), root)]
+    return ""
 
 
 if __name__ == "__main__":

@@ -189,7 +189,7 @@ kbd { font: 11px/1 inherit; padding: 3px 5px; border-radius: 4px; border: 1px so
 .st-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-s { font-variant-numeric: tabular-nums; color: var(--ink-2); flex: none; }
 .st-bar { position: absolute; left: 8px; bottom: 1px; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 55%, transparent); max-width: calc(100% - 16px); }
-.st-show { opacity: 0; padding: 2px 6px; } .st-row:hover .st-show { opacity: 1; }
+.st-show { opacity: 0; padding: 2px 6px; } .st-row:hover .st-show, .st-show:focus-visible { opacity: 1; }
 .st-more { padding: 6px 8px; }
 .st-extra { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 14px; margin: 16px 0 10px; }
 .st-extra h3 { font-size: 13px; font-weight: 500; margin: 0 0 6px; color: var(--ink-2); }
@@ -417,6 +417,13 @@ header > [data-tip]:last-child:hover::after, header .btn[data-tip]:hover::after 
 .cl-row .nt { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
 .cl-row .sz { text-align: right; font-variant-numeric: tabular-nums; font-weight: 500; }
 .cl-row .sz.zero { color: var(--muted); font-weight: 400; }
+.cl-row .jn-n ~ .tags { align-items: center; flex-wrap: nowrap; }
+.st-gap { visibility: hidden; }
+.jn-n { min-width: 0; } .jn-n .nm, .jn-n .nt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jn-roots { display: flex; flex-wrap: wrap; gap: 6px; } .jn-roots:not(:empty) { margin-bottom: 10px; }
+.chip-x { background: none; border: 0; padding: 0; margin-left: 6px; color: inherit; cursor: pointer; display: inline-flex; } .chip-x .i { width: 12px; height: 12px; }
+.lo-row { display: flex; align-items: center; gap: 12px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 13px; }
+.lo-row .acts { display: flex; gap: 4px; flex: none; }
 .cl-row.off .nm { color: var(--ink-2); }
 .cl-row .tags { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
 .chip.warn { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }

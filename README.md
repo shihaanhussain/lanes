@@ -2,7 +2,7 @@
 
 A Windows 11 desktop & laptop control hub that tunes your PC only while you need it — gaming, coding, rendering, streaming, or local AI — and restores every setting cleanly when you stop.
 
-## Highlights (`v1.50.1` development source)
+## Highlights (`v1.51.0` development source)
 
 - **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.
 - **Anti-Cheat Safe by Design**: Zero game injection, zero custom kernel drivers, never modifies Vanguard, FACEIT, EAC, or BattlEye. Crash watcher restores every paused process, power setting, mouse/audio profile, and desktop GPU fan target automatically.
@@ -10,7 +10,7 @@ A Windows 11 desktop & laptop control hub that tunes your PC only while you need
 - **Mouse & Keyboard Programming**: Logitech HID++ 2.0 DPI, polling rate, onboard profile backup & CRC-verified slot writes, button remapping (Left/Right click protected), Raw Accel curve management, anti-cheat-guarded macros, and per-mode Windows Dynamic Lighting (`LampArray`) RGB.
 - **GPU & Monitoring**: Intel PresentMon FPS & 1% lows, floating performance overlay, NVIDIA per-game DRS tuning (frame limit, Low Latency, Power Mode, Texture Quality), AMD ADL2 & Intel IGCL interfaces, display driver update verification, plus HWiNFO64 / LibreHardwareMonitor / ACPI sensors.
 - **System-Wide Audio & Native Tray Controls**: Per-mode audio routing & app mixer, managed Equalizer APO playback & capture DSP (10-band EQ, channel mix, spatial crossfeed, mic rumble/voice cut), plus native Windows Power Mode, Light/Dark theme, Display Refresh Rate (`Hz`), Do Not Disturb, and Taskbar controls.
-- **Cleanup & Local AI Queue**: Junk/duplicate/storage analyzer, privacy permission review, backup-first orphan task & Win32 service cleanup, local Ollama/LM Studio/CLI verification, multi-GPU VRAM budgeting, Ollama VRAM unload, and GGUF GPU layer recommendations.
+- **Cleanup & Local AI Queue**: Junk/duplicate/storage analyzer with a Recycle Bin button, project junk (`node_modules`, `venv`, build output), old installers, uninstall leftovers, Microsoft Store apps, a never-clean list, Windows drive optimize, privacy permission review, backup-first orphan task & Win32 service cleanup, local Ollama/LM Studio/CLI verification, multi-GPU VRAM budgeting, Ollama VRAM unload, and GGUF GPU layer recommendations.
 
 ## Install & Run
 
@@ -34,7 +34,7 @@ Download from [GitHub Releases](https://github.com/shihaanhussain/lanes/releases
 ## Testing
 
 ```powershell
-# Run the 36 isolated Python source test suites (add --all for 17 more that read this PC)
+# Run the 37 isolated Python source test suites (add --all for 17 more that read this PC)
 python -B tests/run_checks.py
 
 # Run JS syntax checks and network watcher unit tests

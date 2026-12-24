@@ -54,14 +54,27 @@ check("the screens are listed, main first", scr and scr[0]["primary"], scr)
 dev = scr[0]["device"]
 now = gamescreen.current(dev)
 ms = gamescreen.modes(dev)
-check("the screen's resolutions are listed", now and ms and any(m["w"] == now["w"] and m["h"] == now["h"] for m in ms))
+
+
+class DISPLAY_DEVICE(ctypes.Structure):
+    _fields_ = [("cb", ctypes.c_uint32), ("DeviceName", ctypes.c_wchar * 32), ("DeviceString", ctypes.c_wchar * 128),
+                ("StateFlags", ctypes.c_uint32), ("DeviceID", ctypes.c_wchar * 128), ("DeviceKey", ctypes.c_wchar * 128)]
+
+
+mon = DISPLAY_DEVICE()
+mon.cb = ctypes.sizeof(mon)
+# With the monitor off or unplugged, Windows keeps a placeholder screen whose current mode isn't in its own list.
+attached = bool(ctypes.windll.user32.EnumDisplayDevicesW(dev, 0, ctypes.byref(mon), 0))
+if not attached:
+    print("SKIP the screen's real modes: no monitor is connected or switched on")
+check("the screen's resolutions are listed", not attached or now and ms and any(m["w"] == now["w"] and m["h"] == now["h"] for m in ms))
 try:
     gamescreen.apply(dev, {"w": 1234, "h": 777, "hz": 61})
     check("a resolution the screen doesn't list is refused before anything changes", False)
 except OSError:
     check("a resolution the screen doesn't list is refused before anything changes", gamescreen.current(dev) == now and not store.get("res_on"))
 dm = gamescreen._mode(dev, gamescreen.ENUM_CURRENT)
-check("Windows accepts the current mode in a test (nothing switched)",
+check("Windows accepts the current mode in a test (nothing switched)", not attached or
       gamescreen._u().ChangeDisplaySettingsExW(dev, ctypes.byref(dm), None, gamescreen.CDS_TEST, None) == 0 and gamescreen.current(dev) == now)
 store.put("res_on", ["\\\\.\\LANESFAKE9"])
 gamescreen.restore_all()

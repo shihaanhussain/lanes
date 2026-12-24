@@ -375,6 +375,13 @@
       <div class="card" id="st-card"><div class="card-head"><h2>Storage map</h2><span class="sub" id="st-sub">What fills each drive</span><div class="spacer"></div>
         <div class="seg" id="st-drives"></div><button class="btn sm" id="st-scan"><svg class="i"><use href="#activity"/></svg>Scan</button></div>
         <div id="st-body"><div class="muted small">Reading drives…</div></div></div>
+      <div class="card" id="pj-card"><div class="card-head"><h2>Project junk</h2><span class="sub" id="pj-sub"></span><div class="spacer"></div>
+        <button class="btn sm ghost" id="pj-add"><svg class="i"><use href="#folder"/></svg>Add folder…</button><button class="btn sm" id="pj-go"><svg class="i"><use href="#search"/></svg>Find</button></div>
+        <div class="jn-roots" id="pj-roots"></div><div id="pj-body"></div></div>
+      <div class="card" id="oi-card"><div class="card-head"><h2>Old installers</h2><span class="sub" id="oi-sub"></span><div class="spacer"></div>
+        <button class="btn sm" id="oi-go"><svg class="i"><use href="#search"/></svg>Find</button></div><div id="oi-body"></div></div>
+      <div class="card" id="kl-card"><div class="card-head"><h2>Never clean these</h2><div class="spacer"></div>
+        <button class="btn sm ghost" id="kl-add"><svg class="i"><use href="#folder"/></svg>Add folder…</button></div><div id="kl-body"></div></div>
       <div class="card"><div class="card-head"><h2>Left out on purpose</h2><span class="sub">What other cleaners offer that Lanes doesn't</span></div>
         <div class="card"><div class="card-head"><h2>Missing programs</h2><div class="spacer"></div><button class="btn sm" id="left-scan">Check tasks and services</button></div>
         <div class="muted small">Checks local app folders for missing executables. Review results in Windows before removing an entry.</div>
@@ -657,6 +664,7 @@
       <div class="card" id="ia-card"><div class="card-head"><h2>Installed apps</h2><span class="sub" id="ia-sub"></span><div class="spacer"></div>
         <input class="field" id="ia-find" placeholder="Search apps" style="width:170px">
         <div class="seg" id="ia-sort"><button data-v="size">Size</button><button data-v="name">Name</button><button data-v="date">Newest</button></div></div>
+        <div id="ia-left"></div>
         <div id="ia-body"><div class="muted small">Reading…</div></div></div>
       <div class="card" id="du-card"><div class="card-head"><h2>Duplicate files</h2><span class="sub" id="du-sub"></span><div class="spacer"></div>
         <div class="seg" id="du-drives"></div><button class="btn sm ghost" id="du-pick"><svg class="i"><use href="#folder"/></svg>Folder…</button>

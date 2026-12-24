@@ -153,12 +153,22 @@ def listing():
                      "date": e["date"] if len(e["date"]) == 8 and e["date"].isdigit() else "", "size": size, "how": how,
                      "folder": folder, "ico": ico, "riot": riot,
                      "can_uninstall": bool(e["uninstall"]) and not e["noremove"] and not riot})
+    import storeapps
+    rows, loading = storeapps.rows()
+    for a in rows or []:
+        m = _SIZES.get(a["folder"].lower()) if a["folder"] else None
+        if a["folder"] and not m:
+            todo.append(a["folder"])
+        apps.append({"id": a["id"], "name": a["name"], "publisher": "Store app", "version": a["version"], "date": "",
+                     "size": m[0] if m else 0, "how": ("measured" if m[2] else "partial") if m else "", "folder": a["folder"],
+                     "ico": "", "riot": False, "store": True, "can_uninstall": a["can_uninstall"]})
     with _LOCK:
         if todo and not _JOB["running"]:
             _JOB.update(running=True, left=len(todo))
             threading.Thread(target=_measure, args=(todo,), daemon=True).start()
     apps.sort(key=lambda a: -(a["size"] or 0))
     return {"apps": apps, "measuring": _JOB["left"] if _JOB["running"] else 0,
+            "store_loading": loading, "store_ok": rows is not None,
             "total": sum(a["size"] or 0 for a in apps)}
 
 
@@ -172,6 +182,9 @@ def _find(app_id):
 def uninstall(app_id):
     """Run an app's own uninstaller, looked up again from Windows by its id (the page never sends a command).
     Returns "" when it started, else why not."""
+    if str(app_id).startswith("STORE|"):
+        import storeapps
+        return storeapps.remove(app_id)
     e = _find(str(app_id))
     if not e:
         return "Windows doesn't list that app any more."
@@ -180,8 +193,10 @@ def uninstall(app_id):
     if e["noremove"] or not e["uninstall"]:
         return "This app has no uninstaller. Windows Settings may still offer to remove it."
     cmd = e["uninstall"]
+    import leftovers
     try:
         subprocess.Popen(cmd, close_fds=True)  # the same command line Windows starts
+        leftovers.note(e)
         return ""
     except OSError as err:
         if getattr(err, "winerror", 0) != 740:  # 740: it needs admin, so Windows asks first
@@ -189,6 +204,8 @@ def uninstall(app_id):
     exe, args = _split(cmd)
     import ctypes
     r = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, args or None, None, 1)
+    if r > 32:
+        leftovers.note(e)
     return "" if r > 32 else "The uninstaller wasn't started." if r == 5 else "Windows couldn't start its uninstaller."
 
 

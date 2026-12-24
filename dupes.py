@@ -211,11 +211,18 @@ FO_DELETE = 3
 FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI, FOF_WANTNUKEWARNING = 0x4, 0x10, 0x40, 0x400, 0x4000
 
 
-def to_recycle_bin(path):
-    """Move one file to the Recycle Bin. If Windows can't recycle it, it asks before deleting it for good."""
+def to_recycle_bin(path, ask_windows=False):
+    """Move one file or folder to the Recycle Bin. If Windows can't recycle it, it asks before deleting it for good.
+    ask_windows: Windows may also show its own administrator question (needed in program folders)."""
+    quiet = 0 if ask_windows else FOF_SILENT | FOF_NOERRORUI
     op = _SHFILEOP(None, FO_DELETE, str(path) + "\0\0", None,
-                   FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING, False, None, None)
-    r = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+                   FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | quiet, False, None, None)
+    com = ctypes.windll.ole32.CoInitializeEx(None, 2) if ask_windows else -1  # the question is a COM window
+    try:
+        r = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    finally:
+        if com >= 0:
+            ctypes.windll.ole32.CoUninitialize()
     return r == 0 and not op.fAnyOperationsAborted and not os.path.exists(str(path))
 
 
@@ -228,6 +235,11 @@ def recycle(path):
         return "Lanes only moves files from its last search. Search again."
     if any(_never_name(x) for x in Path(path).parts):
         return "Lanes leaves Riot's files alone."
+    import tobin
+    if tobin.kept(path):
+        return "It's on your keep list."
+    if why := tobin.bin_refuses(path, g["size"]):
+        return why
     others = [f["path"] for f in g["files"] if os.path.normcase(f["path"]) != os.path.normcase(path)
               and os.path.exists(f["path"])]
     if not others:

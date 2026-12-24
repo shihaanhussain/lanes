@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine
+import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.50.1"
+VERSION = "1.51.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -744,6 +744,71 @@ class Api(controls.Controls):
         """Show a file or folder from the map in File Explorer."""
         return storage.reveal(str(path))
 
+    def storage_recycle(self, path):
+        """Move one file or folder from the map to the Recycle Bin."""
+        return storage.recycle(str(path))
+
+    # -- keep list, project junk, old installers, uninstall leftovers -----------------------
+    def keep_list(self):
+        return tobin.keep_list()
+
+    def keep_add(self, path):
+        return tobin.keep_add(path)
+
+    def keep_remove(self, path):
+        tobin.keep_remove(path)
+        return tobin.keep_list()
+
+    def junk_state(self):
+        return {"roots": junk.roots(), "projects": junk.status("projects"), "installers": junk.status("installers")}
+
+    def junk_root(self, path, add=True):
+        return junk.add_root(path) if add else junk.remove_root(path) or ""
+
+    def junk_start(self, kind):
+        try:
+            return junk.start(str(kind))
+        except ValueError as e:
+            return {"error": str(e)}
+
+    def junk_cancel(self, kind):
+        return junk.cancel(str(kind))
+
+    def junk_recycle(self, kind, path):
+        return junk.recycle(str(kind), str(path))
+
+    def junk_reveal(self, kind, path):
+        return junk.reveal(str(kind), str(path))
+
+    def leftovers(self):
+        return leftovers.listing()
+
+    def leftover_recycle(self, app_id):
+        return leftovers.recycle(str(app_id))
+
+    def leftover_keep(self, app_id):
+        leftovers.forget(str(app_id))
+
+    def leftover_open(self, app_id):
+        return leftovers.reveal(str(app_id))
+
+    # -- drive optimize ----------------------------------------------------------------
+    def optimize_start(self, letter):
+        cid = f"optimize:{str(letter)[:1].upper()}"
+        if not cleaner.drive_of(cid):
+            return {"error": "Windows can only optimize this PC's own drives."}
+        if not tweaks.admin_ready():
+            return {"error": "Turn on Admin tweaks in Settings first."}
+        with CLEAN_LOCK:
+            if CLEAN["running"] or OPT["running"]:
+                return {"error": "Lanes is already cleaning or optimizing. Try again when it's done."}
+            OPT.update(running=True, letter=cid[-1], why=None, done=None)
+        threading.Thread(target=optimize_worker, args=(cid,), daemon=True, name="optimize").start()
+        return dict(OPT)
+
+    def optimize_state(self):
+        return dict(OPT)
+
     # -- PC tab: temperatures, network use, Windows events, installed apps, duplicate files ----------------
     def temps(self, hours=24):
         try:
@@ -1451,10 +1516,11 @@ class Api(controls.Controls):
     # -- disk cleanup -----------------------------------------------------------------
     def clean_scan(self):
         """Every cleanup place with its size now, plus what Lanes leaves out and the last clean."""
+        cleaner.set_keep(tobin.keep_list())
         res = cleaner.scan()
         admin = tweaks.admin_ready()
         if admin:  # the admin task sees into Windows' own folders
-            r = tweaks.admin("clean_scan", wait=20)
+            r = tweaks.admin("clean_scan", wait=20, keep=cleaner.KEEP)
             for cid, v in ((r or {}).get("scan") or {}).items():
                 if cid in res:
                     res[cid].update(bytes=v["bytes"], files=v["files"], known=v["known"],
@@ -1469,11 +1535,15 @@ class Api(controls.Controls):
                            for d in drives if os.path.exists(d)]}
 
     def clean_start(self, ids):
-        if CLEAN["running"]:
-            return clean_state()
         ids = [i for i in ids if i in cleaner.CATS]
+        with CLEAN_LOCK:
+            if CLEAN["running"]:
+                return clean_state()
+            if OPT["running"]:
+                return {"error": f"Windows is optimizing drive {OPT['letter']}. Clean when it's done."}
+            if ids:
+                CLEAN.update(running=True, step=None, result=None, started=time.time())
         if ids:
-            CLEAN.update(running=True, step=None, result=None, started=time.time())
             threading.Thread(target=clean_worker, args=(ids,), daemon=True, name="clean").start()
         return clean_state()
 
@@ -1601,10 +1671,57 @@ TRAY, ACTIONS, TOLD = [], queue.Queue(), [False]
 CLEAN = {"running": False, "step": None, "result": None, "started": None, "scan": None}
 
 
+OPT = {"running": False, "letter": None, "why": None, "done": None}
+CLEAN_LOCK = threading.Lock()  # one at a time: both use the admin task's single cleaner job
+
+
+def optimize_worker(cid):
+    why = None
+    try:
+        why = admin_clean([cid])[cid].get("why")
+    except Exception as e:
+        log_crash("optimize", repr(e))
+        why = repr(e)[:200]
+    OPT.update(running=False, why=why, done=time.time())
+
+
 def clean_state():
     st = dict(CLEAN)
     st["step_name"] = cleaner.CATS.get(st["step"] or "", {}).get("name")
     return st
+
+
+def admin_clean(adm):
+    """Hand these places to the admin task's cleaner process and wait for its result."""
+    if tweaks.admin_old():  # an older helper knows neither the keep list nor optimize
+        return {i: dict(freed=0, files=0, skipped=0, why="update the admin helper in Settings first") for i in adm}
+    CLEAN["step"] = adm[0]
+    r = tweaks.admin("clean", wait=60, _cancel=True, ids=adm, keep=cleaner.KEEP)  # no answer: the request is taken back
+    t = f"{r['t']:.6f}" if r else None
+    t0, end = time.time(), time.time() + 2 * 3600  # DISM can take a long time on an old install
+    if any(cleaner.drive_of(i) for i in adm):
+        end = t0 + cleaner.OPTIMIZE_MAX_S + 300
+    got, seen = None, False
+    while r and time.time() < end:
+        try:
+            j = json.loads((tweaks.HOME / "clean_result.json").read_text())
+            if f"{j.get('t', 0):.6f}" == t:
+                got = j["result"]
+                break
+        except (OSError, ValueError, TypeError):
+            pass
+        try:
+            pr = json.loads((tweaks.HOME / "clean_progress.json").read_text())
+            if f"{pr.get('t', 0):.6f}" == t:
+                CLEAN["step"], seen = pr.get("step"), True
+        except (OSError, ValueError, TypeError):
+            pass
+        if not seen and time.time() - t0 > 900:  # it never began
+            break
+        time.sleep(1)
+    why = "the admin task didn't start, so nothing here was done" if not r else \
+        "the admin task stopped answering; scan again to see what is left"
+    return got or {i: dict(freed=0, files=0, skipped=0, why=why) for i in adm}
 
 
 def clean_worker(ids):
@@ -1613,35 +1730,12 @@ def clean_worker(ids):
     adm = [i for i in ids if cleaner.CATS[i].get("admin")]
     res = {}
     try:
+        cleaner.set_keep(tobin.keep_list())
         res.update(cleaner.clean(user, progress=lambda cid: CLEAN.update(step=cid)))
         if adm and not tweaks.admin_ready():
             res.update({i: dict(freed=0, files=0, skipped=0, why="needs admin tweaks") for i in adm})
         elif adm:
-            CLEAN["step"] = adm[0]
-            r = tweaks.admin("clean", wait=60, _cancel=True, ids=adm)  # no answer: the request is taken back
-            t = f"{r['t']:.6f}" if r else None
-            t0, end = time.time(), time.time() + 2 * 3600  # DISM can take a long time on an old install
-            got, seen = None, False
-            while r and time.time() < end:
-                try:
-                    j = json.loads((tweaks.HOME / "clean_result.json").read_text())
-                    if f"{j.get('t', 0):.6f}" == t:
-                        got = j["result"]
-                        break
-                except (OSError, ValueError, TypeError):
-                    pass
-                try:
-                    pr = json.loads((tweaks.HOME / "clean_progress.json").read_text())
-                    if f"{pr.get('t', 0):.6f}" == t:
-                        CLEAN["step"], seen = pr.get("step"), True
-                except (OSError, ValueError, TypeError):
-                    pass
-                if not seen and time.time() - t0 > 900:  # it never began
-                    break
-                time.sleep(1)
-            why = "the admin task didn't start, so nothing here was cleaned" if not r else \
-                "the admin task stopped answering; scan again to see what is left"
-            res.update(got or {i: dict(freed=0, files=0, skipped=0, why=why) for i in adm})
+            res.update(admin_clean(adm))
     except Exception as e:
         log_crash("clean", repr(e))
         res.update({i: dict(freed=0, files=0, skipped=0, why=repr(e)[:200]) for i in ids if i not in res})
@@ -2357,6 +2451,11 @@ def selftest():
             check("system checkup reads BIOS and Windows", ck["board"]["bios"] and ck["windows"]["build"], ck)
             sc = cleaner.scan(budget=8)  # read-only: sizes only, nothing deleted
             check("cleanup scan", len(sc) == len(cleaner.CATS) and all(v["bytes"] >= 0 for v in sc.values()))
+            js_ = API.junk_state()  # read-only: nothing is searched or moved
+            check("cleanup lists answer", js_["projects"] is None and js_["installers"] is None and API.keep_list() == []
+                  and API.leftovers()["items"] == [] and not API.optimize_state()["running"], js_)
+            check("Windows and program folders can't go to the Recycle Bin", all(tobin.refuse(p) for p in (
+                cleaner.WIN, cleaner.WIN / "System32", tweaks._program_files(), Path.home(), "C:\\")))
             rows, end = 0, time.time() + 60  # the restore above reloads the page; the scan asks the admin task
             while not js("!!document.querySelector('#tabs [data-v=clean]')") and time.time() < end:
                 time.sleep(0.5)

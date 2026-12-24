@@ -2,6 +2,17 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.51.0
+
+- New: uninstall leftovers and Store apps (PC tab); project junk, old installers, a never-clean list, drive optimize and Recycle in the storage map (Clean tab). Prompted by a comparison with Mole; written fresh, since Mole is GPL-3.0 and Lanes is MIT.
+- `tobin.py` is the one door to the Recycle Bin for all of these: it refuses Windows, program, Riot, Lanes' own and kept folders, installed apps, links, and anything the bin can't hold. `dupes.recycle` uses the same bin-size check and keep list.
+- Proof rules: `node_modules` needs a `package.json` beside it, a venv needs `pyvenv.cfg`, `build`/`dist`/`out`/`target`/`obj` count only when Git ignores them. A folder with a repository, keys or tracked files inside is left out.
+- Leftovers: only for apps uninstalled from Lanes, only when the folder's name matches the app, no other app lives there and nothing runs from it.
+- `tests/tobin_test.py` covers this with stand-in folders and a stand-in Recycle Bin. One throwaway folder went through the real one.
+- 24 December 2026, desktop: all 54 suites, install trial and 113 of 113 self-test checks passed. The monitor was off, so `vibrance` skipped its two checks of the screen's real modes; run it again with the monitor on.
+- Not tested for real: drive optimize, cleaning with the admin helper, a leftover in Program Files, removing a Store app.
+- `demo/make_demo.py` misses `power.js`, `studio.js`, `dashboard.js` and `controls_v2.js`; fix that before the next web demo.
+
 # Lanes 1.50.1
 
 - The engine now checks every 20 seconds that its crash watcher is alive and starts it again if not (`keep_watched()` in `lanes.py`).

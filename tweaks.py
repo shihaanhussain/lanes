@@ -503,12 +503,13 @@ def _admin_do(req):
             res.update(ok=r.returncode == 0)
         elif cmd == "clean_scan":  # sizes of the cleanup places a user can't see into
             import cleaner
+            cleaner.set_keep(req.get("keep"))
             ids = [i for i, c in cleaner.CATS.items() if c.get("admin")]
             res["scan"] = cleaner.scan(ids=ids, elevated=True, budget=20)
         elif cmd == "clean":  # cleaning can take many minutes (DISM): its own elevated process, so the queue moves on
             import cleaner
-            ids = [i for i in req.get("ids", []) if isinstance(i, str) and cleaner.CATS.get(i, {}).get("admin")]
-            (HOME / "clean_job.json").write_text(json.dumps({"t": req.get("t"), "ids": ids}))
+            ids = [i for i in req.get("ids", []) if isinstance(i, str) and (cleaner.CATS.get(i, {}).get("admin") or cleaner.drive_of(i))]
+            (HOME / "clean_job.json").write_text(json.dumps({"t": req.get("t"), "ids": ids, "keep": req.get("keep") or []}))
             subprocess.Popen(_self_cmd("--clean"), creationflags=NOWIN | subprocess.DETACHED_PROCESS, close_fds=True)
             res["ids"] = ids
         elif cmd == "fw":  # one fixed Legion firmware operation; hardware_controls checks the name and every number

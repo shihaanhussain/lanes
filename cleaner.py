@@ -12,7 +12,7 @@ Rules every place follows:
 - App caches: only while that app is closed; otherwise the place says "close X first".
 - Never cookies, passwords, history, sessions, saved games, Downloads, the registry, Prefetch or restore points.
 """
-import ctypes, glob, os, shutil, subprocess, sys, time
+import ctypes, glob, os, re, shutil, subprocess, sys, time
 from ctypes import wintypes
 from pathlib import Path
 
@@ -37,6 +37,7 @@ PDATA = _sys_dir(0x23, "ProgramData", r"C:\ProgramData")
 SYSDRIVE = (WIN.drive or "C:") + "\\"
 REPARSE = 0x400
 DAY = 24 * 3600
+OPTIMIZE_MAX_S = 6 * 3600  # a large, full hard disk takes hours
 NOWIN = 0x08000000
 # anti-cheat: never touched, even deep inside a cache or temp folder. Judged per folder or file name:
 # the name is one of NEVER, or starts with one of NEVER_STARTS. "Patriot" or "Call of Duty Vanguard" are not Riot.
@@ -187,6 +188,26 @@ def _never_name(name):
     return n in NEVER or n.startswith(NEVER_STARTS)
 
 
+# folders and files the user said must never be cleaned; the elevated cleaner gets the same list with its job
+KEEP = []
+
+
+def is_kept(path, keep=None):
+    """True if this path is on the keep list, inside something on it, or holds something on it."""
+    p = os.path.normcase(os.path.abspath(str(path))).rstrip("\\")
+    for k in KEEP if keep is None else keep:
+        k = os.path.normcase(os.path.abspath(str(k))).rstrip("\\")
+        if p == k or p.startswith(k + "\\") or k.startswith(p + "\\"):
+            return True
+    return False
+
+
+def set_keep(paths):
+    """Real paths too, so a kept folder reached through a link is still the kept folder."""
+    paths = [p for p in paths or [] if isinstance(p, str) and os.path.isabs(p)]
+    KEEP[:] = sorted({x for p in paths for x in (os.path.abspath(p), os.path.realpath(p))})
+
+
 def _never(path):
     """True if any folder or file name on this path is Riot's, Vanguard's or Valorant's."""
     return any(_never_name(part) for part in Path(str(path)).parts)
@@ -263,6 +284,8 @@ def _tree(path, deadline):
 def _units(root, cat, deadline):
     """What clean() would remove under one root: [(path, bytes, files, is_dir)]."""
     if os.path.isfile(root):
+        if is_kept(root):
+            return []
         st = os.stat(root)
         return [(root, st.st_size, 1, False)]
     out, now = [], time.time()
@@ -273,7 +296,7 @@ def _units(root, cat, deadline):
     for e in entries:
         if time.time() > deadline:
             break
-        if _is_link(e) or _never_name(e.name):
+        if _is_link(e) or _never_name(e.name) or is_kept(e.path):
             continue
         if _OWN and os.path.normcase(e.path) == _OWN:
             continue  # Lanes' own unpacked files
@@ -460,7 +483,7 @@ def clean(ids, elevated=False, progress=None):
     out = {}
     for cid in ids:
         c = CATS.get(cid)
-        if not c:
+        if not c and not drive_of(cid):
             continue
         if progress:
             try:
@@ -470,10 +493,27 @@ def clean(ids, elevated=False, progress=None):
         r = dict(freed=0, files=0, skipped=0, why=None)
         out[cid] = r
         try:
-            _clean_one(c, r, elevated)
+            _clean_one(c, r, elevated) if c else _optimize(drive_of(cid), r, elevated)
         except Exception as e:  # this place stops here; the next ones still run
             r["why"] = r["why"] or ("stopped: " + repr(e))[:200]
     return out
+
+
+def drive_of(cid):
+    """"optimize:C" -> "C" for a fixed drive of this PC, else None."""
+    m = re.fullmatch(r"optimize:([A-Z])", str(cid))
+    return m.group(1) if m and ctypes.windll.kernel32.GetDriveTypeW(m.group(1) + ":\\") == 3 else None
+
+
+def _optimize(letter, r, elevated):
+    """Windows' own drive optimize. /O picks what suits the drive: TRIM for an SSD, defragmenting for a hard disk."""
+    if not elevated:
+        r["why"] = "admin"
+        return
+    p = subprocess.run([str(WIN / "System32" / "defrag.exe"), letter + ":", "/O"], capture_output=True, timeout=OPTIMIZE_MAX_S,
+                       creationflags=NOWIN)
+    if p.returncode:
+        r["why"] = f"Windows couldn't optimize this drive (code {p.returncode})"
 
 
 def _svc_running(name):
@@ -489,6 +529,9 @@ def _clean_one(c, r, elevated):
         r["why"] = "close " + ", ".join(busy) + " first"
         return
     how = c.get("how")
+    if how in ("cleanmgr", "do_cache") and any(is_kept(p) for p in c.get("paths", [])):
+        r["why"] = "on your keep list"  # Windows' own tool empties these whole
+        return
     if how == "recycle":
         b, n = recycle_size()
         if recycle_empty():
@@ -555,7 +598,8 @@ def run_job(home):
     except (OSError, ValueError):
         return
     t = job.get("t")
-    ids = [i for i in job.get("ids", []) if i in CATS and CATS[i].get("admin")]
+    set_keep(job.get("keep"))
+    ids = [i for i in job.get("ids", []) if (i in CATS and CATS[i].get("admin")) or drive_of(i)]
     step = lambda cid: (home / "clean_progress.json").write_text(json.dumps({"t": t, "step": cid}))
     try:
         res = clean(ids, elevated=True, progress=step)
