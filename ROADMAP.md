@@ -101,19 +101,25 @@ above apply. Anything that talks to another device or program is off until the u
 - Prompted by DeskBox (GPL-3.0): ideas only, no code. Nothing is drawn over a game, and it all closes in a gaming mode.
 - Later: drag files into a box, thumbnails, boxes grouped in tabs, clipboard history, weather and music.
 
-## 1.56: Files
+## 1.56: Tidy your folders (built 24 December 2026)
+
+- Loose files in Downloads and other chosen folders sorted by rules, with a list to approve, Undo, and new files on
+  Off, Suggest or Automatic.
+- Prompted by Mouzi (MIT): ideas only, no code.
+
+## 1.57: Files
 
 - A Files tab: folder tabs, tags, preview, copy, move, rename, recycle, with Search inside it. File Explorer stays.
 - Search reads scanned PDFs and old Office files. One "do this next" line on Overview.
 
-## 1.57: Windows settings
+## 1.58: Windows settings
 
 - Privacy, taskbar, Start and Explorer settings, each showing its present state and with Undo; app installs with winget.
 - Compress game folders with Windows' own compression.
 - Left out: lowering UAC, turning off updates or virus protection, custom Windows installers.
 - Written from Microsoft's documentation. Winhance's licence doesn't allow its code or settings list here.
 
-## 1.58: Torrents and magnet links
+## 1.59: Torrents and magnet links
 
 - Through aria2 (GPL-2.0) as a separate program the user chooses to install; Lanes talks to it on this PC only.
   libtorrent had no build for Python 3.14 in December 2026.
@@ -121,25 +127,25 @@ above apply. Anything that talks to another device or program is off until the u
 - Say plainly that other people in a torrent can see the user's internet address.
 - To check first: whether Smart App Control allows aria2, and what routers and firewalls need.
 
-## 1.59: Send to Lanes from the browser
+## 1.60: Send to Lanes from the browser
 
 - A small extension for Edge, Chrome and Firefox: a right-click "Download with Lanes" first, taking over all downloads
   as a choice. It reaches Lanes through the browser's own native messaging, with no open port.
 - Needs the owner: store accounts, and Google's one-time fee for the Chrome store. Edge and Firefox come first.
 
-## 1.60: Lanes on your phone
+## 1.61: Lanes on your phone
 
 - A page on the home network, opened by scanning a code: see the PC, change mode, add and pause downloads.
 - Off by default. Each phone is approved on the PC and can be removed. No file browsing, no admin actions, nothing
   reachable from outside the home. Needs a security review before release.
 
-## 1.61: AI control
+## 1.62: AI control
 
 - An MCP server started by the AI app on this PC, with no open port: search files, manage downloads, read the PC's state.
 - The user picks which actions are allowed. Deleting, uninstalling and admin actions always ask in Lanes. Nothing in
   Riot, Vanguard or FACEIT is reachable, and it stops while a protected game runs.
 
-## 1.62: The same Lanes on every PC
+## 1.63: The same Lanes on every PC
 
 - Sync settings and modes through a folder the user already has, such as OneDrive. No Lanes account and no server.
   The search index, history and anything private stay on each PC.
@@ -147,7 +153,7 @@ above apply. Anything that talks to another device or program is off until the u
 
 ## Not dated
 
-- eD2K: few people still use it and there is no maintained library that suits Lanes. Look again after 1.58.
+- eD2K: few people still use it and there is no maintained library that suits Lanes. Look again after 1.59.
 - Window layouts and virtual desktops per mode.
 - The Android version of the app remover, over USB.
 - 2.0 still waits for tests on the laptop and on AMD and Intel hardware, and for a signed download.

@@ -2714,7 +2714,7 @@ function showTab(v) {
   if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); loadBattery(); loadJunk(); }
   if (v === "monitors") { loadMonitors(); loadBoxes(); }
   if (v === "search") loadFind();
-  if (v === "downloads") loadDl();
+  if (v === "downloads") { loadDl(); loadTidy(); }
   if (v === "pc") loadPC();
   clearInterval(clockTimer);
   if (v === "focus") { renderFocus(); clockTimer = setInterval(renderFocus, 1000); }
@@ -2851,6 +2851,7 @@ function searchItems() {
     ["Remove apps that came with Windows, or put them back", "PC", () => goTab("pc", "#wa-card")],
     ["Search inside my files, documents and screenshots", "Search", () => goTab("search")],
     ["Download a video or its sound from a link", "Downloads", () => goTab("downloads")],
+    ["Tidy my Downloads folder, sort files into folders", "Downloads", () => goTab("downloads", "#td-card")],
     ["Old installers in Downloads", "Clean", () => goTab("clean", "#oi-card")],
     ["Never clean these folders", "Clean", () => goTab("clean", "#kl-card")],
     ["Optimize a drive, TRIM, defragment", "Clean", () => goTab("clean", "#dh-card")],

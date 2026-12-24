@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes
+import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.55.1"
+VERSION = "1.56.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -446,6 +446,7 @@ class Api(controls.Controls):
     def _daemon(self):
         finder.busy[0] = fetch.busy[0] = in_game
         threading.Thread(target=keep_index, daemon=True, name="search updates").start()
+        threading.Thread(target=keep_tidy, daemon=True, name="tidy").start()
         fetch.start()
         temps.start()  # a temperature reading every minute while Lanes runs, for the PC tab's history
         if store.get("mouse_dpi") and not store.get("desktop_mouse_restore"):
@@ -863,6 +864,40 @@ class Api(controls.Controls):
 
     def dl_folder(self, path):
         return fetch.set_folder(path)
+
+    # -- tidy a folder ----------------------------------------------------------------
+    def tidy_state(self):
+        return tidy.state()
+
+    def tidy_mode(self, mode):
+        return tidy.set_mode(str(mode))
+
+    def tidy_root(self, path, add=True):
+        return tidy.add_root(path) if add else tidy.remove_root(str(path))
+
+    def tidy_plan(self, root, new=False):
+        return tidy.plan(str(root), bool(new))
+
+    def tidy_go(self, plan, skip=None):
+        return tidy.go(str(plan), skip)
+
+    def tidy_stop(self):
+        tidy.stop()
+
+    def tidy_undo(self, batch, item=None):
+        return tidy.undo(str(batch), item)
+
+    def tidy_batch(self, batch):
+        return tidy.batch(str(batch))
+
+    def tidy_dismiss(self, root):
+        tidy.dismiss(str(root))
+
+    def tidy_rule(self, rule):
+        return tidy.save_rule(rule)
+
+    def tidy_rule_do(self, what, rule=""):
+        {"remove": tidy.remove_rule, "up": tidy.raise_rule, "reset": lambda _: tidy.reset_rules()}[str(what)](str(rule))
 
     # -- drive optimize ----------------------------------------------------------------
     def optimize_start(self, letter):
@@ -2002,6 +2037,19 @@ def keep_index():
         time.sleep(60)
 
 
+def keep_tidy():
+    """New files in Downloads: counted or tidied, never while a game's mode is on."""
+    time.sleep(30)
+    while not QUITTING[0]:
+        try:
+            said = tidy.tick(in_game())
+            if said:
+                notify(said)
+        except Exception as e:
+            log_crash("tidy", repr(e))
+        time.sleep(20)
+
+
 def keep_boxes():
     """The desktop boxes: shown while Lanes runs, gone while a game's mode is on."""
     while not QUITTING[0]:
@@ -2025,6 +2073,7 @@ def quit_all():
         attempt("reconnect", endpoint_tools.cancel_all)
         attempt("search", finder.stop)
         attempt("downloads", fetch.stop)
+        attempt("tidy", tidy.stop)
         BOXES_OFF[0] = True
         attempt("boxes", boxes.tick, True)
         attempt("devices", device_sessions.shutdown)
@@ -2618,6 +2667,9 @@ def selftest():
             fs, ds = finder.state(), API.dl_state()  # read-only: no indexing, no download
             check("search and downloads answer", isinstance(fs["roots"], list) and "items" in API.find("x")
                   and ds["jobs"] == [] and ds["version"] and "error" in API.dl_probe("file:///c:/x"), (fs, ds))
+            td = API.tidy_state()  # read-only: nothing is moved
+            check("folder tidying answers", td["mode"] == "suggest" and len(td["rules"]) == 6 and td["roots"] and td["log"] == []
+                  and "error" in API.tidy_plan("C:\\Windows"), td)
             check("Windows and program folders can't go to the Recycle Bin", all(tobin.refuse(p) for p in (
                 cleaner.WIN, cleaner.WIN / "System32", tweaks._program_files(), Path.home(), "C:\\")))
             rows, end = 0, time.time() + 60  # the restore above reloads the page; the scan asks the admin task

@@ -635,6 +635,19 @@ def state():
             "held": game, "limits": LIMITS, **want, "helper": dict(dltools.STATE)}
 
 
+def moved(paths):
+    """Finished files that Lanes moved itself, old place to new."""
+    _load()
+    paths, hit = {os.path.normcase(a): b for a, b in paths.items()}, False
+    with _LOCK:
+        for j in JOBS:
+            new = j["state"] == "done" and paths.get(os.path.normcase(j["file"] or ""))
+            if new:
+                j["file"], j["folder"], hit = new, os.path.dirname(new), True
+    if hit:
+        _save()
+
+
 def reveal(job_id):
     j = next((x for x in JOBS if x["id"] == job_id), None)
     if not j or not j["file"] or not os.path.isfile(j["file"]):

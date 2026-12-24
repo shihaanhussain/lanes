@@ -358,7 +358,7 @@ kbd { font: 12px "Cascadia Mono", Consolas, monospace; padding: 2px 6px; border-
 @keyframes toast { from { opacity: 0; transform: translateY(10px) scale(.98); } }
 .modal-bg { position: fixed; inset: 0; background: rgb(0 0 0 / .32); display: grid; place-items: center; z-index: 40; animation: fade .18s; }
 @keyframes fade { from { opacity: 0; } }
-.modal { width: 440px; background: var(--card); border-radius: 16px; box-shadow: var(--shadow-pop); padding: 20px; animation: pop .22s var(--ease); }
+.modal { width: 440px; max-height: calc(100vh - 32px); overflow: auto; background: var(--card); border-radius: 16px; box-shadow: var(--shadow-pop); padding: 20px; animation: pop .22s var(--ease); }
 @keyframes pop { from { opacity: 0; transform: scale(.96) translateY(6px); } }
 .modal h3 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
 .modal p { margin: 0 0 14px; color: var(--ink-2); }
@@ -454,6 +454,14 @@ header > [data-tip]:last-child:hover::after, header .btn[data-tip]:hover::after 
 .wa-row { display: flex; align-items: center; gap: 12px; padding: 8px 2px; font-size: 13px; } .wa-row + .wa-row { border-top: 1px solid var(--line); } .wa-row .st-n { white-space: normal; } .wa-row .chip.ok { color: var(--up); } .wa-head { font-size: 12.5px; font-weight: 600; margin: 14px 0 2px; }
 #dl-at { width: 130px; } .dl-need { display: flex; align-items: center; gap: 10px; margin: 4px 0; } .dl-set { margin: 0 0 8px; }
 .dl-card .seg { background: color-mix(in srgb, var(--ink) 8%, var(--soft)); }
+.td-mode { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 14px 0 4px; font-size: 13px; } .td-mode .small { flex: 1 1 260px; }
+#td-plan .dl-card { margin: 10px 0; } .td-warn { margin: 8px 0 0; color: var(--warn); } .td-list { max-height: 420px; overflow: auto; margin: 10px 0; }
+.td-g { display: flex; align-items: center; gap: 10px; } .td-g > input, .td-files input { width: 16px; height: 16px; margin: 0; flex: none; }
+.td-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 9px 6px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; } .td-name:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); } .td-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.td-name .i { color: var(--muted); } .td-name .nm { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; } .td-name .muted { white-space: nowrap; font-variant-numeric: tabular-nums; } .td-see { width: 34px; text-align: right; color: var(--accent); }
+.td-files { padding: 0 0 6px 24px; } #td-log .td-files { max-height: 300px; overflow: auto; } .td-files .st-n { flex: 1; min-width: 0; }
+.td-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; } .td-run { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; } .td-run .spacer { flex: 1; }
+.td-more { margin-top: 10px; font-size: 13px; } .td-more > summary { cursor: pointer; font-weight: 600; padding: 4px 0; } .td-stay summary { cursor: pointer; padding: 4px 0; }
 .dl-tags { margin: 10px 0 0; color: var(--ink-2); } .dl-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; } .dl-picks select.field { width: auto; flex: none; } .dl-card { padding: 12px; border-radius: 10px; font-size: 13px; background: var(--soft); margin-bottom: 10px; } .dl-err { color: var(--down); margin-bottom: 10px; } .dl-row .st-track { margin-top: 6px; }
 .dl-items { max-height: 240px; overflow: auto; margin-bottom: 10px; } .dl-item { display: flex; align-items: center; gap: 10px; padding: 5px 10px; font-size: 13px; }
 .jn-n { min-width: 0; } .jn-n .nm, .jn-n .nt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -190,10 +190,12 @@ def _installers(scan):
     d = downloads()
     scan["current"] = str(d)
     scan["roots"] = [str(d)]
-    try:
-        entries = list(os.scandir(d))
-    except OSError:
-        return
+    entries = []
+    for folder in (d, d / "Installers"):  # Lanes' own tidying puts them there
+        try:
+            entries += os.scandir(folder)
+        except OSError:
+            pass
     for e in entries:
         if scan["_cancel"].is_set():
             return

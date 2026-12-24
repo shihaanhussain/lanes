@@ -152,7 +152,7 @@ def checkpoint():
         con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
-KEEP_ON_RESTORE = ("rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo")  # which folder's DLL Lanes loads is never taken from a backup file
+KEEP_ON_RESTORE = ("rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo","tidy","tidy_seen","tidy_log")  # which folder's DLL Lanes loads is never taken from a backup file
 
 
 def backup(dest):

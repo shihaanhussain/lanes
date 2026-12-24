@@ -2,6 +2,16 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.56.0
+
+- `tidy.py`, "Tidy your folders" in the Downloads tab: sorts loose files by rules (store key `tidy_rules`; the first that fits decides). `plan()` only looks, `go()` rechecks each file and moves it with Windows' own MoveFileEx, which refuses to overwrite. The undo record (`tidy_log`, last 30 runs) is written before the first file moves.
+- New files: Off, Suggest (the usual) or Automatic, looked at every 20 seconds and never while a game's mode is on. "New" means not there when Lanes first saw the folder (`tidy_seen`). More than 100 at once and Automatic asks instead. Files put back with Undo stay put.
+- Always stays: folders, open files, running programs, unfinished downloads, saved web pages, a program next to its own .dll files, shortcuts, hidden and online-only files, protected software, the never-clean list.
+- A settings backup carries the rules, not the folders, history or the Automatic choice. Old installers are also found in `Downloads\Installers`.
+- Prompted by Mouzi (MIT): ideas only, no code. Left out: Google Takeout import, translations, ignore files (a "leave these" rule does that).
+- 24 December 2026, desktop: a look at the owner's real Downloads (1,384 files) took 0.2 s and nothing was moved; a 300 MB stand-in went to another drive and back unchanged.
+- Not tested for real: tidying a real Downloads folder, a Downloads folder kept in OneDrive, a real game, a laptop.
+
 # Lanes 1.55.1
 
 - One look for the app, the desktop boxes and Setup, light and dark. `web/style.css` holds the app's colours; `lanelook.py` holds the same values for the tkinter windows, and draws their tick boxes, corner grip and blue panel with Pillow.
