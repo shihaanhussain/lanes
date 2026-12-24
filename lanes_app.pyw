@@ -25,7 +25,7 @@ import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, check
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.55.0"
+VERSION = "1.55.1"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -2220,7 +2220,7 @@ def main():
                "It is free from Microsoft: search for \"WebView2 Runtime\" and install the Evergreen version, "
                "then open Lanes again.\n\nLanes will try to open anyway; the window may stay blank.")
     w = webview.create_window("Lanes", str(WEB / "index.html"), js_api=API, width=1120, height=_fit_height(900),
-                              min_size=(940, 600), background_color="#0b0b0d" if dark else "#f8f8f6",
+                              min_size=(940, 600), background_color="#0e1015" if dark else "#f3f4f8",
                               hidden="--min" in sys.argv)
     API._window = w
 

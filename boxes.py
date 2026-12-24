@@ -8,6 +8,8 @@ A folder box shows an ordinary folder. Nothing here moves, renames or deletes a 
 import ctypes, json, os, queue, subprocess, sys, threading, time, uuid
 from ctypes import wintypes as w
 
+from lanelook import DARK, LIGHT, fonts, light, mark
+
 KINDS = {"folder": "Folder", "note": "Note", "todo": "To-do", "clock": "Clock"}
 SIZE = {"folder": (380, 280), "note": (280, 220), "todo": (280, 260), "clock": (280, 130)}
 MOST, SHOWN, TEXT = 20, 300, 20000
@@ -297,19 +299,6 @@ def clock():
     return a.value, b.value
 
 
-def light():
-    import winreg
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
-            return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 1
-    except OSError:
-        return True
-
-
-LIGHT = {"bg": "#ffffff", "line": "#dededa", "ink": "#18181b", "mut": "#66666c", "hover": "#eef1fb", "accent": "#3f5fdc"}
-DARK = {"bg": "#18181b", "line": "#34343a", "ink": "#f4f4f5", "mut": "#a1a1aa", "hover": "#26262c", "accent": "#8aa2ff"}
-
-
 def hidden_root(tk):
     """Tk's own main window, unseen. Tk always activates its first window, so the user's app gets the keyboard straight back."""
     u = ctypes.windll.user32
@@ -347,7 +336,7 @@ class Desk:
     def __init__(self, root, tk):
         self.root, self.tk, self.boxes, self.inbox, self.pics = root, tk, {}, queue.Queue(), {}
         self.colors, self.mons, self.key, self.shown, self.n = LIGHT if light() else DARK, screens(), "", None, 0
-        self.key = layout_key(self.mons)
+        self.key, self.fonts = layout_key(self.mons), fonts(root)
         self.probe = root  # never seen: tells whether "Show desktop" has put the desktop over everything
         root.report_callback_exception = lambda *a: None  # one bad click never closes the boxes
 
@@ -437,6 +426,10 @@ class Desk:
                 b.tock()
         self.root.after(400, self.tick)
 
+    def mark(self, kind, size):
+        key = f"mark:{kind}:{size}:{self.colors['bg']}"
+        return self.pics.get(key) or self.pic(key, mark(kind, size, self.colors))
+
     def pic(self, key, data=None):
         if data is not None:
             try:
@@ -466,7 +459,7 @@ class Box:
         at = next((m for m in d.mons if m["all"][0] <= x + wd // 2 < m["all"][2] and m["all"][1] <= y < m["all"][3]), d.mons[0])
         s = self.s = at["scale"]
         px = self.px = lambda v: max(1, int(v * s))
-        self.font = lambda size, *st: ("Segoe UI", -px(size), *st)
+        self.font = lambda size, *st, kind=0: (d.fonts[kind], -px(size), *st)
         self.win = tk.Toplevel(d.root, bg=c["line"])
         self.win.overrideredirect(True)
         self.win.attributes("-toolwindow", True, "-alpha", 0)  # unseen until drawn; hiding and showing it would take the keyboard
@@ -476,21 +469,21 @@ class Box:
         inner.pack(fill="both", expand=True, padx=1, pady=1)
         head = tk.Frame(inner, bg=c["bg"], cursor="fleur")
         head.pack(fill="x")
-        self.title = tk.Label(head, text=self.b["title"], bg=c["bg"], fg=c["mut"] if self.b["kind"] == "clock" else c["ink"], font=self.font(13, "bold"), anchor="w")
-        self.title.pack(side="left", fill="x", expand=True, padx=px(12), pady=(px(8), px(4)))
+        self.title = tk.Label(head, text=self.b["title"], bg=c["bg"], fg=c["mut"] if self.b["kind"] == "clock" else c["ink"], font=self.font(15, kind=1), anchor="w")
+        self.title.pack(side="left", fill="x", expand=True, padx=px(16), pady=(px(12), px(6)))
         for part in (head, self.title):
             part.bind("<Button-1>", self.grab)
             part.bind("<B1-Motion>", self.drag)
             part.bind("<ButtonRelease-1>", self.drop)
         if self.b["kind"] == "folder":
             link = tk.Label(head, text="Open", bg=c["bg"], fg=c["accent"], font=self.font(12), cursor="hand2")
-            link.pack(side="right", padx=px(12))
+            link.pack(side="right", padx=px(16), pady=(px(6), 0))
             link.bind("<Button-1>", lambda e: self.open(self.b["path"]))
-        grip = tk.Label(inner, text="◢", bg=c["bg"], fg=c["line"], font=self.font(10), cursor="size_nw_se")
+        grip = tk.Label(inner, image=d.mark("grip", px(14)), bg=c["bg"], bd=0, cursor="size_nw_se")
         self.body = tk.Frame(inner, bg=c["bg"])
-        self.body.pack(fill="both", expand=True, padx=px(12), pady=(0, px(12)))
+        self.body.pack(fill="both", expand=True, padx=px(16), pady=(0, px(16)))
         getattr(self, "draw_" + self.b["kind"])()
-        grip.place(relx=1, rely=1, anchor="se")
+        grip.place(relx=1, rely=1, x=-px(3), y=-px(3), anchor="se")
         grip.lift()
         grip.bind("<Button-1>", self.grab)
         grip.bind("<B1-Motion>", self.size)
@@ -507,7 +500,7 @@ class Box:
 
     def draw_clock(self):
         tk, c = self.desk.tk, self.desk.colors
-        self.time = tk.Label(self.body, bg=c["bg"], fg=c["ink"], font=self.font(40), anchor="w")
+        self.time = tk.Label(self.body, bg=c["bg"], fg=c["ink"], font=self.font(38, kind=2), anchor="w", pady=0, bd=0)
         self.date = tk.Label(self.body, bg=c["bg"], fg=c["mut"], font=self.font(14), anchor="w")
         self.time.pack(fill="x")
         self.date.pack(fill="x")
@@ -515,8 +508,8 @@ class Box:
 
     def draw_note(self):
         c = self.desk.colors
-        t = self.text = self.desk.tk.Text(self.body, bg=c["bg"], fg=c["ink"], insertbackground=c["ink"], font=self.font(14), wrap="word", bd=0,
-                                          highlightthickness=0, undo=True, width=1, height=1, selectbackground=c["accent"])
+        t = self.text = self.desk.tk.Text(self.body, bg=c["bg"], fg=c["ink"], insertbackground=c["accent"], font=self.font(14), wrap="word", spacing2=self.px(3), spacing3=self.px(3), bd=0,
+                                          highlightthickness=0, undo=True, width=1, height=1, selectbackground=c["fill"], selectforeground="#ffffff")
         t.insert("1.0", self.b.get("text", ""))
         t.edit_reset()
         t.edit_modified(False)
@@ -526,8 +519,10 @@ class Box:
 
     def draw_todo(self):
         tk, c, px = self.desk.tk, self.desk.colors, self.px
-        new = tk.Entry(self.body, bg=c["hover"], fg=c["mut"], insertbackground=c["ink"], font=self.font(14), bd=0, highlightthickness=0)
-        new.pack(side="bottom", fill="x", ipady=px(5), padx=(0, px(10)))
+        well = tk.Frame(self.body, bg=c["hover"])
+        well.pack(side="bottom", fill="x", padx=(0, px(8)))
+        new = tk.Entry(well, bg=c["hover"], fg=c["mut"], insertbackground=c["accent"], font=self.font(14), bd=0, highlightthickness=0)
+        new.pack(fill="x", padx=px(10), pady=px(7))
         hint = "Add a to-do, then Enter"
         new.insert(0, hint)
 
@@ -565,11 +560,11 @@ class Box:
             cv.create_text(0, px(4), text="Nothing to do.", anchor="nw", fill=c["mut"], font=self.font(14))
         for n, it in enumerate(self.b.get("items") or []):
             tag = f"r{n}"
-            t = cv.create_text(px(26), y + px(4), text=it["t"], anchor="nw", width=wide - px(52), tags=tag,
-                               fill=c["mut"] if it["done"] else c["ink"], font=self.font(14, *(["overstrike"] if it["done"] else [])))
-            low = max(cv.bbox(t)[3] + px(4), y + px(26))
-            cv.create_text(0, y + px(2), text="☑" if it["done"] else "☐", anchor="nw", tags=tag, fill=c["accent"] if it["done"] else c["mut"], font=("Segoe UI Symbol", -px(18)))
-            cv.create_text(wide - px(6), y + px(4), text="×", anchor="ne", tags="x" + tag, fill=c["mut"], font=self.font(15))
+            t = cv.create_text(px(28), y + px(4), text=it["t"], anchor="nw", width=wide - px(56), tags=tag,
+                               fill=c["mut"] if it["done"] else c["ink"], font=self.font(14))
+            low = max(cv.bbox(t)[3] + px(6), y + px(30))
+            cv.create_image(0, y + px(5), image=self.desk.mark("on" if it["done"] else "off", px(18)), anchor="nw", tags=tag)
+            cv.create_image(wide, y + px(5), image=self.desk.mark("x", px(18)), anchor="ne", tags="x" + tag)
             cv.tag_bind(tag, "<Button-1>", lambda e, n=n: self.mark(n))
             cv.tag_bind("x" + tag, "<Button-1>", lambda e, n=n: self.mark(n, True))
             y = low

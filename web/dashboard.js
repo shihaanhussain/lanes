@@ -119,7 +119,6 @@ const Dashboard=(()=>{
       card.tabIndex=0;card.title="View "+title;
       card.onclick=()=>{
         ++revision;metric=key;show(title);
-        $("#inspector-body").style.setProperty("--tone",getComputedStyle(card).getPropertyValue("--tone"));
         chart();
       };
       card.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();card.click();}};

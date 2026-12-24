@@ -65,7 +65,7 @@ static class Setup
             f.FormBorderStyle = FormBorderStyle.FixedDialog;
             f.MaximizeBox = f.MinimizeBox = false;
             f.StartPosition = FormStartPosition.CenterScreen;
-            f.BackColor = Color.White;
+            f.BackColor = Color.FromArgb(43, 79, 205); f.ForeColor = Color.White;
             f.Font = new Font("Segoe UI", 10);
             Label l = new Label { Text = "Getting Lanes Setup ready", AutoSize = true, Location = new Point(20, 18) };
             ProgressBar b = new ProgressBar { Location = new Point(22, 52), Size = new Size(336, 14) };

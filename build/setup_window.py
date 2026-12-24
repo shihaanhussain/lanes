@@ -8,6 +8,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]  # build/ in the download, the app folder once installed
 import install_runtime as rt
+import lanelook as look
 
 TEXT = {
     "install": ("Install", "Adds Lanes for your Windows account, with Start menu and desktop shortcuts."),
@@ -19,23 +20,25 @@ DOING = {"install": "Installing Lanes", "update": "Updating Lanes", "repair": "R
          "uninstall": "Removing Lanes"}
 DONE = {"install": "Lanes is installed", "update": "Lanes is updated", "repair": "Lanes is repaired",
         "uninstall": "Lanes is removed"}
-INK, SOFT, LINE, BLUE = "#192639", "#56637a", "#d9dfe8", "#2f5fd0"
 
 
 class Setup:
     def __init__(self, root, only=None):
         import tkinter as tk
         self.tk, self.root, self.events, self.busy = tk, root, queue.SimpleQueue(), False
+        self.c, self.f = look.LIGHT if look.light() else look.DARK, look.fonts(root)
+        self.px = lambda v: round(root.winfo_fpixels("1i") / 96 * v)
         self.new, self.found = rt.read_version(rt.app_source() / "lanes_app.pyw"), rt.installed()
         root.title("Lanes Setup")
-        root.configure(bg="white")
+        root.configure(bg=self.c["bg"])
         root.resizable(False, False)
         try:
             root.iconbitmap(str(rt.app_source() / "lanes.ico"))
         except tk.TclError:
             pass
         root.protocol("WM_DELETE_WINDOW", self.close)
-        self.pane = tk.Frame(root, bg="white", padx=30, pady=24)
+        self.banner(root)
+        self.pane = tk.Frame(root, bg=self.c["bg"], padx=self.px(30), pady=self.px(18))
         self.pane.pack(fill="both", expand=True)
         self.buttons = {}
         if only == "uninstall" and self.found:
@@ -44,6 +47,19 @@ class Setup:
             self.menu()
 
     # -- drawing ----------------------------------------------------------------------
+    def banner(self, root):
+        """The blue panel from Lanes itself, with the logo. Only looks: without Pillow the window simply starts lower."""
+        try:
+            px = self.px
+            wide, high = px(530), px(92)
+            self.art = [self.tk.PhotoImage(data=look.panel(wide, high))]
+            top = self.tk.Canvas(root, width=wide, height=high, bd=0, highlightthickness=0, bg=self.c["fill"])
+            top.create_image(0, 0, image=self.art[0], anchor="nw")
+            top.create_text(px(30), high // 2, text="Lanes", anchor="w", fill="#ffffff", font=(self.f[1], -px(30)))
+            top.pack(fill="x")
+        except (ImportError, OSError, self.tk.TclError):
+            pass
+
     def clear(self, title, body):
         for child in self.pane.winfo_children():
             child.destroy()
@@ -51,24 +67,31 @@ class Setup:
         self.title = self.label(title, 18, True)
         self.body = self.label(body)
 
-    def label(self, text, size=10, bold=False, colour=INK, parent=None, pady=(0, 6)):
-        w = self.tk.Label(parent or self.pane, text=text, bg="white", fg=colour, justify="left", anchor="w",
+    def label(self, text, size=10, bold=False, colour=None, parent=None, pady=(0, 6)):
+        w = self.tk.Label(parent or self.pane, text=text, bg=self.c["bg"], fg=colour or self.c["ink"], justify="left", anchor="w",
                           wraplength=self.root.winfo_fpixels("1i") * 4.9,
-                          font=("Segoe UI", size, "bold" if bold else "normal"))
+                          font=(self.f[1 if bold else 0], size))
         w.pack(fill="x", pady=pady)
         return w
 
     def button(self, name, text, command, parent, main=False, side="right"):
-        w = self.tk.Button(parent, text=text, command=command, width=12, relief="flat", bd=0, pady=6, cursor="hand2",
-                           font=("Segoe UI", 10, "bold" if main else "normal"), bg=BLUE if main else "#e9edf4",
-                           fg="white" if main else INK, activebackground="#264fae" if main else "#dbe2ee",
-                           activeforeground="white" if main else INK)
-        w.pack(side=side, padx=(8, 0) if side == "right" else 0)
+        c = self.c
+        rest, over, ink = (c["fill"], c["fill2"], "#ffffff") if main else (c["hover"], c["hover2"], c["ink"])
+        hold = self.tk.Frame(parent, width=self.px(104), height=self.px(34), bg=c["bg"])
+        hold.pack_propagate(False)
+        w = self.tk.Button(hold, text=text, command=command, relief="flat", bd=0, cursor="hand2",
+                           highlightthickness=self.px(2), highlightbackground=rest, highlightcolor=c["accent"] if not main else c["ink"],
+                           font=(self.f[1 if main else 0], 10), bg=rest, fg=ink, activebackground=over, activeforeground=ink,
+                           disabledforeground=c["mut"])
+        w.bind("<Enter>", lambda _e: w.configure(bg=over))
+        w.bind("<Leave>", lambda _e: w.configure(bg=rest))
+        w.pack(fill="both", expand=True)
+        hold.pack(side=side, padx=(self.px(8), 0) if side == "right" else 0)
         self.buttons[name] = w
         return w
 
     def row(self):
-        w = self.tk.Frame(self.pane, bg="white", pady=6)
+        w = self.tk.Frame(self.pane, bg=self.c["bg"], pady=10)
         w.pack(fill="x")
         return w
 
@@ -85,14 +108,14 @@ class Setup:
             self.clear(f"Lanes {have['version']} is installed",
                        f"That is newer than this download ({self.new}), so there is nothing to update.")
         for i, name in enumerate(todo):
-            self.tk.Frame(self.pane, bg=LINE, height=1).pack(fill="x", pady=(6, 0))
+            self.tk.Frame(self.pane, bg=self.c["line"], height=1).pack(fill="x", pady=(6 if not i else 0, 0))
             row = self.row()
             title, text = TEXT[name]
             also = f" It also moves you to {self.new}." if name == "repair" and todo[0] == "update" else ""
             go = self.confirm_uninstall if name == "uninstall" else (lambda n=name: self.start(n))
             self.button(name, title, go, row, main=i == 0 and name != "uninstall")
-            words = self.tk.Label(row, text=text.format(new=self.new, also=also), bg="white", fg=SOFT, justify="left",
-                                  anchor="w", font=("Segoe UI", 9), wraplength=self.root.winfo_fpixels("1i") * 3.4)
+            words = self.tk.Label(row, text=text.format(new=self.new, also=also), bg=self.c["bg"], fg=self.c["mut"], justify="left",
+                                  anchor="w", font=(self.f[0], 10), wraplength=self.root.winfo_fpixels("1i") * 3.4)
             words.pack(side="left", fill="x", expand=True)
         self.button("close", "Close", self.close, self.row())
 
@@ -100,8 +123,8 @@ class Setup:
         self.clear("Uninstall Lanes?", TEXT["uninstall"][1])
         self.wipe = self.tk.BooleanVar(self.root, value=False)
         self.tk.Checkbutton(self.pane, text="Also delete my modes, settings and history. This can't be undone.",
-                            variable=self.wipe, bg="white", activebackground="white", fg=INK,
-                            font=("Segoe UI", 10)).pack(anchor="w", pady=6)
+                            variable=self.wipe, bg=self.c["bg"], activebackground=self.c["bg"], fg=self.c["ink"],
+                            activeforeground=self.c["ink"], selectcolor=self.c["hover"], font=(self.f[0], 10)).pack(anchor="w", pady=6)
         row = self.row()
         self.button("uninstall", "Uninstall", lambda: self.start("uninstall"), row, main=True)
         self.button("close", "Cancel", self.close, row)

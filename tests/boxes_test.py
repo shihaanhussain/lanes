@@ -181,5 +181,10 @@ check("and ends when asked", proc.poll() == 0 and time.monotonic() - t0 < 3, pro
 proc = real_spawn({"boxes": store.get("boxes")["list"]}); time.sleep(1); proc.stdin.close()
 check("and by itself when Lanes is gone", proc.wait(5) == 0)
 check("a trial shows nothing and passes", boxes.trial())
+import re, lanelook
+css = [dict(re.findall(r"--([\w-]+): (#\w+)", part)) for part in (Path(sys.argv[1]) / "web" / "style.css").read_text(encoding="utf8").split("--page:")[1:3]]
+full = lambda c: "#" + "".join(x * 2 for x in c[1:]) if len(c) == 4 else c
+same = {"bg": "card", "ink": "ink", "mut": "muted", "hover": "soft", "hover2": "soft-2", "accent": "accent", "fill": "fill", "fill2": "fill-2"}
+check("boxes and Setup wear the app's own colours", all(full(css[i][b]) == look[a] for i, look in enumerate((lanelook.LIGHT, lanelook.DARK)) for a, b in same.items()), css)
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

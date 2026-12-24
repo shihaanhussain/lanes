@@ -2,6 +2,13 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.55.1
+
+- One look for the app, the desktop boxes and Setup, light and dark. `web/style.css` holds the app's colours; `lanelook.py` holds the same values for the tkinter windows, and draws their tick boxes, corner grip and blue panel with Pillow.
+- `--accent` is for selection and lines, `--fill` for the main button and "on". The Mode panel is the one bold thing: dusk blue while nothing runs, the logo's blue while a mode is on.
+- Fixed on the way: only the vibrance sliders filled up to their handle, 50 or so small buttons in panels and Quick controls had no style, and the Quick controls banner let headings show above it.
+- 24 December 2026, desktop: every tab checked in light and dark and at the narrowest window (940 wide): nothing overflows and text is readable. No behaviour changed.
+
 # Lanes 1.55.0
 
 - `boxes.py`, Desktop boxes in the Monitors tab: folder, note, to-do and clock. Lanes saves (store key `boxes`); one tkinter process only draws, and is stopped while a game's mode is on. No hooks, nothing drawn over a game.

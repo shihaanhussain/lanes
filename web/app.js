@@ -496,7 +496,12 @@ function wireMouse() {
 
 // ---------- vibrance ----------
 let V = null;
-const rangeFill = r => r.style.setProperty("--p", `${(r.value - r.min) / (r.max - r.min) * 100}%`);
+const rangeFill = r => r.style.setProperty("--p", `${(r.value - (r.min || 0)) / ((r.max || 100) - (r.min || 0)) * 100}%`);
+// Every slider's coloured part follows its handle, whether a hand or a script moves it.
+{ const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  Object.defineProperty(HTMLInputElement.prototype, "value", { ...own, set(v) { own.set.call(this, v); if (this.type === "range") rangeFill(this); } });
+  document.addEventListener("input", e => { if (e.target.type === "range") rangeFill(e.target); }, true);
+  document.querySelectorAll("input[type=range]").forEach(rangeFill); }
 function renderVib(v) {
   V = v;
   $("#vib-on").checked = v.enabled;
@@ -2147,7 +2152,7 @@ function monSub(m) {
 function picRow(m, [k, label, lo, hi, step, fmt, tip]) {
   const v = m.layer.v[k];
   return `<label class="mon-row"${tip ? ` data-tip="${esc(tip)}"` : ""}><span>${label}</span>
-    <input type="range" min="${lo}" max="${hi}" step="${step}" value="${v}" data-p="${k}" class="${["red", "green", "blue"].includes(k) ? "mon-" + k : ""}"><b data-pv="${k}">${fmt(v)}</b></label>`;
+    <input type="range" min="${lo}" max="${hi}" step="${step}" value="${v}" style="--p:${(v - lo) / (hi - lo) * 100}%" data-p="${k}" class="${["red", "green", "blue"].includes(k) ? "mon-" + k : ""}"><b data-pv="${k}">${fmt(v)}</b></label>`;
 }
 function monCard(m) {
   const id = esc(m.id), can = m.ok || m.layer.ok;
@@ -2157,7 +2162,7 @@ function monCard(m) {
     : `Settings inside the monitor (its brightness and colour presets) need <b>DDC/CI</b>: switch it on in the monitor's own menu (often under Others, Setup or System), then press Ask again.`;
   if (!can) return `<div class="card mon" data-id="${id}">${head}<div class="muted">Lanes can't change this screen. ${noDdc}</div></div>`;
   const slider = k => { const c = m.controls[k]; return !c ? "" : `<label class="mon-row"><span>${MON_NAMES[k]}</span>
-      <input type="range" min="0" max="${c.max}" value="${c.v}" data-k="${k}" class="mon-${k}"><b data-v="${k}">${c.v}</b></label>`; };
+      <input type="range" min="0" max="${c.max}" value="${c.v}" style="--p:${c.v / (c.max || 1) * 100}%" data-k="${k}" class="mon-${k}"><b data-v="${k}">${c.v}</b></label>`; };
   const pick = k => { const c = m.choices[k]; return !c ? "" : `<label class="mon-row"><span>${MON_NAMES[k]}</span>
       <select class="field" data-k="${k}">${c.options.map(o => `<option value="${o.v}" ${o.v === c.v ? "selected" : ""}>${esc(o.name)}</option>`).join("")}
       ${c.options.some(o => o.v === c.v) ? "" : `<option selected disabled>Set on the monitor</option>`}</select><b></b></label>`; };
