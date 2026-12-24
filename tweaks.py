@@ -332,7 +332,7 @@ def _my_sid():
 
 def admin(cmd, wait=15, _cancel=False, **args):
     """Queue cmd for the elevated task ('updates_off' | 'updates_on' | 'purge' | 'fps' | 'net_limit' | 'net_restore' |
-    'startup_set') and wait up to `wait` seconds for its result. None if it isn't done by then: it still runs later."""
+    'startup_set' | 'store_remove') and wait up to `wait` seconds for its result. None if it isn't done by then: it still runs later."""
     if not admin_ready():
         return None
     if not getattr(sys, "frozen", False) and admin_old():
@@ -524,6 +524,9 @@ def _admin_do(req):
         elif cmd == "disk_health":  # read-only: each drive's reliability readings (temperature, wear, hours, errors)
             import disks
             res["counters"] = disks.counters_here()
+        elif cmd == "store_remove":  # apps that came with Windows, for everyone; winapps checks each name against its own list
+            import winapps
+            res["done"] = winapps.remove_all_here(req.get("ids"))
         elif cmd == "startup_set":  # Task Manager's own enabled/disabled flag for an all-users startup entry
             import startup
             res.update(ok=startup.set_enabled(req.get("id", ""), bool(req.get("on")), elevated=True))

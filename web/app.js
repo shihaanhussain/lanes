@@ -1191,7 +1191,7 @@ async function refreshInventory() {
   btn.disabled = false;
 }
 
-function loadPC() { window.loadControls(); refreshInventory(); loadTemps(); loadNetUse(); if (!PC.evR) loadEvents(); loadInstalled(); loadWinApps(); loadLeftovers(); loadDupes(); }
+function loadPC() { window.loadControls(); refreshInventory(); loadTemps(); loadNetUse(); if (!PC.evR) loadEvents(); loadTune(); loadInstalled(); loadWinApps(); loadLeftovers(); loadDupes(); }
 function wireControls() {
   let audio, plans;
   const add = (id, fn) => {
@@ -2841,7 +2841,8 @@ function searchItems() {
     ["Storage map", "Clean", () => goTab("clean", "#st-card")],
     ["Drive health", "Clean", () => goTab("clean", "#dh-card")],
     ["Project junk, node_modules and build folders", "Clean", () => goTab("clean", "#pj-card")],
-    ["Remove apps that came with Windows, or put them back", "PC", () => goTab("pc")],
+    ["Performance check: what holds back my frame rate", "PC", () => goTab("pc", "#tune-card")],
+    ["Remove apps that came with Windows, or put them back", "PC", () => goTab("pc", "#wa-card")],
     ["Search inside my files, documents and screenshots", "Search", () => goTab("search")],
     ["Download a video or its sound from a link", "Downloads", () => goTab("downloads")],
     ["Old installers in Downloads", "Clean", () => goTab("clean", "#oi-card")],

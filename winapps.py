@@ -55,6 +55,29 @@ APPS = {  # package name: (shown name, what it is and what goes with it, advice)
     "Microsoft.SecHealthUI": ("Windows Security", "The window for your virus protection.", KEEP),
     "Microsoft.WindowsTerminal": ("Terminal", "Opens the command line.", KEEP),
 }
+APPS.update({  # apps PC makers and Microsoft's suggestions add
+    "king.com.CandyCrushSaga": ("Candy Crush Saga", "A game with adverts.", SAFE),
+    "king.com.CandyCrushSodaSaga": ("Candy Crush Soda Saga", "A game with adverts.", SAFE),
+    "5A894077.McAfeeSecurity": ("McAfee", "Opens McAfee, or advertises it.", SAFE),
+    "C27EB4BA.DropboxOEM": ("Dropbox offer", "An advert for Dropbox. The real Dropbox is separate.", SAFE),
+    "SpotifyAB.SpotifyMusic": ("Spotify", "Music. Your playlists stay in your account.", CHOICE),
+    "BytedancePte.Ltd.TikTok": ("TikTok", "Short videos.", CHOICE),
+    "Facebook.InstagramBeta": ("Instagram", "Photos and videos.", CHOICE),
+    "Disney.37853FC22B2CE": ("Disney+", "Films and series.", CHOICE),
+    "AmazonVideo.PrimeVideo": ("Prime Video", "Films and series.", CHOICE),
+    "4DF9E0F8.Netflix": ("Netflix", "Films and series.", CHOICE),
+})
+PROGRAMS = [(re.compile(p, re.I), w, a) for p, w, a in (  # ordinary programs that often come with a new PC
+    (r"^(webadvisor by )?mcafee|^norton\b|^symantec\b", "Often a trial. Keep it if you pay for it. Without it, Windows Security protects the PC.", CHOICE),
+    (r"^wildtangent|^wild ?tangent games", "Trial games and adverts.", SAFE),
+    (r"^booking\.com", "A shortcut to a travel site.", SAFE),
+    (r"^dropbox.*(promotion|offer)", "An advert for Dropbox.", SAFE),
+    (r"^expressvpn", "Often a trial. Keep it if you use it.", CHOICE),
+    (r"^hp (documentation|jumpstarts?|connection optimizer|audio switch)", "An HP extra. Windows works without it.", SAFE),
+    (r"^hp (wolf security|sure )", "HP's extra protection. Windows has its own.", CHOICE),
+    (r"^dell (digital delivery|customer connect|mobile connect)", "A Dell extra. Digital Delivery installs software you bought with the PC.", CHOICE),
+    (r"^acer jumpstart|^acer collection", "Adverts and offers from Acer.", SAFE),
+    (r"^lenovo (welcome|now)\b", "Offers and first steps from Lenovo.", SAFE))]
 LIST = r"""
 $r=@(Get-AppxPackage -PackageTypeFilter Main | Where-Object { -not $_.IsFramework } | ForEach-Object {
  @{name=$_.Name; full=$_.PackageFullName; pfn=$_.PackageFamilyName} })
@@ -64,6 +87,13 @@ BACK = r"""
 try{Add-AppxPackage -RegisterByFamilyName -MainPackage $env:LANES_PFN}catch{}
 ConvertTo-Json ([bool](Get-AppxPackage | Where-Object { $_.PackageFamilyName -eq $env:LANES_PFN }))
 """
+ALL = r"""
+$n=$env:LANES_NAME
+Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq $n } | ForEach-Object { Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName -AllUsers | Out-Null }
+foreach($t in 'Bundle','Main'){ Get-AppxPackage -AllUsers -Name $n -PackageTypeFilter $t | ForEach-Object { try{ Remove-AppxPackage -Package $_.PackageFullName -AllUsers }catch{} } }
+$left=@(Get-AppxPackage -AllUsers -Name $n | Where-Object { @($_.PackageUserInformation | Where-Object { "$($_.InstallState)" -like 'Installed*' }).Count })
+ConvertTo-Json (-not $left.Count -and -not @(Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq $n }).Count)
+"""  # needs admin: gone for everyone, and not given to new accounts
 PFN = re.compile(r"[A-Za-z0-9.-]{3,80}_[a-z0-9]{13}")
 _LOCK = threading.Lock()  # one change at a time
 
@@ -97,9 +127,60 @@ def listing():
     return {"apps": sorted(apps, key=lambda a: (order[a["advice"]], a["name"].lower())), "removed": gone}
 
 
+def programs():
+    """Ordinary programs on this PC that often come with a new one: [{id, name, what, advice}]."""
+    import installed
+    out = []
+    for a in installed.listing()["apps"]:
+        if a.get("store") or a.get("riot") or not a.get("can_uninstall"):
+            continue
+        hit = next(((w, s) for p, w, s in PROGRAMS if p.search(a["name"])), None)
+        if hit:
+            out.append({"id": a["id"], "name": a["name"], "what": hit[0], "advice": hit[1]})
+    return sorted(out, key=lambda a: (a["advice"] != SAFE, a["name"].lower()))
+
+
+def wanted(ids):
+    return [k for k in dict.fromkeys(map(str, ids or [])) if k in APPS and APPS[k][2] != KEEP]
+
+
+def remove_all_here(ids):
+    """In Lanes' elevated helper: remove these for everyone. The names are checked here again."""
+    done = []
+    for k in wanted(ids):
+        try:
+            if system_tools.ps(ALL, timeout=240, env={**os.environ, "LANES_NAME": k}) is True:
+                done.append(k)
+        except (RuntimeError, OSError, ValueError):
+            pass
+    return done
+
+
+def remove_all(ids):
+    """Remove these for everyone on this PC, through the helper. The same answer as remove(), or {"error"}."""
+    import tweaks
+    want = wanted(ids)
+    with _LOCK:
+        try:
+            have = _read()
+        except (RuntimeError, OSError, ValueError):
+            have = {}
+        done = []
+        for k in want:  # one request each: the helper drops a request that has waited too long
+            r = tweaks.admin("store_remove", wait=260, ids=[k])
+            if r is None and not done:
+                return {"done": [], "failed": [], "error": "Lanes' admin helper didn't answer. Check Admin tweaks in Settings."}
+            if r and k in (r.get("done") or []):
+                done.append(k)
+                if k.lower() in have:
+                    note_removed(have[k.lower()]["pfn"], APPS[k][0])
+    storeapps.forget()
+    return {"done": [APPS[k][0] for k in done], "failed": [APPS[k][0] for k in want if k not in done]}
+
+
 def remove(ids):
     """Remove these for this user. {"done": [names], "failed": [names]}. Only listed apps that aren't marked to keep."""
-    want = [k for k in dict.fromkeys(map(str, ids or [])) if k in APPS and APPS[k][2] != KEEP]
+    want = wanted(ids)
     done, failed = [], []
     with _LOCK:
         try:

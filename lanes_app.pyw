@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, ramkeep, winapps
+import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.52.0"
+VERSION = "1.54.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -446,6 +446,7 @@ class Api(controls.Controls):
     def _daemon(self):
         finder.busy[0] = fetch.busy[0] = in_game
         threading.Thread(target=keep_index, daemon=True, name="search updates").start()
+        fetch.start()
         temps.start()  # a temperature reading every minute while Lanes runs, for the PC tab's history
         if store.get("mouse_dpi") and not store.get("desktop_mouse_restore"):
             # Finish the baseline write before an activity can capture it.
@@ -836,8 +837,20 @@ class Api(controls.Controls):
     def dl_probe(self, url):
         return fetch.probe(url)
 
-    def dl_add(self, url, kind, title="", fmt="", subs="", tags=True):
-        return fetch.add(url, str(kind), title, str(fmt or ""), str(subs or ""), bool(tags))
+    def dl_add(self, url, kind, title="", fmt="", subs="", tags=True, at=0, auto=False):
+        return fetch.add(url, str(kind), title, str(fmt or ""), str(subs or ""), bool(tags), at if type(at) in (int, float) else 0, bool(auto))
+
+    def dl_pause(self, job):
+        return fetch.pause(job)
+
+    def dl_resume(self, job):
+        return fetch.resume(job)
+
+    def dl_prefs(self, limit, game):
+        return fetch.set_prefs(limit, game)
+
+    def dl_helper(self, name):
+        return dltools.get(str(name))
 
     def dl_cancel(self, job):
         return fetch.cancel(job)
@@ -899,10 +912,23 @@ class Api(controls.Controls):
         return installed.uninstall(str(app_id))
 
     def win_apps(self):
-        return winapps.listing()
+        return {**winapps.listing(), "programs": winapps.programs(), "admin": tweaks.admin_ready()}
 
-    def win_apps_remove(self, ids):
-        return winapps.remove(ids if isinstance(ids, list) else [])
+    def win_apps_remove(self, ids, everyone=False):
+        ids = ids if isinstance(ids, list) else []
+        return winapps.remove_all(ids) if everyone else winapps.remove(ids)
+
+    def tune_scan(self, fresh=False):
+        return tune.scan(bool(fresh))
+
+    def tune_fix(self, row):
+        return tune.fix(str(row))
+
+    def tune_undo(self, row):
+        return tune.undo(str(row))
+
+    def tune_open(self, page):
+        return tune.show(str(page))
 
     def win_apps_restore(self, pfn):
         return winapps.restore(str(pfn))
@@ -2556,6 +2582,8 @@ def selftest():
                   and API.leftovers()["items"] == [] and not API.optimize_state()["running"], js_)
             wa = API.win_apps()  # read-only: Windows' own list
             check("Windows' own apps are read", "error" not in wa and wa["apps"] and all(a["advice"] in ("safe", "choice", "keep") for a in wa["apps"]), wa)
+            tn = API.tune_scan()  # read-only: nothing is changed
+            check("the performance check reads this PC", len(tn["rows"]) >= 5 and all(r["state"] in ("do", "ok", "note") for r in tn["rows"]), tn)
             check("RAM keeper answers", API.ram_keep()["pct"] in ramkeep.LIMITS and API.ram_keep_set(pct=1) != "")
             fs, ds = finder.state(), API.dl_state()  # read-only: no indexing, no download
             check("search and downloads answer", isinstance(fs["roots"], list) and "items" in API.find("x")

@@ -76,3 +76,14 @@ Lanes is a Windows 11 app that keeps games, streaming, music and code work smoot
 
 ## 1.21.0 (local build)
 PC tab inventory and maker app comparisons in machine.py. Run tests/machine_test.py with synthetic facts. Use Refresh to recheck attached hardware. Phase 2 Lenovo controls remain separate. See ROADMAP.md.
+
+## Where the Performance check's numbers come from (read 24 December 2026)
+
+Other people's tests on other PCs. Read from search summaries, not re-measured here.
+
+- Memory at its rated speed: +10% frames and +20% 1% lows in Stalker 2, +14% and +24% in Gears of War: E-Day. https://www.thefpsreview.com/2026/12/14/klevv-cras-v-rgb-ddr5-32gb-6000mt-s-cl28-memory-review/5/
+- One channel or two: from no difference in CS2 to a third lower 1% lows in Marvel Rivals. https://www.techspot.com/article/3066-single-stick-vs-dual-channel-ram/ and https://www.noobfeed.com/hardware/single-dual-ddr5-gaming-performance
+- Resizable BAR: 1 to 4% on average, around 20% at most, a few games slower. https://www.techspot.com/review/2234-nvidia-resizable-bar/ and https://techpowerup.com/review/nvidia-pci-express-resizable-bar-performance-test/27.html
+- Memory integrity: about 5% on average, 2% at 4K. https://www.tomshardware.com/news/windows-vbs-harms-performance-rtx-4090
+- Vanguard can require Memory integrity, IOMMU, TPM 2.0 and Secure Boot. https://support.riotgames.com/en-us/riot/performance/vanguard-security-requirements
+- No independent test of paid tuning services, network throttling edits or bcdedit timers showed a steady gain.

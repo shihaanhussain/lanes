@@ -1,22 +1,23 @@
-"""Downloads: save a video or its sound from a link, with yt-dlp (Unlicense, github.com/yt-dlp/yt-dlp).
+"""Downloads: any file from a link (filedl), or a video or its sound with yt-dlp (Unlicense, github.com/yt-dlp/yt-dlp).
 
-yt-dlp runs in its own process per download (worker_main), at most three at once, and only ever writes to the folder the user
-chose. It is given no browser cookies, no sign-in and no way to run other commands. Copy-protected video isn't
-supported. A download is built in a hidden folder beside its destination and moved out when it is whole.
+Each download has its own process (worker_main), at most three at once, and only ever writes to the folder the user
+chose. yt-dlp is given no browser cookies, no sign-in and no way to run other commands. Copy-protected video isn't
+supported. A download is built in a hidden folder beside its destination and moved out when it is whole. The list and
+the part files stay when Lanes closes, so downloads carry on the next time it opens.
 
 ffmpeg (joining the best picture and sound, making MP3) and Deno or Node (some YouTube videos) are used when the PC
 has them; without them the simpler choices still work."""
-import json, os, re, shutil, subprocess, sys, threading, time, uuid
+import json, mimetypes, os, re, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import store
+import dltools, filedl, store
 
 NOWIN = 0x08000000
 KEEP = 40
 LIST_MAX = 50
 QUALITY = {"best": 0, "2160": 2160, "1440": 1440, "1080": 1080, "720": 720, "480": 480}
-KINDS = {*QUALITY, "sound"}
+KINDS = {*QUALITY, "sound", "file"}  # file: whatever the link itself is
 VIDEO = ("mp4", "mkv", "webm")
 SOUND = ("mp3-320", "mp3-192", "mp3-128", "m4a", "opus", "flac", "wav")
 SUBS = re.compile(r"[A-Za-z0-9-]{1,24}")  # a subtitle language, like en or pt-BR
@@ -25,13 +26,21 @@ AS_IS = "original"  # as the site has it: all there is without ffmpeg, and alway
 
 def formats(kind, ffmpeg):
     """The file formats on offer for a kind; the first is the usual one."""
-    if not ffmpeg:
+    if not ffmpeg or kind == "file":
         return (AS_IS,)
     return (*SOUND, AS_IS) if kind == "sound" else VIDEO
-JOBS = []  # newest last: {id, url, title, kind, folder, state, pct, speed, eta, size, file, error, t}
-_LOCK, _NAME = threading.Lock(), threading.Lock()
+
+
+JOBS = []  # newest last: {id, url, title, kind, fmt, subs, tags, auto, at, folder, state, pct, speed, eta, size, resume, file, error, t}
+STATES = ("waiting", "running", "paused", "done", "failed", "cancelled")
+LIVE = ("waiting", "running", "paused")
+_LOCK, _NAME, _SAVE = threading.RLock(), threading.Lock(), threading.Lock()
 AT_ONCE = 3
-_RUN = {"procs": {}, "threads": set()}  # job id: its yt-dlp process
+LIMITS = (0, 1, 2, 5, 10, 20, 50)  # MB a second, 0 for none
+GAME = ("slow", "pause", "off")  # while a game is on: at most 1 MB a second, stopped, or no change
+_RUN = {"procs": {}, "threads": {}, "sent": {}, "share": 0, "manager": None, "closing": False, "loaded": False}
+_WAKE = threading.Event()
+_TOOLS = {"t": -99.0, "v": None}
 busy = [lambda: False]  # set by lanes_app: a game is on
 
 
@@ -65,39 +74,55 @@ def set_folder(path):
 
 
 def tools():
-    """{"ffmpeg": path or None, "js": {"deno"|"node": path}}: what this PC has."""
-    js = {n: p for n in ("deno", "node") if (p := shutil.which(n))}
-    ff = shutil.which("ffmpeg")
-    return {"ffmpeg": ff if ff and shutil.which("ffprobe") else None, "js": js}
+    """{"ffmpeg": path or None, "js": {"deno"|"node": path}, "blocked": ffmpeg is there but Windows won't run it}."""
+    if time.monotonic() - _TOOLS["t"] > 5:
+        ff = dltools.find("ffmpeg")
+        ok = bool(ff and dltools.find("ffprobe") and dltools.runs(ff))
+        js = {n: p for n in ("deno", "node") if (p := dltools.find(n) if n == "deno" else shutil.which(n))}
+        _TOOLS.update(t=time.monotonic(), v={"ffmpeg": ff if ok else None, "js": js, "blocked": bool(ff) and not dltools.runs(ff)})
+    return _TOOLS["v"]
+
+
+def prefs():
+    n, g = store.get("dl_limit"), store.get("dl_game")
+    return {"limit": n if n in LIMITS else 0, "game": g if g in GAME else "slow"}
+
+
+def set_prefs(limit, game):
+    if limit not in LIMITS or game not in GAME:
+        return False
+    store.put("dl_limit", limit)
+    store.put("dl_game", game)
+    _WAKE.set()
+    return True
 
 
 def version():
-    try:
-        from importlib.metadata import version as v
-        return v("yt-dlp")
-    except Exception:
-        return ""
+    return dltools.newer()[0] or dltools.bundled()
 
 
-# ---------- the yt-dlp process ----------
+# ---------- a download's own process ----------
 def plain_error(msg):
     """yt-dlp's message in plain words."""
     m = re.sub(r"\x1b\[[0-9;]*m", "", str(msg)).strip()
     m = re.sub(r"^(ERROR:\s*)?(\[[^\]]+\]\s*)?([\w-]{6,20}:\s+)?", "", m)
     low = m.lower()
     for words, say in (
+            (("certificate",), "The site's security certificate isn't valid, so Lanes didn't download from it."),
+            (("cannot find the path", "device is not ready", "no such file"), "The folder it saves to isn't there. Reconnect the drive or pick another folder."),
             (("subtitles",), "The subtitles couldn't be fetched. Try without them."),
             (("unsupported url",), "That site or page isn't supported."),
             (("drm",), "That video is copy-protected, so it can't be saved."),
-            (("confirm you're not a bot", "confirm you’re not a bot", "login required", "sign in", "log in", "cookies", "members-only"),
+            (("confirm you're not a bot", "confirm you’re not a bot", "http error 401", "login required", "sign in", "log in", "cookies", "members-only"),
              "The site wants a sign-in for that one. Lanes doesn't use your logins."),
             (("private video", "video is private"), "That video is private."),
             (("not available in your country", "geo restrict", "geo-restrict"), "The site blocks that video in your country."),
-            (("video unavailable", "has been removed", "http error 404", "http error 410"), "That video isn't there any more."),
+            (("video unavailable", "has been removed", "http error 404", "http error 410"), "That isn't there any more."),
             (("requested format is not available",), "The site doesn't offer that quality or format. Pick another."),
             (("getaddrinfo", "timed out", "unable to connect", "connection", "resolve host"), "Couldn't reach the site. Check your connection."),
             (("no space left", "errno 28"), "The drive is full."),
-            (("http error 403", "http error 429"), "The site refused the download. Try again later.")):
+            (("http error 403", "http error 429"), "The site refused the download. Try again later."),
+            (("http error 5",), "The site has a problem right now. Try again later.")):
         if any(w in low for w in words):
             return say
     m = re.split(r";? (please report|confirm you are on|see  ?http)", m, maxsplit=1, flags=re.I)[0].strip()
@@ -146,7 +171,27 @@ def _say(**k):
     print(json.dumps(k), flush=True)
 
 
+def _sniff(url):
+    """What the link itself is, or None when it can't be told and yt-dlp should look."""
+    try:
+        f = filedl.sniff(url)
+    except UnicodeError:
+        return None
+    except ValueError:  # sent on to an address Lanes doesn't download from
+        raise
+    except Exception:
+        return None
+    if f["page"]:
+        return None
+    kind = f["type"] if f["type"].startswith(("video/", "audio/")) else mimetypes.guess_type(f["name"])[0] or ""
+    return {**f, "media": kind.startswith(("video/", "audio/"))}
+
+
 def _probe(job):
+    f = _sniff(job["url"])
+    if f:
+        return _say(ok=True, list=False, file=True, media=f["media"], title=f["name"], size=f["total"], resume=bool(f["ranges"] and f["same"]),
+                    by="", secs=None, site=(urlsplit(f["url"]).hostname or "")[:60], heights=[], subs=[])
     import yt_dlp
     o = options({**job, "work": "."}, lambda d: None)
     o.update(extract_flat="in_playlist", playlistend=LIST_MAX, skip_download=True, noplaylist=job.get("one", True))
@@ -169,15 +214,23 @@ def _probe(job):
          secs=i.get("duration"), site=(i.get("extractor_key") or "")[:40], heights=heights[:12])
 
 
-def _download(job):
+def _download(job, pace):
+    if job["kind"] == "file" or (job.get("auto") and (f := _sniff(job["url"])) and not (f["media"] and job["kind"] == "sound")):
+        part, name = filedl.run(job["url"], job["work"], _say, pace)
+        return _say(done=True, title=name, file=part, name=name)
     import yt_dlp
-    last = [0.0]
+    last, had = [0.0], [None]
 
     def tell(d):
+        got = d.get("downloaded_bytes") or 0
+        if d.get("status") == "downloading":  # the speed limit: wait here, between two blocks
+            if had[0] is not None and got > had[0]:
+                pace.take(min(got - had[0], 8 << 20))
+            had[0] = got
         if d.get("status") != "downloading" or time.monotonic() - last[0] < 0.4:
             return
         last[0] = time.monotonic()
-        total, got = d.get("total_bytes") or d.get("total_bytes_estimate") or 0, d.get("downloaded_bytes") or 0
+        total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
         if total and total > shutil.disk_usage(job["work"]).free + got:
             raise yt_dlp.utils.DownloadError("No space left on the drive")
         _say(pct=round(min(99.0, got / total * 100), 1) if total else None, speed=d.get("speed"), eta=d.get("eta"), size=total or got)
@@ -190,17 +243,28 @@ def _download(job):
 
 
 def worker_main():
-    """The yt-dlp process: one job as JSON on its input, progress as JSON lines on its output."""
+    """A download's process: one job as JSON on its input, then speed limits; progress as JSON lines on its output."""
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
     job = json.loads(sys.stdin.readline())
+    pace = filedl.Pace(job.get("limit") or 0)
 
-    def leave():  # Lanes closed or cancelled: its end of the pipe is gone
-        sys.stdin.read()
-        os._exit(1)
-    threading.Thread(target=leave, daemon=True).start()
+    def listen():
+        for line in sys.stdin:
+            pace.set(json.loads(line)["limit"])
+        os._exit(1)  # Lanes closed or cancelled: its end of the pipe is gone
+    threading.Thread(target=listen, daemon=True).start()
+    if job.get("lib"):  # a newer yt-dlp than the one inside Lanes
+        sys.path.insert(0, job["lib"])
     try:
-        (_probe if job["do"] == "probe" else _download)(job)
+        if job["do"] == "trial":
+            import compileall, yt_dlp, yt_dlp.version
+            compileall.compile_dir(job["lib"], quiet=2)
+            _say(ok=os.path.realpath(yt_dlp.__file__).startswith(os.path.realpath(job["lib"])), version=yt_dlp.version.__version__)
+        elif job["do"] == "probe":
+            _probe(job)
+        else:
+            _download(job, pace)
     except Exception as e:
         _say(ok=False, error=plain_error(e))
     sys.stdout.flush()
@@ -232,14 +296,10 @@ def _end(p):
             pass
 
 
-def probe(url):
-    """What is behind a link: a video {title, by, secs, heights} or a list {title, items}. {"error"} if nothing."""
-    try:
-        u = check_url(url)
-    except ValueError as e:
-        return {"error": str(e)}
-    p, out = _start({"do": "probe", "url": u, "tools": tools(), "kind": "best"}), {}
-    t = threading.Timer(75, _end, [p])
+def _ask(job, limit):
+    """One short question to a worker: its last answer, or {}."""
+    p, out = _start(job), {}
+    t = threading.Timer(limit, _end, [p])
     t.start()
     try:
         for line in p.stdout:
@@ -251,13 +311,82 @@ def probe(url):
         t.cancel()
         p.wait()
         p.stdin.close()
+    return out
+
+
+def trial(lib):
+    """The version of the yt-dlp in this folder if it works here, else ""."""
+    out = _ask({"do": "trial", "lib": lib}, 240)
+    v = str(out.get("version") or "")
+    return ".".join(str(int(x)) for x in v.split(".")) if out.get("ok") and re.fullmatch(r"\d+(\.\d+)+", v) else ""
+
+
+def probe(url):
+    """What is behind a link: a file {file, title, size}, a video {title, by, secs, heights} or a list {title, items}.
+    {"error"} if nothing."""
+    try:
+        u = check_url(url)
+    except ValueError as e:
+        return {"error": str(e)}
+    out = _ask({"do": "probe", "url": u, "tools": tools(), "kind": "best", "lib": dltools.newer()[1]}, 90)
     if not out.get("ok"):
         return {"error": out.get("error") or "The site took too long to answer. Try again."}
     return {**out, "url": u}
 
 
-def add(url, kind="best", title="", fmt="", subs="", tags=True):
-    """Queue one download. "" when added, else why not. fmt: one of formats(kind), or "" for the usual one."""
+KEPT = ("id", "url", "title", "kind", "fmt", "subs", "tags", "auto", "at", "folder", "state", "pct", "size", "resume", "file", "error", "t")
+
+
+def _save():
+    with _SAVE:  # one at a time, so an older list never lands on top of a newer one
+        with _LOCK:
+            rows = [{k: j[k] for k in KEPT} for j in JOBS]
+        store.put("dl_jobs", rows)
+
+
+def _load():
+    """The list from last time, once. What was running carries on."""
+    with _LOCK:
+        if _RUN["loaded"]:
+            return
+        _RUN["loaded"] = True
+        for r in store.get("dl_jobs") or []:
+            try:
+                assert re.fullmatch(r"[0-9a-f]{12}", r["id"]) and r["state"] in STATES and r["kind"] in KINDS and os.path.isabs(r["folder"])
+                assert r["fmt"] in (*VIDEO, *SOUND, AS_IS) and (not r["subs"] or SUBS.fullmatch(r["subs"])) and check_url(r["url"])
+                JOBS.append({**{k: r[k] for k in KEPT}, "at": float(r["at"]), "state": "waiting" if r["state"] == "running" else r["state"], "speed": None, "eta": None})
+            except (AssertionError, KeyError, TypeError, ValueError, AttributeError):
+                pass
+
+
+def _work(job):
+    return os.path.join(job["folder"], f".lanes-{job['id']}")  # on the same drive, so finishing is only a rename
+
+
+def _clear(job):
+    shutil.rmtree(_work(job), ignore_errors=True)  # only this job's own part files
+
+
+def _manage():
+    """See that the manager runs while anything is left to do. Call with _LOCK held."""
+    if not _RUN["manager"] and not _RUN["closing"] and any(j["state"] == "waiting" for j in JOBS):
+        _RUN["manager"] = threading.Thread(target=_loop, daemon=True, name="downloads")
+        _RUN["manager"].start()
+    _WAKE.set()
+
+
+def start():
+    """Lanes has opened: carry on with what was left."""
+    _load()
+    with _LOCK:
+        _RUN["closing"] = False
+        _manage()
+
+
+def add(url, kind="best", title="", fmt="", subs="", tags=True, at=0, auto=False):
+    """Queue one download. "" when added, else why not. fmt: one of formats(kind), or "" for the usual one.
+    at: when to start, in seconds since 1970, 0 for now. auto: if the link is a plain file, save that file."""
+    _load()
     try:
         u = check_url(url)
     except ValueError as e:
@@ -270,37 +399,94 @@ def add(url, kind="best", title="", fmt="", subs="", tags=True):
         return "That format needs ffmpeg on this PC." if fmt in VIDEO + SOUND and offered == (AS_IS,) else "Pick a format."
     if subs and not SUBS.fullmatch(str(subs)):
         return "Pick a subtitle language."
+    if at and not time.time() - 60 < at < time.time() + 8 * 86400:
+        return "Pick a time within the next week."
     with _LOCK:
-        if any(j["url"] == u and j["kind"] == kind and j["fmt"] == fmt and j["state"] in ("waiting", "running") for j in JOBS):
+        if any(j["url"] == u and j["kind"] == kind and j["fmt"] == fmt and j["state"] in LIVE for j in JOBS):
             return "It's already in the list."
-        JOBS.append({"id": uuid.uuid4().hex[:12], "url": u, "title": str(title or u)[:200], "kind": kind, "fmt": fmt, "subs": str(subs or ""), "tags": bool(tags), "folder": folder(),
-                     "state": "waiting", "pct": None, "speed": None, "eta": None, "size": 0, "file": None, "error": None, "t": time.time()})
-        done = [j for j in JOBS if j["state"] not in ("waiting", "running")]
-        for j in done[:max(0, len(done) - KEEP)]:
+        JOBS.append({"id": uuid.uuid4().hex[:12], "url": u, "title": str(title or u)[:200], "kind": kind, "fmt": fmt, "subs": str(subs or ""), "tags": bool(tags),
+                     "auto": bool(auto), "at": float(at or 0), "folder": folder(), "state": "waiting", "pct": None, "speed": None, "eta": None, "size": 0,
+                     "resume": True, "file": None, "error": None, "t": time.time()})
+        old = [j for j in JOBS if j["state"] not in LIVE]
+        for j in old[:max(0, len(old) - KEEP)]:
             JOBS.remove(j)
-        if len(_RUN["threads"]) < AT_ONCE:
-            t = threading.Thread(target=_loop, daemon=True, name="downloads")
-            _RUN["threads"].add(t)
-            t.start()
+            _clear(j)
+        _manage()
+    _save()
     return ""
 
 
 def _loop():
     while True:
-        with _LOCK:
-            job = next((j for j in JOBS if j["state"] == "waiting"), None)
-            if not job:
-                _RUN["threads"].discard(threading.current_thread())
-                return
-            if not busy[0]():
-                job["state"] = "running"
-        if job["state"] != "running":  # a game is on: wait for it to end
-            time.sleep(2)
-            continue
+        _WAKE.wait(1.5)
+        _WAKE.clear()
         try:
-            _one(job)
-        except Exception as e:
-            job.update(state="failed", error=plain_error(e))
+            _round()
+        except Exception:  # a hiccup in one round: the next one tries again
+            pass
+        with _LOCK:
+            if _RUN["closing"] or not (_RUN["threads"] or any(j["state"] in ("waiting", "running") for j in JOBS)):
+                _RUN["manager"] = None
+                return
+
+
+def _round():
+    """Stop or slow downloads for a game, start the ones that are due, and share out the speed limit."""
+    game, want, halt = bool(busy[0]()), prefs(), []
+    with _LOCK:
+        if _RUN["closing"]:
+            return
+        if game and want["game"] == "pause":
+            for j in JOBS:
+                if j["state"] == "running":
+                    j["state"] = "waiting"
+                    halt.append(_RUN["procs"].get(j["id"]))
+        new = []
+        if not game or want["game"] == "off":
+            due = [j for j in JOBS if j["state"] == "waiting" and j["at"] <= time.time() and j["id"] not in _RUN["threads"]]
+            new = due[:max(0, AT_ONCE - len(_RUN["threads"]))]
+        rate = want["limit"] * 1_000_000
+        if game and want["game"] == "slow":
+            rate = min(rate or 1_000_000, 1_000_000)
+        _RUN["share"] = share = rate // max(1, len(_RUN["threads"]) + len(new))
+        for j in new:
+            j.update(state="running", error=None, speed=None, eta=None)
+            _RUN["threads"][j["id"]] = t = threading.Thread(target=_guard, args=(j,), daemon=True)
+            t.start()
+        for i, p in _RUN["procs"].items():
+            if _RUN["sent"].get(i) != share:
+                _RUN["sent"][i] = share
+                try:
+                    p.stdin.write(json.dumps({"limit": share}) + "\n")
+                    p.stdin.flush()
+                except (OSError, ValueError):  # it has just ended
+                    pass
+    for p in halt:
+        if p:
+            _end(p)
+    if new or halt:
+        _save()
+
+
+def _guard(job):
+    try:
+        _one(job)
+    except Exception as e:
+        with _LOCK:
+            if job["state"] == "running":
+                job.update(state="failed", error=plain_error(e))
+    finally:
+        with _LOCK:
+            _RUN["threads"].pop(job["id"], None)
+            if job["state"] in ("done", "cancelled"):
+                _clear(job)
+            elif job["state"] == "failed":
+                try:
+                    os.rmdir(_work(job))  # only when nothing came down; else it is kept to carry on from
+                except OSError:
+                    pass
+        _save()
+        _WAKE.set()
 
 
 def _free_name(dest):
@@ -313,18 +499,21 @@ def _free_name(dest):
 
 
 def _one(job):
-    work = os.path.join(job["folder"], f".lanes-{job['id']}")  # on the same drive, so finishing is only a rename
-    for old in Path(job["folder"]).glob(".lanes-*"):  # part files left by a crash or a power cut
-        if re.fullmatch(r"\.lanes-[0-9a-f]{12}", old.name) and time.time() - old.stat().st_mtime > 86400:
+    work = _work(job)
+    with _LOCK:
+        known = {f".lanes-{j['id']}" for j in JOBS}
+    for old in Path(job["folder"]).glob(".lanes-*"):  # part files of a download no longer on the list
+        if re.fullmatch(r"\.lanes-[0-9a-f]{12}", old.name) and old.name not in known and time.time() - old.stat().st_mtime > 86400:
             shutil.rmtree(old, ignore_errors=True)
-    os.makedirs(work)
+    if not os.path.isdir(work):
+        os.mkdir(work)
+    import ctypes
+    ctypes.windll.kernel32.SetFileAttributesW(work, 0x2)
+    p = _start({"do": "get", **{k: job[k] for k in ("url", "kind", "fmt", "subs", "tags", "auto")}, "work": work, "tools": tools(), "limit": _RUN["share"], "lib": dltools.newer()[1]})
     try:
-        import ctypes
-        ctypes.windll.kernel32.SetFileAttributesW(work, 0x2)
-        p = _start({"do": "get", "url": job["url"], "kind": job["kind"], "fmt": job["fmt"], "subs": job["subs"], "tags": job["tags"], "work": work, "tools": tools()})
         with _LOCK:
             _RUN["procs"][job["id"]] = p
-            gone = job["state"] != "running"  # cancelled in the moment before it started
+            gone = job["state"] != "running"  # paused or cancelled in the moment before it started
         if gone:
             _end(p)
         end = {}
@@ -335,67 +524,115 @@ def _one(job):
                 continue
             if "pct" in m:
                 job.update({k: m[k] for k in ("pct", "speed", "eta", "size")})
+            elif "resume" in m:
+                job.update(title=str(m["title"])[:200], resume=bool(m["resume"]), kind="file", fmt=AS_IS)  # only a plain file says this
             else:
                 end = m
         p.wait()
-        p.stdin.close()
-        if job["state"] == "cancelled":
-            return
-        src = end.get("file")
-        if end.get("done") and src and os.path.isfile(src) and os.path.dirname(os.path.realpath(src)) == os.path.realpath(work):
-            with _NAME:  # two downloads finishing together mustn't pick the same name
-                dest = _free_name(os.path.join(job["folder"], os.path.basename(src)))
-                os.rename(src, dest)
-            job.update(state="done", pct=100, file=str(dest), size=os.path.getsize(dest), title=end.get("title") or job["title"])
-        else:
-            job.update(state="failed", error=end.get("error") or "The download stopped before it was finished.")
     finally:
         with _LOCK:
             _RUN["procs"].pop(job["id"], None)
-        shutil.rmtree(work, ignore_errors=True)  # only this job's own part files
+            _RUN["sent"].pop(job["id"], None)
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+    with _LOCK:
+        if job["state"] != "running":  # paused, cancelled, or Lanes is closing
+            return
+    src = end.get("file")
+    if end.get("done") and src and os.path.isfile(src) and os.path.dirname(os.path.realpath(src)) == os.path.realpath(work):
+        name = os.path.basename(src)
+        if end.get("name"):
+            name = filedl.clean(end["name"])
+            try:  # Windows' own mark for a file from the internet, so it is checked before it is opened
+                Path(src + ":Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n", encoding="ascii")
+            except OSError:  # the drive's format can't keep it
+                pass
+        with _NAME:  # two downloads finishing together mustn't pick the same name
+            dest = _free_name(os.path.join(job["folder"], name))
+            os.rename(src, dest)
+        with _LOCK:
+            job.update(state="done", pct=100, file=str(dest), size=os.path.getsize(dest), title=end.get("title") or job["title"])
+    else:
+        with _LOCK:
+            job.update(state="failed", error=end.get("error") or "The download stopped before it was finished.")
+
+
+def _leave(job_id, state, frm):
+    """Move a job out of the queue. False when it isn't in one of the states in frm."""
+    with _LOCK:
+        j = next((x for x in JOBS if x["id"] == job_id), None)
+        if not j or j["state"] not in frm:
+            return False
+        j.update(state=state, speed=None, eta=None)
+        p, going = _RUN["procs"].get(job_id), job_id in _RUN["threads"]
+        if state == "cancelled" and not going:
+            _clear(j)
+    if p:
+        _end(p)
+    _save()
+    return True
+
+
+def pause(job_id):
+    return _leave(job_id, "paused", ("waiting", "running"))
 
 
 def cancel(job_id):
+    return _leave(job_id, "cancelled", LIVE)
+
+
+def resume(job_id):
+    """Carry on with a paused or failed download, start a cancelled one again, or start a later one now."""
     with _LOCK:
         j = next((x for x in JOBS if x["id"] == job_id), None)
-        if not j or j["state"] not in ("waiting", "running"):
+        if not j or j["state"] not in ("paused", "failed", "cancelled", "waiting"):
             return False
-        j["state"] = "cancelled"
-        p = _RUN["procs"].get(job_id)
-    if p:
-        _end(p)
+        j.update(state="waiting", at=0.0, error=None)
+        _manage()
+    _save()
     return True
 
 
 def forget(job_id):
     """Take a finished entry off the list. The file stays."""
     with _LOCK:
-        JOBS[:] = [j for j in JOBS if j["id"] != job_id or j["state"] in ("waiting", "running")]
+        for j in [j for j in JOBS if j["id"] == job_id and j["state"] not in LIVE]:
+            JOBS.remove(j)
+            if j["state"] != "done":
+                _clear(j)
+    _save()
 
 
 def stop():
-    """Lanes is closing: end the download and clear its part files."""
+    """Lanes is closing: end the downloads. Their part files stay, and they carry on next time."""
     with _LOCK:
+        _RUN["closing"] = True
         for j in JOBS:
-            if j["state"] in ("waiting", "running"):
-                j["state"] = "cancelled"
-        procs, threads = list(_RUN["procs"].values()), list(_RUN["threads"])
+            if j["state"] == "running":
+                j["state"] = "waiting"
+        procs, threads = list(_RUN["procs"].values()), list(_RUN["threads"].values())
     for p in procs:
         _end(p)
     end = time.monotonic() + 4
     for t in threads:
         t.join(max(0, end - time.monotonic()))
+    if _RUN["loaded"]:
+        _save()
 
 
 def state():
-    have = tools()
+    _load()
+    have, want = tools(), prefs()
     with _LOCK:
         jobs = [dict(j) for j in reversed(JOBS)]
     for j in jobs:
         j["gone"] = j["state"] == "done" and not os.path.exists(j["file"] or "")
-    return {"jobs": jobs, "folder": folder(), "ffmpeg": bool(have["ffmpeg"]), "js": bool(have["js"]), "version": version(),
-            "formats": {"video": formats("best", have["ffmpeg"]), "sound": formats("sound", have["ffmpeg"])},
-            "held": any(j["state"] == "waiting" for j in jobs) and bool(busy[0]())}
+    game = any(j["state"] in ("waiting", "running") for j in jobs) and want["game"] != "off" and bool(busy[0]())
+    return {"jobs": jobs, "folder": folder(), "ffmpeg": bool(have["ffmpeg"]), "blocked": bool(have.get("blocked")), "js": bool(have["js"]), "version": version(),
+            "formats": {"video": formats("best", have["ffmpeg"]), "sound": formats("sound", have["ffmpeg"]), "file": (AS_IS,)},
+            "held": game, "limits": LIMITS, **want, "helper": dict(dltools.STATE)}
 
 
 def reveal(job_id):

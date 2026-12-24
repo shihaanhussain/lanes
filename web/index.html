@@ -420,13 +420,14 @@
     </div></div>
 
     <div class="view" id="v-downloads"><div class="stack">
-      <div class="card"><div class="card-head"><h2>Save a video or its sound</h2><span class="sub" id="dl-ver"></span></div>
-        <div class="fd-box"><svg class="i"><use href="#download"/></svg><input id="dl-url" placeholder="Paste a link" spellcheck="false" autocomplete="off" aria-label="Link"><button class="btn sm" id="dl-look">Look up</button></div>
+      <div class="card"><div class="card-head"><h2>Download from a link</h2><span class="sub" id="dl-ver"></span><div class="spacer"></div><button class="btn sm ghost" id="dl-update" title="Updates yt-dlp, and ffmpeg and Deno if winget installed them">Check for updates</button></div>
+        <div class="fd-box"><svg class="i"><use href="#download"/></svg><input id="dl-url" placeholder="Paste a link to a file or a video, or several links at once" spellcheck="false" autocomplete="off" aria-label="Link"><button class="btn sm" id="dl-look">Look up</button></div>
         <div id="dl-got"></div>
         <div class="toolrow"><span class="muted small">Saves to</span><span class="small st-cur" id="dl-folder"></span><button class="btn sm ghost" id="dl-pick">Change…</button></div>
         <div class="muted small" id="dl-tools"></div>
-        <div class="muted small">For videos you made or have the right to save. Lanes doesn't use your logins and can't save copy-protected video.</div></div>
-      <div class="card" id="dl-card"><div class="card-head"><h2>Your downloads</h2></div><div id="dl-list"></div></div>
+        <div class="muted small">For files and videos you have the right to save. Lanes doesn't use your logins and can't save copy-protected video.</div></div>
+      <div class="card" id="dl-card"><div class="card-head"><h2>Your downloads</h2><div class="spacer"></div><button class="btn sm ghost" id="dl-all" hidden>Pause all</button></div>
+        <div class="toolrow dl-set"><label class="lbl">Speed limit<select class="field" id="dl-limit"></select></label><label class="lbl">While a game is on<select class="field" id="dl-game"><option value="slow">Slow to 1 MB/s, start no new ones</option><option value="pause">Stop until it ends</option><option value="off">Carry on as usual</option></select></label></div><div id="dl-list"></div></div>
     </div></div>
 
     <div class="view" id="v-pc"><div class="stack">
@@ -437,6 +438,9 @@
         <button id="dx-scan" class="btn sm">Run detailed DxDiag scan</button>
         <div id="dx-results" aria-live="polite"></div>
       </div>
+      <div class="card" id="tune-card"><div class="card-head"><h2>Performance check</h2><span class="sub" id="tn-sub"></span><div class="spacer"></div>
+        <button class="btn sm ghost" id="tn-measure" data-tip="Compare your frame rate before and after">Measure frame rate</button><button class="btn sm" id="tn-again">Check again</button></div>
+        <div id="tn-body"><div class="muted small">Checking…</div></div></div>
       <div class="card" id="maker-card">
         <div class="card-head"><h2>Maker apps</h2><span class="sub" id="maker-sub"></span></div>
         <div id="maker-body">Checking installed apps…</div>
@@ -901,5 +905,6 @@
 <script src="controls_v2.js"></script>
 <script src="find.js"></script>
 <script src="winapps.js"></script>
+<script src="tune.js"></script>
 </body>
 </html>

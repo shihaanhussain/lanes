@@ -2,6 +2,21 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.54.0
+
+- `tune.py`, the Performance check in the PC tab: reads the hardware and Windows, ranks what is worth fixing, changes only four groups of this user's own settings (with Undo) and explains BIOS steps. Never offered: turning off Memory integrity, Defender or Secure Boot, boot timers, services in bulk. Riot and FACEIT can require Memory integrity.
+- `winapps.py`: apps can now go for everyone on the PC, through the admin helper (`store_remove`), and makers' trials and offers are listed.
+- 24 December 2026, desktop: the check read this PC in about 2 seconds and found its memory at 2133 of 3200 MT/s and Resizable BAR off. The BIOS changes are the owner's to make.
+- Not tested for real: removing an app for everyone (the admin helper is off here), a laptop, AMD or Intel graphics (Resizable BAR and the card's lanes are read on NVIDIA only), a PC with makers' trials on it.
+
+# Lanes 1.53.0
+
+- Downloads: ordinary files (`filedl.py`), up to 4 connections in pieces of 8 MB, resumed only when the site confirms it is the same file. The list is kept in `lanes.db` (`dl_jobs`) and part files in hidden `.lanes-<id>` folders beside the destination, so downloads carry on after Lanes closes. Prompted by Gopeed (GPL-3.0) and FluxDown (AGPL-3.0), no code used.
+- One manager thread starts what is due and shares out the speed limit; each worker takes a new limit on its input. While a game is on: slow to 1 MB/s (the usual), stop, or no change.
+- `dltools.py`: ffmpeg and Deno through winget, yt-dlp from PyPI with its SHA-256 checked and a trial start before it is used. Only on a click.
+- 24 December 2026, desktop, for real: a file closed at 36% carried on and matched its size and played; 1 and 2 MB/s limits held; a video from archive.org paused and carried on; yt-dlp fetched from PyPI and used.
+- Not tested for real: installing ffmpeg or Deno with winget (this PC has ffmpeg), a real game, a start time overnight, a PC with Smart App Control on.
+
 # Lanes 1.52.0
 
 - Search tab (`finder.py`): names and text in the folders the user picks, one SQLite index (`search.db`) in Lanes' folder, read by a separate low-priority process that waits during games. Idea and query words from Kensaku (MIT); the code is Lanes' own.

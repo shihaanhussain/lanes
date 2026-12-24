@@ -50,8 +50,8 @@ check("sound as the site has it is taken out, not converted", o("sound", full, "
 x = fetch.options({"kind": "best", "tools": full, "work": "W", "fmt": "mkv", "subs": "en", "tags": True}, print)
 check("subtitles, tags and cover", x["subtitleslangs"] == ["en"] and [p["key"] for p in x["postprocessors"]] == ["FFmpegVideoRemuxer", "FFmpegEmbedSubtitle", "FFmpegMetadata", "FFmpegThumbnailsConvertor", "EmbedThumbnail"])
 check("none of them unless asked", not {"writesubtitles", "writethumbnail"} & set(o("best", full)))
-check("without ffmpeg nothing needs joining or converting", all("+" not in o(k, bare)["format"] and "postprocessors" not in o(k, bare) and "merge_output_format" not in o(k, bare) for k in fetch.KINDS))
-every = [o(k, t, f) for k in fetch.KINDS for t in (full, bare) for f in fetch.formats(k, t['ffmpeg'])]
+check("without ffmpeg nothing needs joining or converting", all("+" not in o(k, bare)["format"] and "postprocessors" not in o(k, bare) and "merge_output_format" not in o(k, bare) for k in fetch.KINDS - {"file"}))
+every = [o(k, t, f) for k in fetch.KINDS - {"file"} for t in (full, bare) for f in fetch.formats(k, t['ffmpeg'])]
 check("no logins, commands or loose certificates", not any(k in x for x in every for k in ("cookiefile", "cookiesfrombrowser", "username", "password", "usenetrc", "nocheckcertificate", "exec_cmd", "allow_unplayable_formats", "enable_file_urls")))
 check("files stay in the job's own folder", all(x["paths"] == {"home": "W"} and x["noplaylist"] and x["windowsfilenames"] for x in every))
 for msg, word in (("ERROR: [youtube] abc123XYZ_-: Private video. Sign in", "sign-in"), ("ERROR: Unsupported URL: https://x", "isn't supported"), ("This video is DRM protected", "copy-protected"),
@@ -97,7 +97,7 @@ check("a format this PC can't make is refused", "ffmpeg" in fetch.add(B + "z", "
 check("odd subtitle languages are refused", all(fetch.add(B + "z", "best", "", "", s) for s in (".*", "en,es", "all;", "a" * 40)))
 fetch.tools = keep
 check("the queue runs to its end", wait(idle, 40))
-check("finished files get free names", sorted(p.name for p in D.iterdir()) == ["clip (2).mp4", "clip.mp4"], list(D.iterdir()))
+check("finished files get free names", sorted(p.name for p in D.iterdir() if p.is_file()) == ["clip (2).mp4", "clip.mp4"], list(D.iterdir()))
 check("a crash and an error are told", job(B + "crash")["state"] == "failed" and job(B + "fail")["error"] == "No luck.")
 check("a file outside the job's folder is never moved", job(B + "outside")["state"] == "failed" and Path(os.environ["LANES_DB"]).exists())
 old = D / ".lanes-0123456789ab"; old.mkdir(); (old / "part").write_text("x"); os.utime(old, (1, 1))
@@ -109,7 +109,7 @@ check("old part files are cleared, other folders kept", not old.exists() and min
 import psutil
 pid = int(child.read_text())
 check("cancel works", fetch.cancel(job(B + "slow")["id"]) and wait(idle) and job(B + "slow")["state"] == "cancelled")
-check("cancel ends the helper it started and clears part files", wait(lambda: not psutil.pid_exists(pid)) and wait(lambda: len(list(D.glob(".lanes-*"))) == 1))
+check("cancel ends the helper it started and clears part files", wait(lambda: not psutil.pid_exists(pid)) and wait(lambda: not (D / f".lanes-{job(B + 'slow')['id']}").exists()))
 child.unlink()
 for n in ("slow1", "slow2", "slow3", "slow4"):
     fetch.add(B + n, "best")
@@ -121,8 +121,64 @@ check("each is cancelled on its own", wait(idle) and wait(lambda: not fetch._RUN
 fetch.busy[0] = lambda: True
 fetch.add(B + "held", "best"); time.sleep(0.6)
 check("a new download waits for the game to end", fetch.state()["held"] and job(B + "held")["state"] == "waiting")
-check("closing Lanes ends the queue", fetch.stop() is None and idle())
 fetch.busy[0] = lambda: False
+fetch.cancel(job(B + "held")["id"])
+fetch._WAKE.set(); wait(lambda: not fetch._RUN["manager"])
+
+
+def again():
+    """Lanes closes and opens again."""
+    fetch.stop()
+    fetch.JOBS.clear(); fetch._RUN.update(loaded=False)
+    fetch.start()
+
+
+sent = lambda: list(fetch._RUN["sent"].values())
+parts = lambda u: (D / f".lanes-{job(u)['id']}").exists()
+S1 = B + "slow-p"
+fetch.add(S1, "best"); wait(lambda: job(S1)["pct"] == 50)
+check("pause stops it and keeps what it has", fetch.pause(job(S1)["id"]) and wait(lambda: not fetch._RUN["threads"]) and job(S1)["state"] == "paused" and parts(S1) and job(S1)["pct"] == 50)
+again()
+check("a paused one stays paused after Lanes opens again", job(S1)["state"] == "paused" and parts(S1) and not fetch._RUN["threads"])
+check("resume carries on", fetch.resume(job(S1)["id"]) and wait(lambda: job(S1)["state"] == "running" and fetch._RUN["procs"]))
+again()
+check("a running one carries on after Lanes opens again", wait(lambda: job(S1)["state"] == "running") and parts(S1))
+check("the same link isn't added twice while one is live", "already" in fetch.add(S1, "best"))
+wait(lambda: fetch._RUN["procs"])
+check("limits are checked", fetch.set_prefs(5, "slow") and not fetch.set_prefs(3, "slow") and not fetch.set_prefs(5, "x"))
+check("the speed limit reaches it", wait(lambda: sent() == [5_000_000]), sent())
+fetch.add(S1 + "2", "best")
+check("two downloads share the limit", wait(lambda: sent() == [2_500_000] * 2), sent())
+fetch.busy[0] = lambda: True
+check("a game slows them", wait(lambda: sent() == [500_000] * 2) and fetch.state()["held"], sent())
+fetch.set_prefs(0, "pause")
+check("or stops them until it ends", wait(lambda: not fetch._RUN["threads"]) and job(S1)["state"] == "waiting" and parts(S1))
+fetch.busy[0] = lambda: False
+check("and then they carry on", wait(lambda: len(fetch._RUN["procs"]) == 2))
+fetch.set_prefs(0, "off"); fetch.busy[0] = lambda: True
+fetch.add(B + "in-game", "best")
+check("or a game changes nothing", wait(lambda: job(B + "in-game")["state"] == "done") and not fetch.state()["held"])
+fetch.busy[0] = lambda: False
+for u in (S1, S1 + "2"):
+    fetch.cancel(job(u)["id"])
+check("cancel clears the part files", wait(lambda: not fetch._RUN["threads"]) and not parts(S1) and not parts(S1 + "2"))
+fetch.add(S1 + "3", "best"); wait(lambda: job(S1 + "3")["pct"]); fetch.pause(job(S1 + "3")["id"]); wait(lambda: not fetch._RUN["threads"])
+check("so does cancelling a paused one", fetch.cancel(job(S1 + "3")["id"]) and not parts(S1 + "3"))
+fetch.add(B + "later", "best", at=time.time() + 3600); time.sleep(0.4)
+check("a later one waits for its time", job(B + "later")["state"] == "waiting" and "week" in fetch.add(B + "z", "best", at=time.time() + 9e6) and "week" in fetch.add(B + "z", "best", at=5))
+again()
+check("its time is kept", job(B + "later")["at"] > time.time() + 3000)
+check("start now works", fetch.resume(job(B + "later")["id"]) and wait(lambda: job(B + "later")["state"] == "done"))
+check("a failed one keeps its part files to carry on", parts(B + "fail") and fetch.resume(job(B + "fail")["id"]) and wait(lambda: job(B + "fail")["state"] == "failed"))
+x = job(B + "fail")["id"]; fetch.forget(x)
+check("removing it clears them", not (D / f".lanes-{x}").exists())
+rows = fetch.store.get("dl_jobs"); good = rows[0]
+fetch.stop()
+fetch.store.put("dl_jobs", [5, {}, None, {**good, "id": "../../x"}, {**good, "kind": "calc"}, {**good, "folder": "x"}, {**good, "url": "file:///c:/x"}, {**good, "fmt": "--exec"}, {**good, "state": "x"}, good])
+fetch.JOBS.clear(); fetch._RUN.update(loaded=False); fetch.start()
+check("a damaged list keeps only what is sound", [j["id"] for j in fetch.JOBS] == [good["id"]])
+fetch.stop(); fetch.store.put("dl_jobs", rows); fetch.JOBS.clear(); fetch._RUN.update(loaded=False); fetch.start()
+fetch.set_prefs(0, "slow")
 fetch.forget(job(B + "one")["id"])
 check("removing an entry keeps the file", (D / "clip.mp4").exists() and all(j["url"] != B + "one" for j in fetch.state()["jobs"]))
 
@@ -143,8 +199,23 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 fetch._start, fetch.check_url = real, lambda u: u
 L = f"http://127.0.0.1:{srv.server_port}/tone.wav"
 check("the bundled yt-dlp has a version", fetch.version())
-check("yt-dlp looks up a real file", fetch.probe(L).get("title") == "tone", fetch.probe(L))
+check("yt-dlp starts in its own process", fetch._ask({"do": "trial", "lib": ""}, 60).get("version"))
 fetch.tools = lambda: bare  # the same on every PC
+got = fetch.probe(L)
+check("a link to a sound file can be saved as it is or as sound", got.get("file") and got["media"] and got["size"] == os.path.getsize(WORK / "www" / "tone.wav"), got)
+fetch.add(L, "file")
+wait(idle, 40)
+f = next(j for j in fetch.state()["jobs"] if j["url"] == L and j["kind"] == "file")
+check("an ordinary file is saved", f["state"] == "done" and Path(f["file"]).read_bytes() == (WORK / "www" / "tone.wav").read_bytes(), f)
+try:
+    mark = Path(f["file"] + ":Zone.Identifier").read_text()
+except OSError:
+    mark = "ZoneId=3" if not os.path.splitdrive(f["file"])[0] else ""
+check("it carries Windows' mark for files from the internet", "ZoneId=3" in mark, mark)
+fetch.forget(f["id"])
+fetch.add(L + "?a", "best", auto=True)
+wait(idle, 40)
+check("in a list of links, a plain file is saved as it is", job(L + "?a")["state"] == "done" and job(L + "?a")["title"] == "tone.wav" and job(L + "?a")["kind"] == "file", job(L + "?a"))
 fetch.add(L, "sound")
 wait(idle, 40)
 check("yt-dlp saves it", job(L)["state"] == "done" and os.path.getsize(job(L)["file"]) == os.path.getsize(WORK / "www" / "tone.wav"), job(L))
