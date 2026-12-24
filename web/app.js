@@ -1040,7 +1040,7 @@ function renderInstalled() {
   const size = a => a.size ? `<span${a.how === "installer" ? ` data-tip="The size the app gave Windows when it installed"` : a.how === "partial" ? ` data-tip="At least this much: the folder was too big to measure fully"` : ` data-tip="Its folder, measured by Lanes"`}>${fmtB(a.size)}</span>` : a.folder && r.measuring ? `<span class="muted">measuring…</span>` : `<span class="muted" data-tip="The app didn't tell Windows its size or folder">—</span>`;
   body.innerHTML = (apps.length ? apps.map(a => `<div class="ia-row">${appIco(a)}<div class="st-n"><b>${esc(a.name)}</b><div class="muted small">${esc([a.publisher, a.version].filter(Boolean).join(" · "))}</div></div>
       <span class="st-s">${ymd(a.date)}</span><span class="st-s">${size(a)}</span>
-      <div class="acts">${a.riot ? `<span class="muted small" data-tip="Lanes never touches Riot's apps or files.">Left alone</span>` : `${a.folder && !a.store ? `<button class="btn sm ghost" data-ia-dir="${esc(a.id)}" data-tip="Open its folder">${icon("folder")}</button>` : ""}
+      <div class="acts">${a.riot ? `<span class="muted small" data-tip="Lanes never touches Riot's apps or files.">Left alone</span>` : `<button class="btn sm ghost" data-ia-rep="${esc(a.id)}">Report</button>${a.folder && !a.store ? `<button class="btn sm ghost" data-ia-dir="${esc(a.id)}" data-tip="Open its folder">${icon("folder")}</button>` : ""}
         ${a.can_uninstall ? `<button class="btn sm ghost" data-ia-un="${esc(a.id)}">Uninstall</button>` : `<span class="muted small" data-tip="${a.store ? "Windows needs this one" : "It has no uninstaller of its own. Windows Settings may still remove it."}">—</span>`}`}</div></div>`).join("")
     : `<div class="muted small">No app matches.</div>`)
     + `<div class="muted small pc-foot">${r.store_ok || r.store_loading ? "Some" : "Store apps couldn't be read this time. They and some"} Windows parts are listed in Windows Settings. <button class="link" id="ia-settings">Open Installed apps</button></div>`;
@@ -1841,6 +1841,8 @@ function wirePC() {
     if (e.target.closest("#ia-settings")) return call("apps_settings");
     const d = e.target.closest("[data-ia-dir]");
     if (d) { if (!(await call("app_folder", d.dataset.iaDir))) toast("That folder isn't there any more."); return; }
+    const rep = e.target.closest("[data-ia-rep]");
+    if (rep) return openReport(rep.dataset.iaRep, PC.ia.apps.find(x => x.id === rep.dataset.iaRep)?.name || "App");
     const u = e.target.closest("[data-ia-un]");
     if (!u) return;
     const a = PC.ia.apps.find(x => x.id === u.dataset.iaUn);
@@ -2851,6 +2853,7 @@ function searchItems() {
     ["Remove apps that came with Windows, or put them back", "PC", () => goTab("pc", "#wa-card")],
     ["Search inside my files, documents and screenshots", "Search", () => goTab("search")],
     ["Download a video or its sound from a link", "Downloads", () => goTab("downloads")],
+    ["App report: licence, signature, updates and what can drive an app", "PC", () => goTab("pc", "#ia-card")],
     ["Command line, let scripts and AI apps use Lanes", "Settings", () => goTab("settings", "#cli-card")],
     ["Tidy my Downloads folder, sort files into folders", "Downloads", () => goTab("downloads", "#td-card")],
     ["Old installers in Downloads", "Clean", () => goTab("clean", "#oi-card")],

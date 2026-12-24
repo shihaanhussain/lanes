@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli
+import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.57.0"
+VERSION = "1.58.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -957,6 +957,9 @@ class Api(controls.Controls):
             return installed.listing()
         except OSError as e:
             return {"apps": [], "error": str(e)}
+
+    def app_report(self, app_id):
+        return appreport.report(app_id)
 
     def app_uninstall(self, app_id):
         return installed.uninstall(str(app_id))
@@ -2707,6 +2710,16 @@ def selftest():
             fs, ds = finder.state(), API.dl_state()  # read-only: no indexing, no download
             check("search and downloads answer", isinstance(fs["roots"], list) and "items" in API.find("x")
                   and ds["jobs"] == [] and ds["version"] and "error" in API.dl_probe("file:///c:/x"), (fs, ds))
+            ar = API.app_report("HKLM64|no such app")
+            some = next((a for a in API.installed_apps()["apps"] if not a["riot"] and not a.get("store")), None)
+            full = appreport.report(some["id"]) if some else {"loading": []}
+            check("an app report opens, and an unknown app has none", ar.get("error") and ("commands" in full or not some), ar)
+            js("openReport('HKLM64|no such app','Test')")
+            end = time.time() + 10
+            while not js("!!document.querySelector('.ar-body p')") and time.time() < end:
+                time.sleep(0.1)
+            check("the report shows in the window", js("document.querySelector('.ar-body p')?.textContent||''") == ar.get("error"))
+            js("document.querySelector('.ar [data-x]')?.click()")
             cs = API.cli_state()  # read-only: nothing is switched on
             check("the command line is off until asked for", not cs["on"] and not cs["wanted"] and COMMANDS.run(["status"])["ok"]
                   and COMMANDS.run(["format"])["code"] == 2, cs)

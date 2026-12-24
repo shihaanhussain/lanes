@@ -24,6 +24,8 @@ HELP = """Lanes commands (Lanes has to be open)
   lanes tidy [folder]                what tidying Downloads would move; nothing moves
   lanes tidy [folder] --go           move them; Lanes asks you first
   lanes tidy --undo                  put the last tidy back; Lanes asks you first
+  lanes apps [words]                 the apps on this PC
+  lanes app <name>                   what one is, its licence, and what can drive it
   lanes ram                          free RAM that background apps aren't using
 
 Add --json for output that programs can read. While a game's mode is on, only status and mode off work.
@@ -206,7 +208,7 @@ class Serve:
     def run(self, argv):
         cmd, rest = argv[0].lower(), argv[1:]
         fn = {"status": self._status, "mode": self._mode, "find": self._find, "download": self._download, "downloads": self._downloads,
-              "tidy": self._tidy, "ram": self._ram}.get(cmd)
+              "tidy": self._tidy, "apps": self._apps, "app": self._app, "ram": self._ram}.get(cmd)
         if not fn:
             return {"ok": False, "code": 2, "text": f"There's no command “{argv[0][:40]}”. Try: lanes help"}
         try:
@@ -293,6 +295,24 @@ class Serve:
     def _ram(self, rest):
         import ramkeep
         return _usage("lanes ram") if rest else _yes(ramkeep.free())
+
+    def _apps(self, rest):
+        import appreport
+        apps = [{"name": a["name"], "version": a["version"], "publisher": a["publisher"]} for a in sorted(appreport.find(" ".join(rest)), key=lambda a: a["name"].casefold())]
+        return _yes("\n".join(f"{a['name']}  {a['version']}".strip() for a in apps) or "No app matches.", {"apps": apps})
+
+    def _app(self, rest):
+        import appreport
+        q = " ".join(rest).strip()
+        if not q:
+            return _usage("lanes app <name>")
+        hits = appreport.find(q)
+        if not hits:
+            return _no("No app matches. Try: lanes apps")
+        if len(hits) > 1:
+            return _no("Which one? " + ", ".join(a["name"] for a in hits[:12]) + ("…" if len(hits) > 12 else ""))
+        r = appreport.full(hits[0]["id"])
+        return _no(r["error"]) if r.get("error") else _yes(appreport.words(r), {k: v for k, v in r.items() if k not in ("id", "ico", "how")})
 
     def _tidy(self, rest):
         import tidy

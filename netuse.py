@@ -8,6 +8,7 @@ import base64, json, ntpath, os, subprocess, threading, time
 from cleaner import _never_name
 
 PERIODS = {"today": None, "7d": 7, "30d": 30}
+ALL = {}     # period -> every program's row, for the app report
 _CACHE = {}  # period -> (monotonic time, result)
 _LOCK = threading.Lock()
 
@@ -131,6 +132,7 @@ def usage(period="today", fresh=False):
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         return {"apps": [], "error": str(e) if isinstance(e, OSError) else "Windows didn't share its data-usage records.",
                 "period": period, "since": start}
+    ALL[period] = rows
     import hashlib, lanes
     for o in rows[:60]:
         if o["path"]:

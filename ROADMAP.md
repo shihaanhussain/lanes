@@ -121,7 +121,7 @@ above apply. Anything that talks to another device or program is off until the u
 - The same commands become the tools of AI control (1.64). Prompted by CLI-Anything (Apache-2.0): the idea only.
 - Where Smart App Control blocks the small `lanes` program, a script takes its place. `lanes status` takes about a second.
 
-## 1.58: App report
+## 1.58: App report (built 24 December 2026)
 
 - Pick any installed app, free or paid, and see: who makes it and whether it is signed, version, size and where its files
   are, what it starts with Windows, the RAM, processor and internet it uses, and whether an update is waiting.
@@ -131,7 +131,7 @@ above apply. Anything that talks to another device or program is off until the u
 - Also as `lanes apps` and `lanes app <name>`, so an AI app can see what it could use.
 - Read-only. No unpacking or reading of an app's code, nothing about getting round a licence, and Riot, Vanguard and
   other anti-cheat are left out. Results stay on this PC.
-- To check first: how many of this PC's apps winget knows a licence for.
+- winget knew the licence of 44 of the 45 apps checked on the desktop. Apps it doesn't know use their own licence file, or say "not known".
 
 ## 1.59: Files
 

@@ -5,7 +5,7 @@ async function loadCli() {
   $("#cli-body").innerHTML = (s.error ? `<div class="small bad">${esc(s.error)}</div>` : "") + (!s.on ? "" : `
     <div class="small">Open a new terminal and try one of these. An AI app that can run commands can use them too; tell it to start with <code>lanes help</code>.</div>
     <div class="cli-ex">lanes status\nlanes find invoice\nlanes mode gaming\nlanes tidy</div>
-    <div class="muted small">What <code>find</code> returns goes to whoever asked, so an AI app may send it to its own servers.${s.kind === "script" ? " Windows blocked Lanes' small lanes.exe, so a script is used. For links with & in them, use lanes download - and give the link as input." : ""}</div>
+    <div class="muted small">What <code>find</code> and <code>app</code> return goes to whoever asked, so an AI app may send it to its own servers.${s.kind === "script" ? " Windows blocked Lanes' small lanes.exe, so a script is used. For links with & in them, use lanes download - and give the link as input." : ""}</div>
     <details class="td-more"><summary>Recent commands</summary>${s.recent.map(r => `<div class="cli-row"><code>${esc(r.line)}</code><span class="muted">${r.ok ? "" : `${esc(r.said)} `}${ago(r.t)}</span></div>`).join("") || `<div class="muted small">None since Lanes opened.</div>`}</details>`);
 }
 $("#cli-on").onchange = async e => {

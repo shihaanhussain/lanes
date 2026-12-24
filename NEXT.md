@@ -2,6 +2,14 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.58.0
+
+- `appreport.py`: a report on one installed app, from Windows' own lists, file names, its licence file and winget. Only program headers are looked at. The base part answers at once; signature and scheduled tasks, winget, internet use and running programs follow in their own threads, and the page asks again until `loading` is empty.
+- winget's table is read by column position, not by its headings, so any Windows language should work. `winget show` sends that app's id to Microsoft's catalogue; the report says so. Measured on this PC: 44 of 45 apps winget knows had a licence.
+- When it isn't clear which program is the main one, or an app has no folder, the report says "not known". Riot, anti-cheat and driver software have no report.
+- Also `lanes apps` and `lanes app <name>`.
+- Not tested for real: a laptop, Windows in another language, a PC without winget (stand-in only).
+
 # Lanes 1.57.0
 
 - `cli.py`: the `lanes` command. The client is standard library only; the serving half (`Serve`) runs in the app. They talk over a named pipe whose access list holds only this user, closed to other PCs, and both sides prove they know `~/.lanes/cli.key` (HMAC, a new number each time). Off by default (store key `cli`).
