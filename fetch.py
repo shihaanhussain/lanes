@@ -11,7 +11,7 @@ import hashlib, json, mimetypes, os, re, shutil, subprocess, sys, threading, tim
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import dltools, filedl, store
+import dltools, filedl, store, reddit, siteview
 
 NOWIN = 0x08000000
 KEEP = 40
@@ -141,6 +141,8 @@ def options(job, tell):
          "retries": 5, "fragment_retries": 5, "windowsfilenames": True, "overwrites": False, "cachedir": False,
          "outtmpl": {"default": "%(title).150B [%(id).40B].%(ext)s"}, "js_runtimes": {n: {"path": p} for n, p in have["js"].items()},
          "paths": {"home": job["work"]}, "updatetime": False, "progress_hooks": [tell]}
+    if job.get("ref"):
+        o["http_headers"] = {"Referer": job["ref"]}
     if have["ffmpeg"]:
         o["ffmpeg_location"] = have["ffmpeg"]
     top, fmt = QUALITY.get(kind, 0), job.get("fmt") or AS_IS
@@ -240,7 +242,11 @@ def _download(job, pace):
             raise yt_dlp.utils.DownloadError("No space left on the drive")
         _say(pct=round(min(99.0, got / total * 100), 1) if total else None, speed=d.get("speed"), eta=d.get("eta"), size=total or got)
     with yt_dlp.YoutubeDL(options(job, tell)) as y:
-        i = y.extract_info(job["url"], download=True)
+        vid = reddit.video_id(job["url"]) or job.get("ref") and hashlib.sha1(job["url"].encode()).hexdigest()[:8]
+        if vid:  # the file server knows the video's address only, not its name
+            i = y.process_ie_result({**y.extract_info(job["url"], download=False, process=False), "id": vid, "title": job.get("title") or vid}, download=True)
+        else:
+            i = y.extract_info(job["url"], download=True)
     if i.get("_type") == "playlist":
         i = next((e for e in i.get("entries") or [] if e), {})
     files = [d.get("filepath") for d in i.get("requested_downloads") or [] if d.get("filepath")]
@@ -339,10 +345,44 @@ def probe(url):
         u = check_url(url)
     except ValueError as e:
         return {"error": str(e)}
+    title = ""
+    if reddit.ours(u):
+        try:
+            found = [(check_url(a), t) for a, t in reddit.find(u)]
+        except ValueError as e:
+            return {"error": str(e)}
+        if len(found) > 1:
+            return {"ok": True, "list": True, "title": found[0][1][:-2], "items": [{"url": a, "title": t, "secs": None} for a, t in found], "total": len(found), "url": u}
+        u, title = found[0]
     out = _ask({"do": "probe", "url": u, "tools": tools(), "kind": "best", "lib": dltools.newer()[1]}, 90)
     if not out.get("ok"):
         return {"error": out.get("error") or "The site took too long to answer. Try again."}
+    if title:
+        out.update(title=title, site="Reddit")
     return {**out, "url": u}
+
+
+def watch(url):
+    """Show a page until the user closes it, then what it played: {url, title, items: [{url, title, type}], total}, or {"error"}."""
+    try:
+        u = check_url(url)
+    except ValueError as e:
+        return {"error": str(e)}
+    if not opener_ready():
+        return {"error": "Open Lanes' window first."}
+    seen, items = siteview.opener[0](u), []
+    for x in siteview.pick(seen):
+        try:
+            items.append({**x, "url": check_url(x["url"]), "secs": None})
+        except ValueError:
+            pass
+    if not items:
+        return {"error": "Lanes saw no video on that page. Open it again, play the video for a few seconds, then close the window. Copy-protected video can't be saved."}
+    return {"ok": True, "list": True, "watched": True, "title": str(seen["title"] or "Video")[:200], "url": u, "ref": seen["url"], "items": items, "total": len(items)}
+
+
+def opener_ready():
+    return siteview.opener[0] is not None
 
 
 def page(url):
@@ -357,7 +397,7 @@ def page(url):
     return out if out["items"] else {"error": "That page doesn't link to any files Lanes can see. Pages that build their list with scripts show none."}
 
 
-KEPT = ("id", "url", "title", "kind", "fmt", "subs", "tags", "auto", "at", "folder", "state", "pct", "size", "resume", "file", "error", "t")
+KEPT = ("id", "url", "title", "kind", "fmt", "subs", "tags", "auto", "at", "folder", "state", "pct", "size", "resume", "file", "error", "t", "ref")
 
 
 def _save():
@@ -377,7 +417,7 @@ def _load():
             try:
                 assert re.fullmatch(r"[0-9a-f]{12}", r["id"]) and r["state"] in STATES and r["kind"] in KINDS and os.path.isabs(r["folder"])
                 assert r["fmt"] in (*VIDEO, *SOUND, AS_IS) and (not r["subs"] or SUBS.fullmatch(r["subs"])) and check_url(r["url"])
-                JOBS.append({**{k: r[k] for k in KEPT}, "at": float(r["at"]), "state": "waiting" if r["state"] == "running" else r["state"], "speed": None, "eta": None})
+                JOBS.append({**{k: r[k] for k in KEPT if k != "ref"}, "ref": check_url(r["ref"]) if r.get("ref") else "", "at": float(r["at"]), "state": "waiting" if r["state"] == "running" else r["state"], "speed": None, "eta": None})
             except (AssertionError, KeyError, TypeError, ValueError, AttributeError):
                 pass
 
@@ -406,12 +446,12 @@ def start():
         _manage()
 
 
-def add(url, kind="best", title="", fmt="", subs="", tags=True, at=0, auto=False):
+def add(url, kind="best", title="", fmt="", subs="", tags=True, at=0, auto=False, ref=""):
     """Queue one download. "" when added, else why not. fmt: one of formats(kind), or "" for the usual one.
     at: when to start, in seconds since 1970, 0 for now. auto: if the link is a plain file, save that file."""
     _load()
     try:
-        u = check_url(url)
+        u, ref = check_url(url), check_url(ref) if ref else ""  # ref: the page it was played on, which some sites ask for
     except ValueError as e:
         return str(e)
     if kind not in KINDS:
@@ -424,11 +464,18 @@ def add(url, kind="best", title="", fmt="", subs="", tags=True, at=0, auto=False
         return "Pick a subtitle language."
     if at and not time.time() - 60 < at < time.time() + 8 * 86400:
         return "Pick a time within the next week."
+    if reddit.ours(u):  # a post added without a look at it first, as with a list of links
+        try:
+            why = [add(a, kind, t, fmt, subs, tags, at, auto) for a, t in reddit.find(u)]
+        except ValueError as e:
+            return str(e)
+        return "" if "" in why else why[0]
+    auto = auto or u.startswith("https://i.redd.it/")  # a picture is a plain file
     with _LOCK:
         if any(j["url"] == u and j["kind"] == kind and j["fmt"] == fmt and j["state"] in LIVE for j in JOBS):
             return "It's already in the list."
         JOBS.append({"id": uuid.uuid4().hex[:12], "url": u, "title": str(title or u)[:200], "kind": kind, "fmt": fmt, "subs": str(subs or ""), "tags": bool(tags),
-                     "auto": bool(auto), "at": float(at or 0), "folder": folder(), "state": "waiting", "pct": None, "speed": None, "eta": None, "size": 0,
+                     "auto": bool(auto), "ref": ref, "at": float(at or 0), "folder": folder(), "state": "waiting", "pct": None, "speed": None, "eta": None, "size": 0,
                      "resume": True, "file": None, "error": None, "t": time.time()})
         old = [j for j in JOBS if j["state"] not in LIVE]
         for j in old[:max(0, len(old) - KEEP)]:
@@ -631,7 +678,7 @@ def _one(job):
         os.mkdir(work)
     import ctypes
     ctypes.windll.kernel32.SetFileAttributesW(work, 0x2)
-    p = _start({"do": "get", **{k: job[k] for k in ("url", "kind", "fmt", "subs", "tags", "auto")}, "work": work, "tools": tools(), "limit": _RUN["share"], "lib": dltools.newer()[1]})
+    p = _start({"do": "get", **{k: job[k] for k in ("url", "kind", "fmt", "subs", "tags", "auto", "ref")}, "title": job["title"], "work": work, "tools": tools(), "limit": _RUN["share"], "lib": dltools.newer()[1]})
     try:
         with _LOCK:
             _RUN["procs"][job["id"]] = p

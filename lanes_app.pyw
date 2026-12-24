@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport
+import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.59.0"
+VERSION = "1.60.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -841,8 +841,8 @@ class Api(controls.Controls):
     def dl_probe(self, url):
         return fetch.probe(url)
 
-    def dl_add(self, url, kind, title="", fmt="", subs="", tags=True, at=0, auto=False):
-        return fetch.add(url, str(kind), title, str(fmt or ""), str(subs or ""), bool(tags), at if type(at) in (int, float) else 0, bool(auto))
+    def dl_add(self, url, kind, title="", fmt="", subs="", tags=True, at=0, auto=False, ref=""):
+        return fetch.add(url, str(kind), title, str(fmt or ""), str(subs or ""), bool(tags), at if type(at) in (int, float) else 0, bool(auto), str(ref or ""))
 
     def dl_pause(self, job):
         return fetch.pause(job)
@@ -864,6 +864,9 @@ class Api(controls.Controls):
 
     def dl_reveal(self, job):
         return fetch.reveal(job)
+
+    def dl_watch(self, url):
+        return fetch.watch(url)
 
     def dl_page(self, url):
         return fetch.page(url)
@@ -1582,6 +1585,15 @@ class Api(controls.Controls):
     def install_update(self):
         if not self._update:
             return "No update found."
+        if HERE == INSTALL_DIR / "app" and str(self._update.get("url") or "").endswith(".zip"):
+            try:
+                self._update_msg = "Downloading…"
+                updater.open_setup(self._update, lanes.HOME / "update", lambda f: setattr(self, "_update_msg", f"Downloading… {f:.0%}"))
+            except (OSError, ValueError) as e:
+                return f"Update failed: {e}"
+            finally:
+                self._update_msg = None
+            return "Setup is open. Choose Update there; Lanes closes and comes back as the new version."
         if not getattr(sys, "frozen", False):
             page = str(self._update.get("page") or "")
             if not page.startswith(f"https://github.com/{updater.REPO}/releases/"):
@@ -2346,6 +2358,9 @@ def main():
                               min_size=(940, 600), background_color="#0e1015" if dark else "#f3f4f8",
                               hidden="--min" in sys.argv)
     API._window = w
+    siteview.opener[0] = siteview.window(lambda address: webview.create_window(
+        "Play the video for a few seconds, then close this window", address, width=1100, height=_fit_height(850)))
+    reddit.opener[0] = reddit.window(lambda address: webview.create_window("Reddit: pass its check here if it asks, and Lanes takes it from there", address, width=1000, height=_fit_height(800)))
 
     def closing():  # X hides to the tray; Quit really exits
         if QUITTING[0]:
@@ -2397,6 +2412,10 @@ def main():
               screen_thread):
         threading.Thread(target=t, daemon=True).start()
     lanes.HOME.mkdir(parents=True, exist_ok=True)
+    try:
+        pagecache.fresh(lanes.HOME / "webview", VERSION)
+    except Exception as e:  # the window still opens
+        print(f"fresh pages: {e!r}")
     webview.start(storage_path=str(lanes.HOME / "webview"), private_mode=False, debug="--debug" in sys.argv,
                   http_port=page_port(42011 if "--selftest" in sys.argv else 42001),
                   icon=str(ICON) if ICON.exists() else None)  # else Windows shows pythonw.exe's Python icon

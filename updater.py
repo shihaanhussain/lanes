@@ -5,7 +5,7 @@ release's Lanes.exe.sha256; install() waits for this Lanes to quit, swaps the ex
 Lanes never updates on its own mid-game: the user presses Update, and Lanes quits cleanly first (everything a mode
 changed is put back before the swap).
 """
-import hashlib, json, os, subprocess, sys, time, urllib.request
+import hashlib, json, os, shutil, subprocess, sys, time, urllib.request, zipfile
 from pathlib import Path
 
 REPO = "shihaanhussain/lanes"
@@ -103,6 +103,24 @@ def download(rel, dest, progress=None):
         raise ValueError("download didn't match its checksum; nothing was changed")
     os.replace(tmp, dest)
     return dest
+
+
+def open_setup(rel, work, progress=None):
+    """For Lanes installed with Python: fetch the release's zip, check it and open its Setup through the signed
+    pythonw.exe inside it. Lanes' own unsigned Setup files aren't used, so Smart App Control has nothing to refuse there."""
+    work = Path(work)
+    shutil.rmtree(work, ignore_errors=True)  # the one from last time
+    work.mkdir(parents=True, exist_ok=True)
+    pack = download(rel, work / "lanes.zip", progress)
+    with zipfile.ZipFile(pack) as z:
+        z.extractall(work)
+    pack.unlink()
+    root = next((p for p in work.glob("Lanes-*") if (p / "py" / "pythonw.exe").is_file()), None)
+    if not root:
+        raise ValueError("the download isn't complete; nothing was changed")
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
+    subprocess.Popen([str(root / "py" / "pythonw.exe"), "-B", "-s", str(root / "app" / "build" / "setup_window.py")], cwd=root, env=env)
+    return root
 
 
 def install(new_exe, exe=None):

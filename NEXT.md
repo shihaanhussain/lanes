@@ -2,6 +2,20 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.60.0
+
+- `reddit.py`: Reddit answers programs with "blocked by network security" and people with a "prove your humanity" page. Lanes opens the post in a visible window, the user passes the check, and Lanes reads that one post's element (`t3_<id>`). `v.redd.it` and `i.redd.it` links need no window. Tested for real: a direct video and a picture. Not tested for real: the post page after the check, as only a person may pass it.
+- `siteview.py`, **Open the site**: shown when a link can't be read. It lists the stream, video and sound addresses the page itself loaded; no cookies or typed text are read, and the page's address goes along as the referrer. It can't see players inside another site's frame. Sites that tie a file to the sign-in may still refuse it.
+- Looked up through yt-dlp 2026.12.12 on 24 December 2026: YouTube, Instagram, Facebook reels, XNXX, XVideos, RedTube, YouPorn and Eporner answered, X (8 of 9 posts), xHamster and TikTok too. Pornhub answers 410 Gone, and SpankBang, Beeg, Vimeo and Dailymotion refuse or have changed; those need Open the site.
+- Not taken: pretending to be another browser (yt-dlp's impersonation).
+- Below, from 1.59.1, which was never released:
+
+
+- `pagecache.py`: after an update the window could show the previous version's pages over the new engine (seen on the owner's laptop: 1.59.0 with no Search or Downloads tab). pywebview's no-store headers are lost because the file reply replaces them, so WebView2 kept the pages on the fixed local address. Pages are now sent with no-store, and the kept ones are cleared once per version; the theme stays. Reproduced and fixed in a real WebView2 window.
+- The Update button on a Python install fetches the zip, checks it against its checksum and opens its Setup through the signed `pythonw.exe` in it. Before, it sent the user to a Setup file that Smart App Control blocks. It works from the next published release on.
+- Why 1.40.0 opened and 1.40.1 didn't: both were unsigned and built the same way. Smart App Control asks Microsoft about each unsigned file, so no code change makes the next one pass. Only signing does, or running through signed Python.
+- Not tested for real: the Update button against GitHub, a PC with Smart App Control on.
+
 # Lanes 1.59.0
 
 - Downloads, prompted by XDM (GPL-3.0: ideas only, no code read or copied). `filedl.page_files` lists the files a page's own HTML links to, at most 300, by type; scripts on the page aren't run, and addresses on the home network are refused as before. `[01-20]` in a link is a series, also at most 300.
