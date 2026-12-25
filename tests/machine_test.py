@@ -41,5 +41,13 @@ class Inventory(unittest.TestCase):
                "startup":[dict(id=n,name=n) for n in names]+[dict(id="x",name="vibranceGUI",locked=True)]}
         self.assertEqual(m.assess(facts,{}),[])
 
+    def test_own_mouse_any_maker(self):
+        row=lambda maker,kind,name:[{"kind":kind,"maker":maker,"name":name}]
+        self.assertTrue(m.own_mouse("G Pro",[])["reads"])
+        razer=m.own_mouse("",row("Razer","mouse","Viper"))
+        self.assertEqual((razer["maker"],razer["app"],razer["reads"]),("Razer","Razer Synapse",False))
+        self.assertEqual(m.own_mouse("",row("Keychron","receiver","Link"))["app"],"")
+        self.assertEqual(m.own_mouse("",row("Sony","headset","x"))["maker"],"")
+
 if __name__=="__main__":
     unittest.main(argv=sys.argv[:1])

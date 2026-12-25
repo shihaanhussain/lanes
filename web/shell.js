@@ -1,24 +1,14 @@
-/* The frame: three places and every tool in the sidebar. A place opens a short list, and one thing is open at a time.
+/* The frame: a dock of tools under every page, and a sheet with all of them. One thing is open at a time.
    The old tabs are still there underneath (#tabs, hidden), so links, search and tests keep working. */
-const PLACES = {
-  overview: ["Overview", ["overview"]], play: ["Play", ["mouse", "vibrance", "monitors", "smooth", "focus"]],
-  pc: ["This PC", ["pc"]], modes: ["Modes", []], optimize: ["Optimizer", []], settings: ["Settings", ["settings"]] };
-const AREAS = {
-  mouse: ["Mouse", "Speed, feel and buttons, for every game or just one."],
-  vibrance: ["Vibrance", "Stronger colours while a game is in front."],
-  monitors: ["Display", "Brightness, contrast and boxes for your desktop icons."],
-  smooth: ["Smoothness", "See your frame rate, and whether Gaming mode helps."],
-  focus: ["Focus", "Silence everything and work against a timer."],
-  clean: ["Clean up", "Free up space, safely."],
-  search: ["Search", "Find any file, by its name or by what it says."],
-  downloads: ["Downloads", "Save videos, music and files, and keep the folder tidy."],
-  speed: ["Internet speed", "How fast your internet is, right now."] };
-// the sidebar: [name, icon, page, section on it, or what to run]. A tool is listed once it exists.
-const SIDE = [[["Overview", "layers", "overview"], ["Play", "gamepad", "play"], ["This PC", "cpu", "pc"]],
-  [["Downloads", "download", "downloads"], ["Search", "search", "search"], ["Internet speed", "net", "speed"], ["Disk space", "hdd", "clean", "Disk space"],
-    ["Memory manager", "ram", "", () => showHogs("all")], ["Clean up", "broom", "clean"]],
-  [["Modes", "zap", "modes"], ["Optimizer", "gauge", "optimize"], ["Mouse", "mouse", "mouse"], ["Vibrance", "palette", "vibrance"], ["Display", "monitor", "monitors"]],
-  [["Settings", "sliders", "settings"]]];
+const PLACES = { overview: ["Home", ["overview"]], pc: ["This PC", ["pc"]], modes: ["Modes", []], optimize: ["Optimizer", []], settings: ["Settings", ["settings"]] };
+const AREAS = { mouse: ["Mouse"], vibrance: ["Vibrance"], monitors: ["Display"], smooth: ["Smoothness"], focus: ["Focus timer"], clean: ["Clean up"], search: ["Search"], shots: ["Screenshots"], record: ["Screen recorder"], downloads: ["Downloads"], speed: ["Internet speed"] };
+// Every tool: [name, icon, page, section on it or what to run, short name for the dock]. A tool is listed once it exists.
+const TOOLS = [
+  ["Everyday", [["Downloads", "download", "downloads"], ["Search", "search", "search"], ["Screenshots", "crop", "shots", null, "Screenshot"], ["Screen recorder", "rec", "record", null, "Record"], ["Internet speed", "net", "speed", null, "Speed test"], ["Focus timer", "timer", "focus"], ["Quick controls", "sliders", "", () => window.openQuick?.(), "Controls"]]],
+  ["Your PC", [["This PC", "cpu", "pc"], ["Disk space", "hdd", "clean", "Disk space"], ["Memory", "ram", "", () => showHogs("all")], ["Clean up", "broom", "clean"], ["Optimizer", "gauge", "optimize"], ["Installed apps", "layers", "pc", "Installed apps", "Apps"], ["Temperatures", "thermo", "pc", "Temperatures", "Heat"], ["Startup apps", "power", "settings", "Startup apps", "Startup"]]],
+  ["Play", [["Mouse", "mouse", "mouse"], ["Vibrance", "palette", "vibrance"], ["Display", "monitor", "monitors"], ["Smoothness", "activity", "smooth"], ["Add a game", "plus", "", () => $("#add-game").click(), "Add game"]]],
+  ["Lanes", [["Modes", "zap", "modes"], ["Queue", "clock", "modes", () => { shellGo("modes"); $("#jobs-card").scrollIntoView({ block: "start" }); }], ["Look and feel", "spark", "", () => Look.open(true), "Look"], ["Hotkeys", "code", "settings", "Hotkeys"], ["Settings", "sliders", "settings"]]]];
+const DOCK = ["Downloads", "Search", "Screenshots", "Internet speed", "Disk space", "Memory", "Clean up", "Mouse", "Display", "Look and feel"], DOCK_MOST = 12;
 // Optimizer gathers what makes the PC faster, wherever it lives: [name, what for, page, section]
 const OPTIMIZE = [["Performance check", "What holds your frame rate back, and the fix.", "pc", "Performance check"],
   ["Smoothness", "See your frame rate, and whether Gaming mode helps.", "smooth"],
@@ -30,7 +20,7 @@ const OPTIMIZE = [["Performance check", "What holds your frame rate back, and th
 const SECTIONS = {
   mouse: { "Curve": ["Curve", "How far the pointer moves when your hand moves fast or slow."],
     "Windows mouse and keyboard": ["Windows mouse and keyboard", "The speed settings Windows itself uses."],
-    "Logitech onboard profiles": ["Logitech profiles", "Settings stored inside a Logitech mouse."],
+    "Mouse profiles": ["Mouse profiles", "The settings kept inside your mouse."],
     "mouse-prog-card": ["Buttons", "Choose what each mouse button does."],
     "Mouse profile by activity": ["Mouse for each activity", "Switch mouse settings with what you're doing."],
     "poll-box": ["Report rate", "How often the mouse tells the PC where it is."],
@@ -86,25 +76,79 @@ function shellList(v) {  // one row for each section, in the page's order; two p
     + units(v).filter(u => !u.hidden).map(u => secOf(v, u)).filter(([n]) => !seen.has(n) && seen.add(n)).map(([n, w]) => listRow(n, w, `data-sec="${esc(n)}"`)).join("");
   return box;
 }
+
+// ---------- the dock and All tools ----------
+const frame = $(".app"), dock = $("#dock"), tools = $("#tools"), ALL = TOOLS.flatMap(g => g[1]);
+const pins = () => (Array.isArray(Look.L.pins) ? Look.L.pins : DOCK).filter(n => ALL.some(t => t[0] === n));
+$("#tools-list").innerHTML = TOOLS.map(([name, list]) => `<div role="group" aria-label="${name}"><h3>${name}</h3>${list.map(t => `<div class="tl"><button data-tool="${esc(t[0])}"${t[0] === "Quick controls" ? ' id="quick-button"' : ""}>${icon(t[1])}${esc(t[0])}</button><button class="pin" data-pin="${esc(t[0])}"></button></div>`).join("")}</div>`).join("");
+function dockDraw() {
+  const mine = pins(), rows = [["Home", "layers", "overview"], ...mine.map(n => ALL.find(t => t[0] === n))];
+  dock.style.setProperty("--n", rows.length + 1);
+  setVal(dock, rows.map(t => `<button data-tool="${esc(t[0])}" aria-label="${esc(t[0])}">${icon(t[1])}<span>${esc(t[4] || t[0])}</span></button>`).join("") + `<button data-all aria-label="All tools" aria-expanded="false">${icon("plus")}<span>All tools</span></button>`);
+  $$(".pin", tools).forEach(b => { const on = mine.includes(b.dataset.pin); b.setAttribute("aria-pressed", on); b.textContent = on ? "In dock" : "Add"; b.setAttribute("aria-label", on ? `Take ${b.dataset.pin} out of the dock` : `Put ${b.dataset.pin} in the dock`); });
+  dockMark();
+}
+function dockMark() {  // the tool you're in; a section's own tool wins over its page's
+  const mine = [["Home", "", "overview"], ...ALL].filter(t => t[2] === shellAt && typeof t[3] !== "function"), hit = mine.find(t => t[3] && t[3] === shellSec) || mine.find(t => !t[3]);
+  $$("button", dock).forEach(b => { const on = "all" in b.dataset ? frame.classList.contains("tools-on") : b.dataset.tool === hit?.[0]; b.classList.toggle("s", on); on && b.dataset.tool ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); });
+}
+function runTool(name) {
+  toolsOpen(false);
+  const t = ALL.find(x => x[0] === name);
+  if (name !== "Look and feel") Look.open(false);
+  if (name === "Home") { Home.pick(false); return shellGo("overview"); }
+  if (typeof t[3] === "function") return t[3]();
+  shellGo(t[2]); if (t[3]) openSection(t[3]);
+}
+function toolsOpen(on = !frame.classList.contains("tools-on"), choose = false) {
+  if (on) Look.open(false);
+  frame.classList.toggle("tools-on", on); frame.classList.toggle("choosing", on && choose); tools.inert = !on; $("#sheet").inert = on;
+  $("[data-all]", dock)?.setAttribute("aria-expanded", on);
+  $("#tools-pins").textContent = on && choose ? "Done" : "Choose the dock's tools"; dockMark(); Look.play();
+  if (on) { renderNow(); $("#srch-all").focus({ preventScroll: true, focusVisible: false }); }
+}
+window.toolsOpen = toolsOpen;
+dock.addEventListener("click", e => { const b = e.target.closest("button"); if (b) "all" in b.dataset ? toolsOpen() : runTool(b.dataset.tool); });
+tools.addEventListener("click", e => {
+  if (e.target === tools) return toolsOpen(false);
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.pin) {
+    const mine = pins(), at = mine.indexOf(b.dataset.pin);
+    if (at >= 0) mine.splice(at, 1); else if (mine.length >= DOCK_MOST) return toast(`The dock holds ${DOCK_MOST} tools. Take one out first.`); else mine.push(b.dataset.pin);
+    Look.L.pins = mine; Look.save(); return dockDraw();
+  }
+  if (b.id === "tools-pins") return toolsOpen(true, !frame.classList.contains("choosing"));
+  if (b.id === "srch-all") { toolsOpen(false); return showSearch(); }
+  if (b.id === "quick-button") return toolsOpen(false);  // it opens its own window
+  if (b.dataset.tool) return runTool(b.dataset.tool);
+  if (b.dataset.now && !/^(mode|mouse|vib|look)$/.test(b.dataset.now)) toolsOpen(false);  // those four open a small menu here
+});
+$("#tools-open").onclick = () => toolsOpen();
+$("#logo").onclick = () => runTool("Home");
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || $("dialog[open], .modal-bg, .pop")) return;
+  if (frame.classList.contains("tools-on")) toolsOpen(false); else if (frame.classList.contains("look-on")) Look.open(false); else Home.pick(false);
+});
+
 function shellDraw() {
-  const v = shellAt, listed = v in SECTIONS, place = placeOf(v);
-  const rows = SIDE.flat(), here = rows.findIndex(r => r[2] === v && r[3] && r[3] === shellSec), at = here >= 0 ? here : rows.findIndex(r => r[2] === v && !r[3]), on1 = at >= 0 ? at : rows.findIndex(r => r[2] === place);
-  $(".app").dataset.view = v;
-  $$("#side button").forEach(b => { const on = +b.dataset.i === on1; b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); });
+  const v = shellAt, listed = v in SECTIONS;
+  frame.dataset.view = v;
   if (listed) {
     shellList(v).hidden = !!shellSec;
     units(v).forEach(u => { const on = shellSec && secOf(v, u)[0] === shellSec; u.classList.toggle("sec-off", !on); u.classList.toggle("sec-on", !!on); });
   }
-  const area = AREAS[v]?.[0] || PLACES[place][0], back = shellSec ? area : PLACES[place][1].includes(v) && v in AREAS ? PLACES[place][0] : "";
+  const area = AREAS[v]?.[0] || PLACES[placeOf(v)][0], back = shellSec ? area : "";
   $("#place-title").textContent = shellSec || area;
   $("#place-back").hidden = !back;
   $("#place-back span").textContent = back;
+  dockMark();
 }
 function shellTab(v) {
   shellAt = v; shellSec = "";
   shellDraw();
   $(".scroll").scrollTop = 0;
-  if (v === "modes") shellModes();
+  if (v === "overview") { Home.layout(); Home.readControls(); }
+  Look.play();
 }
 function openSection(name) {
   shellSec = name;
@@ -118,24 +162,11 @@ function revealSection(el) {  // a link to something inside a closed section ope
   if (u) openSection(secOf(shellAt, u)[0]);
 }
 function shellGo(v) { seg($("#tabs"), v, showTab); showTab(v); }
-function shellBack() { if (shellSec) { const was = shellSec; openSection(""); $$(".sec-row").find(b => b.dataset.sec === was)?.focus(); } else if (!$("#place-back").hidden) shellGo(placeOf(shellAt)); }
+function shellBack() { if (!shellSec) return; const was = shellSec; openSection(""); $$(".sec-row").find(b => b.dataset.sec === was)?.focus(); }
 
-const dynamic = (id, html) => $(".scroll").append(Object.assign(document.createElement("div"), { className: "view", id: "v-" + id, innerHTML: html }));
-dynamic("play", `<div class="sec-list">${PLACES.play[1].map(v => listRow(...AREAS[v], `data-area="${v}"`)).join("")}</div>`);
-dynamic("optimize", `<div class="sec-list">${OPTIMIZE.map(([n, w, v, sec]) => listRow(n, w, `data-area="${v}" data-to="${esc(sec || "")}"`)).join("")}</div>`);
-dynamic("modes", `<div class="sec-list" id="mode-rows"></div>`);
-function shellModes() {  // every mode with what it does, and Focus's timer
-  if (shellAt !== "modes" || !S?.modes) return;
-  setVal($("#mode-rows"), S.modes.map(m => `<div class="mode-row${m.name === S.armed ? " on" : ""}">${icon(m.icon)}<span><b>${esc(m.name)}</b><small>${esc(m.desc)}</small></span>
-    <button class="btn sm${m.name === S.armed ? " primary" : ""}" data-turn="${esc(m.name)}" aria-label="${m.name === S.armed ? "Turn off" : "Turn on"} ${esc(m.name)}">${m.name === S.armed ? "Turn off" : "Turn on"}</button></div>`).join("")
-    + listRow("Focus timer and clocks", AREAS.focus[1], 'data-area="focus"'));
-}
-$("#side").innerHTML = SIDE.map((g, n) => `<div role="group">${g.map(r => `<button data-i="${SIDE.slice(0, n).flat().length + g.indexOf(r)}">${icon(r[1])}${esc(r[0])}</button>`).join("")}</div>`).join("");
-$("#side").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; const [, , v, sec] = SIDE.flat()[+b.dataset.i]; if (typeof sec === "function") return sec(); shellGo(v); if (sec) openSection(sec); });
+$(".scroll").append(Object.assign(document.createElement("div"), { className: "view", id: "v-optimize", innerHTML: `<div class="sec-list">${OPTIMIZE.map(([n, w, v, sec]) => listRow(n, w, `data-area="${v}" data-to="${esc(sec || "")}"`)).join("")}</div>` }));
 $("#place-back").onclick = shellBack;
 $(".scroll").addEventListener("click", e => {
-  const turn = e.target.closest("[data-turn]");
-  if (turn) { busy(turn, async () => { S.armed = await call("activate", S.armed === turn.dataset.turn ? null : turn.dataset.turn); await tick(); shellModes(); }); return; }
   const b = e.target.closest(".sec-row");
   if (!b) return;
   if (b.dataset.area) { shellGo(b.dataset.area); if (b.dataset.to) openSection(b.dataset.to); }
@@ -145,4 +176,7 @@ $(".scroll").addEventListener("click", e => {
 document.addEventListener("keydown", e => { if (e.altKey && e.key === "ArrowLeft" && !$(".modal-bg")) { e.preventDefault(); shellBack(); } });
 for (const v in SECTIONS) new MutationObserver(() => { if (shellAt === v && !shellSec) shellDraw(); })
   .observe($(`#v-${v} > .stack`), { attributes: true, attributeFilter: ["hidden"], subtree: true });
+tools.inert = true;
+dockDraw();
+Look.apply();
 shellTab(document.querySelector(".view.on")?.id.slice(2) || "overview");

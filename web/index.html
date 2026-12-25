@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="style.css">
 <script>/* theme before first paint: no flash */
   (function () { var t = localStorage.getItem("lanes-theme") || "auto";
-    var dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+    var dark = t === "dark" || t === "black" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light"; })();
 </script>
 </head>
@@ -15,7 +15,9 @@
   <symbol id="gamepad" viewBox="0 0 24 24"><path d="M6 11h4M8 9v4M15 12h.01M18 10h.01"/><path d="M17.32 5H6.68a4 4 0 0 0-3.98 3.59C2.6 9.42 2 14.46 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.41-1.41A2 2 0 0 1 9.83 16h4.34a2 2 0 0 1 1.41.59L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.54-.6-6.58-.69-7.26A4 4 0 0 0 17.32 5z"/></symbol>
   <symbol id="code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
   <symbol id="spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/><path d="M19 3v4M17 5h4"/></symbol>
-  <symbol id="film" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 8h5M2 16h5M17 8h5M17 16h5M2 12h20"/></symbol>
+  <symbol id="crop" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3" fill="currentColor"/></symbol>
+<symbol id="film" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 8h5M2 16h5M17 8h5M17 16h5M2 12h20"/></symbol>
   <symbol id="cube" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8l9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8M12 13v8"/></symbol>
   <symbol id="clapper" viewBox="0 0 24 24"><path d="M4 11v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8H4z"/><path d="m4 11-.9-4 15.6-3.6.9 4z"/><path d="m8.5 6.3 2.2 3M13.5 5.2l2.2 3"/></symbol>
   <symbol id="radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"/></symbol>
@@ -58,50 +60,34 @@
   <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3 2 6M22 6l-3-3M10 2h4"/></symbol>
 </svg>
 
-<div class="app" data-view="overview">
-  <aside class="side">
-    <div class="brand"><img src="lanes.png" alt="">Lanes<small id="header-version" title="Running version"></small></div>
-    <button class="srch" id="srch-btn" data-tip="Find any setting or action"><svg class="i"><use href="#search"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
-    <nav id="side" aria-label="Lanes"></nav>
-    <div class="side-foot">
-    <div class="seg icons" id="theme">
-      <button data-v="auto" data-tip="Follow Windows"><svg class="i"><use href="#monitor"/></svg></button>
-      <button data-v="light" data-tip="Light"><svg class="i"><use href="#sun"/></svg></button>
-      <button data-v="dark" data-tip="Dark"><svg class="i"><use href="#moon"/></svg></button>
-    </div>
-    <button class="btn" id="startstop"><svg class="i"><use href="#power"/></svg><span>Stop</span></button>
-    <button class="btn ghost" id="quit" data-tip="Puts everything back and closes Lanes. The X button only hides it.">Quit</button>
-    </div>
-  </aside>
+<div class="app frost row" data-view="overview">
+  <canvas id="back" aria-hidden="true"></canvas>
   <main>
   <header>
-    <div class="place"><button id="place-back" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span></span></button><h1 id="place-title">Overview</h1></div>
-    <div class="spacer"></div>
-    <button class="pill accent" id="upd-pill" hidden style="border:0;cursor:pointer"><svg class="i"><use href="#download"/></svg><span></span></button>
-    <button class="btn sm" id="quick-button">Quick controls</button>
-  </header>
-
-  <section class="kpis">
-    <div class="card kpi mode" id="k-mode"><canvas id="grooves" aria-hidden="true"></canvas>
-      <div class="top"><span>Mode</span><span class="ico"><svg class="i"><use href="#layers"/></svg></span></div>
-      <div class="val off">No mode on</div><div class="sub">Pick one below. Everything goes back when you stop.</div>
-      <span class="pill" id="pill"><span class="dot"></span><span id="engine-status">Starting</span>
-        <svg class="pulse-trace" aria-hidden="true" viewBox="0 0 56 22"><path class="pulse-base" d="M1 12H10L14 8L17 12H21L25 2L30 20L34 9L37 12H44L47 10L50 12H55"/><path class="pulse-beam" pathLength="100" d="M1 12H10L14 8L17 12H21L25 2L30 20L34 9L37 12H44L47 10L50 12H55"/></svg>
-      </span>
-    </div>
-    <div class="card kpi" id="k-cpu"><div class="top"><span>CPU</span><span class="ico"><svg class="i"><use href="#cpu"/></svg></span></div>
+    <button id="logo" aria-label="Home"><img src="lanes.png" alt="">Lanes<small id="header-version" title="Running version"></small></button>
+    <div id="h-clock"></div>
+    <div class="head-r">
+      <section class="kpis" aria-label="Your PC now">
+    <div class="kpi" id="k-cpu"><div class="top"><span>CPU</span><span class="ico"><svg class="i"><use href="#cpu"/></svg></span></div>
       <div class="val">—</div><div class="sub"></div><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
-    <div class="card kpi" id="k-gpu"><div class="top"><span>GPU</span><span class="ico"><svg class="i"><use href="#gpu"/></svg></span></div>
+    <div class="kpi" id="k-gpu"><div class="top"><span>GPU</span><span class="ico"><svg class="i"><use href="#gpu"/></svg></span></div>
       <div class="val">—</div><div class="sub"></div><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
-    <div class="card kpi" id="k-ram"><div class="top"><span>RAM</span><span class="ico"><svg class="i"><use href="#ram"/></svg></span></div>
+    <div class="kpi" id="k-ram"><div class="top"><span>Memory</span><span class="ico"><svg class="i"><use href="#ram"/></svg></span></div>
       <div class="val">—</div><div class="sub"></div><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
-    <div class="card kpi" id="k-fps"><div class="top"><span>Frame rate</span><span class="ico"><svg class="i"><use href="#activity"/></svg></span></div>
+    <div class="kpi" id="k-fps"><div class="top"><span>FPS</span><span class="ico"><svg class="i"><use href="#activity"/></svg></span></div>
       <div class="val off">—</div><div class="sub">measured during games</div><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
-  </section>
-
-  <div class="tabs-row">
+      </section>
+      <button class="pill accent" id="upd-pill" hidden style="border:0;cursor:pointer"><svg class="i"><use href="#download"/></svg><span></span></button>
+      <button class="hbtn" id="srch-btn" aria-label="Search every setting and tool" data-tip="Find any setting or tool (Ctrl K)"><svg class="i"><use href="#search"/></svg></button>
+      <button class="hbtn" id="tools-open" aria-label="All tools" data-tip="All tools"><svg class="i"><use href="#plus"/></svg></button>
+    </div>
+  </header>
+  <div id="notice"></div>
+  <div id="sheet">
+  <div class="place"><button id="place-back" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span></span></button><h1 id="place-title">Home</h1></div>
+  <div class="tabs-row" hidden>
     <div class="seg" id="tabs" hidden>
-      <button data-v="overview"><svg class="i"><use href="#layers"/></svg>Overview</button>
+      <button data-v="overview"><svg class="i"><use href="#layers"/></svg>Home</button>
       <button data-v="mouse"><svg class="i"><use href="#mouse"/></svg>Mouse</button>
       <button data-v="vibrance"><svg class="i"><use href="#palette"/></svg>Vibrance</button>
         <button data-v="monitors"><svg class="i"><use href="#monitor"/></svg>Monitors</button>
@@ -110,30 +96,31 @@
       <button data-v="clean"><svg class="i"><use href="#broom"/></svg>Clean</button>
       <button data-v="search"><svg class="i"><use href="#search"/></svg>Search</button>
       <button data-v="downloads"><svg class="i"><use href="#download"/></svg>Downloads</button>
+      <button data-v="shots"><svg class="i"><use href="#crop"/></svg>Screenshots</button>
+      <button data-v="record"><svg class="i"><use href="#rec"/></svg>Screen recorder</button>
       <button data-v="speed"><svg class="i"><use href="#net"/></svg>Internet speed</button>
       <button data-v="pc"><svg class="i"><use href="#cpu"/></svg>PC</button>
       <button data-v="settings"><svg class="i"><use href="#sliders"/></svg>Settings</button>
     </div>
-    <div class="now" id="now" aria-label="What Lanes is doing now"></div>
   </div>
 
   <div class="scroll">
-    <!-- overview -->
-    <div class="view" id="v-overview"><div class="stack">
-      <div class="radio-links">
-        <button class="btn" id="dash-wifi" aria-haspopup="dialog" aria-controls="quick">
-          <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 8Q12 -1 22 8M5 12Q12 5 19 12M8 16Q12 12 16 16"/><circle cx="12" cy="20" r="1"/></svg>
-          Wi-Fi <span>Checking…</span><span aria-hidden="true">›</span></button>
-        <button class="btn" id="dash-bluetooth" aria-haspopup="dialog" aria-controls="quick">
-          <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 6L18 17L12 22V2L18 7L5 18"/></svg>
-          Bluetooth <span>Checking…</span><span aria-hidden="true">›</span></button>
-        <button class="btn" id="dash-audio" aria-haspopup="dialog" aria-controls="quick">
-          <svg class="i"><use href="#sliders"/></svg>Sound <span>Output &amp; mic</span><span aria-hidden="true">›</span></button>
+    <!-- home -->
+    <div class="view" id="v-overview">
+      <div id="h">
+        <div id="h-stage" role="group" aria-label="Modes"></div>
+        <button id="h-done">Back</button>
+        <div id="h-alt"></div>
+        <div id="h-ctl" role="group" aria-label="Quick controls"></div>
       </div>
+      <div class="now" id="h-note" aria-live="polite"></div>
+    </div>
+
+    <!-- modes -->
+    <div class="view" id="v-modes"><div class="stack">
       <div class="card">
-        <div class="card-head"><h2>Mode</h2><span class="sub">Choose an activity or create your own.</span><div class="spacer"></div>
+        <div class="card-head"><h2>Choose a mode</h2><span class="sub">Choose an activity or create your own.</span><div class="spacer"></div>
         <button class="btn sm" id="pin-mode" aria-pressed="false">Pin mode</button>
-        <button class="btn sm" id="density" aria-pressed="false">Compact layout</button>
         <button class="btn sm ghost" id="remove-mode" hidden>Remove custom mode</button>
         <button class="btn sm" id="new-mode">+ Custom mode</button></div>
         <div class="tiles" id="tiles"></div>
@@ -153,9 +140,9 @@
       <div class="card">
         <div class="card-head"><h2>Optimized</h2><div class="facts" id="opt-facts"></div></div>
         <table id="opt"><thead><tr><th style="width:28%">App</th><th style="width:20%">Change</th><th>Before</th><th style="width:24px"></th><th>After</th></tr></thead><tbody></tbody></table>
-        <div class="empty" id="opt-empty">Nothing optimized yet. Activate a mode and it shows here, before and after.</div>
+        <div class="empty" id="opt-empty">Nothing optimized yet. Turn on a mode and it shows here, before and after.</div>
       </div>
-      <div class="card">
+      <div class="card" id="jobs-card">
         <div class="card-head"><h2>Queue</h2><span class="sub">Programs start when enough RAM is free. Heavy ones wait during games.</span>
           <div class="spacer"></div>
           <button class="btn sm" id="add-prog"><svg class="i"><use href="#plus"/></svg>Add program</button>
@@ -200,22 +187,22 @@
         <div id="input-fields"></div>
       </div>
       <div class="card">
-        <div class="card-head"><h2>Logitech onboard profiles</h2><div class="spacer"></div><button class="btn sm" id="onboard-read">Read profiles</button></div>
-        <p id="onboard-note" class="small muted">Read existing enabled slots on compatible format 7 and 8 mice. Selecting a slot can change button assignments, DPI and polling rate.</p>
+        <div class="card-head"><h2>Mouse profiles</h2><span class="sub" id="mouse-who"></span><div class="spacer"></div><button class="btn sm" id="onboard-read">Read profiles</button></div>
+        <p id="onboard-note" class="small muted">Many mice keep a few profiles of their own: buttons, sensitivity and report rate. Read them to see and switch yours.</p>
         <div id="onboard-options" hidden><div class="toolrow">
           <select class="field" id="onboard-slot" aria-label="Mouse profile"></select><button class="btn sm primary" id="onboard-apply">Switch</button><span id="onboard-undo-wrap" hidden><button class="link" id="onboard-undo">Undo</button></span>
         </div><div class="toolrow"><button class="btn sm" id="slot-backup">Back up slot</button><button class="link" id="slot-compare">Compare with latest backup</button></div>
         <div class="toolrow">
           <label class="small">DPI <input class="field num" id="onboard-write-dpi" type="number" min="50" max="64000" value="1600" style="width:90px"></label>
           <label class="small">Hz <select class="field" id="onboard-write-hz"><option value="1000">1000</option><option value="500">500</option><option value="250">250</option><option value="125">125</option></select></label>
-          <button class="btn sm" id="onboard-write">Write slot (backup + CRC)</button>
+          <button class="btn sm" id="onboard-write">Save to this slot</button>
           <button class="link" id="onboard-restore">Restore last backup</button>
         </div>
-        <p class="small muted" role="status" id="backup-result" style="overflow-wrap:anywhere">Select an enabled slot. Writes always save a CRC-verified backup first and verify byte-for-byte readback.</p></div>
+        <p class="small muted" role="status" id="backup-result" style="overflow-wrap:anywhere">Select an enabled slot. Lanes saves a backup before every change, and checks the result.</p></div>
       </div>
       <div class="card" id="mouse-prog-card">
-        <div class="card-head"><h2>Hardware button remapping &amp; macros</h2><div class="spacer"></div><button class="btn sm" id="remap-read">Read mouse buttons</button></div>
-        <p class="small muted">Remap programmable HID++ buttons (Left and Right click stay protected) or build timed Lanes macros (automatically paused during protected games).</p>
+        <div class="card-head"><h2>Mouse buttons and macros</h2><div class="spacer"></div><button class="btn sm" id="remap-read">Read mouse buttons</button></div>
+        <p class="small muted">Give the extra buttons on your mouse a new job. Left and right click stay as they are. Macros pause during protected games.</p>
         <div id="remap-list" class="small"></div>
         <div id="remap-status" class="small muted" role="status"></div>
         <div class="toolrow">
@@ -235,7 +222,7 @@
         </div>
         <div id="rgb-mode-status" class="small muted" role="status"></div>
       </div>
-              <div class="card">
+      <div class="card" id="slot-card">
           <div class="card-head"><h2>Mouse profile by activity</h2><button class="btn sm" id="slot-load">Refresh rules</button></div>
           <p class="small muted">Read profiles above and choose an onboard slot. Lanes switches to it when this activity starts and restores the previous selection when it ends. Rules match the model and connection. They can also affect an identical mouse.</p>
           <div class="toolrow"><select class="field" aria-label="Activity for mouse profile" id="slot-mode"></select>
@@ -247,13 +234,13 @@
             <label>Polling <select class="field" id="desktop-hz" disabled></select></label>
             <button class="btn sm primary" disabled id="desktop-save">Save for activity</button>
           </div>
-          <p class="small muted">Desktop rules replace the slot rule for this activity. They set both axes to the same DPI and restore the previous values on exit. G HUB can override changes. No onboard memory is written.</p>
+          <p class="small muted">Desktop rules replace the slot rule for this activity. They set both axes to the same DPI and restore the previous values on exit. Your mouse's own app can override changes. Nothing is written inside the mouse.</p>
           <div class="small muted" role="status" id="slot-state"></div>
         </div>
         <div class="card" id="poll-box" hidden><div class="card-head"><h2>Mouse polling rate</h2><span class="sub" id="poll-now"></span></div>
-      <div class="toolrow"><select class="field" aria-label="Polling rate" id="poll-rate"></select><button class="btn sm" id="poll-set">Apply</button><button class="btn sm" id="poll-undo" hidden>Undo</button><span class="small muted">Higher rates use more CPU and battery. G HUB can override this setting.</span></div></div>
+      <div class="toolrow"><select class="field" aria-label="Polling rate" id="poll-rate"></select><button class="btn sm" id="poll-set">Apply</button><button class="btn sm" id="poll-undo" hidden>Undo</button><span class="small muted">Higher rates use more CPU and battery. Your mouse's own app can override this.</span></div></div>
       <div class="card" id="dpi-card"><div class="card-head"><h2>DPI</h2><span class="sub" id="dpi-name"></span><div class="spacer"></div><span class="pill" id="dpi-every"></span></div>
-        <p class="muted small" id="dpi-none" style="margin:0" hidden>No Logitech mouse with adjustable DPI answered. Switch it on and plug in its receiver, then open this tab again.</p>
+        <p class="muted small" id="dpi-none" style="margin:0" hidden>No mouse answered. Switch it on and plug in its receiver, then open this page again.</p>
         <div id="dpi-ctl" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap" hidden>
           <span class="muted small">Now <b id="dpi-now" class="num">—</b></span><span class="spacer"></span>
           <span id="dpi-presets" style="display:flex;gap:6px"></span>
@@ -261,7 +248,7 @@
           <button class="btn sm primary" id="dpi-apply">Set</button>
           <button class="btn sm" id="dpi-save" data-tip="Lanes puts this DPI back on the mouse whenever it starts.">Set as everyday</button>
           <button class="btn sm ghost" id="dpi-forget" hidden>Forget everyday</button></div>
-        <p class="muted small" style="margin:10px 0 0">Set straight on the mouse, no G HUB needed. If G HUB runs in software mode it may put its own DPI back; close it or switch it to onboard memory.</p></div>
+        <p class="muted small" id="dpi-tip" style="margin:10px 0 0">Set straight on the mouse, no other app needed. If your mouse's own app is running it may put its own DPI back.</p></div>
       <div class="grid" style="grid-template-columns:1fr 1fr">
         <div class="card"><div class="card-head"><h2>Everyday mouse</h2><span class="pill" id="ra-every"></span></div>
           <p class="muted small" style="margin:0 0 12px">The driver forgets your curve at every reboot. Saved here, Lanes puts it back whenever it starts.</p>
@@ -418,6 +405,34 @@
       <div id="cl-left"></div></div>
     </div></div>
 
+    <div class="view" id="v-shots"><div class="stack">
+      <div class="sh-top"><div class="toolrow" id="sh-go">
+          <button class="btn primary" data-take="area" data-tip="Drag an area, or click a window">Area or window</button><button class="btn" data-take="screen">Whole screen</button>
+          <button class="btn" data-take="long" data-tip="Lanes scrolls the page and joins it into one picture">Long page</button><button class="btn ghost" data-take="color">Pick a colour</button><button class="btn ghost" data-take="ruler">Ruler</button></div>
+        <p class="small muted">Ctrl+Alt+S takes one from anywhere. Everything stays on this PC.</p>
+        <p class="small" id="sh-off" hidden>Off while a game's mode is on, so nothing touches the game.</p></div>
+      <div class="card"><div class="card-head"><h2>Recent</h2><div class="spacer"></div><button class="btn sm ghost" id="sh-folder">Open the folder</button></div><div class="sh-list" id="sh-list"></div></div>
+      <div class="card"><div class="card-head"><h2>After a screenshot</h2></div>
+        <label class="fd-opt"><span class="switch"><input type="checkbox" id="sh-copy"><span></span></span>Copy it, ready to paste</label>
+        <label class="fd-opt"><span class="switch"><input type="checkbox" id="sh-open"><span></span></span>Open it to mark up</label></div>
+    </div></div>
+    <div class="view" id="v-record"><div class="stack">
+      <div class="sh-top" id="rec-need" hidden><p>Recording uses ffmpeg, a free video tool Lanes doesn't come with.</p><button class="btn primary" id="rec-get">Get ffmpeg…</button><p class="small" id="rec-why" role="status"></p></div>
+      <div class="sh-top" id="rec-main"><div class="toolrow" id="rec-go"><button class="btn primary" data-rec="area" data-tip="Drag an area, or click a window">Area or window</button><button class="btn" data-rec="screen">Whole screen</button></div>
+        <div class="toolrow" id="rec-now" hidden><span class="rec-dot"></span><b id="rec-time" role="status"></b><button class="btn primary" id="rec-stop">Stop</button></div>
+        <div class="toolrow rec-how"><div class="seg" id="rec-kind"><button data-v="mp4">Video</button><button data-v="gif">GIF</button></div>
+          <div class="seg rec-vid" id="rec-fps"><button data-v="30">30 fps</button><button data-v="60">60 fps</button></div>
+          <label class="fd-opt rec-vid"><span class="switch"><input type="checkbox" id="rec-sound"><span></span></span>PC sound</label>
+          <label class="fd-opt rec-vid"><span class="switch"><input type="checkbox" id="rec-mic"><span></span></span>Microphone</label>
+          <span class="small muted" id="rec-gif" hidden>Up to one minute, without sound.</span></div>
+        <p class="small muted">Ctrl+Alt+S or the Stop button on screen ends it. The button isn't in the video. Copy-protected films come out black.</p></div>
+      <div class="card"><div class="card-head"><h2>Recent</h2><div class="spacer"></div><button class="btn sm ghost" id="rec-folder">Open the folder</button></div><div class="sh-list" id="rec-list"></div></div>
+      <div class="card" id="film-card"><div class="card-head"><h2>Stills from a video</h2><div class="spacer"></div><button class="btn sm" id="film-open">Open a video…</button></div>
+        <p class="small muted" id="film-name"></p><p class="small" id="film-said" role="status"></p>
+        <div id="film-view" hidden><img id="film-pic" alt="The frame at this moment"><input type="range" id="film-at" aria-label="Moment in the video">
+          <div class="toolrow"><button class="btn sm ghost" data-step="-1s">−1 s</button><button class="btn sm ghost" data-step="-1">Frame back</button><span id="film-t"></span><button class="btn sm ghost" data-step="1">Frame on</button><button class="btn sm ghost" data-step="1s">+1 s</button>
+            <span class="spacer"></span><button class="btn sm" id="film-all" data-tip="Lanes finds each scene and saves its sharpest picture">One from each scene</button><button class="btn sm primary" id="film-save">Save this frame</button></div></div></div>
+    </div></div>
     <div class="view" id="v-speed"><div class="stack">
       <div class="sp-hero"><div class="sp-big"><span id="sp-num" class="off">—</span><span id="sp-unit"></span></div>
         <div id="sp-what" role="status"></div>
@@ -733,7 +748,7 @@
 
     <div class="view" id="v-settings"><div class="stack">
       <div class="card">
-        <div class="setting"><div class="txt"><div>Heartbeat</div><div id="pulse-hint">Animate the status indicator while Lanes is running.</div></div><label class="switch"><input type="checkbox" aria-label="Heartbeat" id="pulse-enabled" checked><span></span></label></div>
+        <div class="setting"><div class="txt"><div>Look and feel</div><div>Light or dark, the colour, the mood, the backdrop, and what Home shows.</div></div><button class="btn sm" id="look-open">Choose</button></div>
         <div class="setting"><div class="txt"><div>Start with Windows</div><div>Lanes waits by the clock, ready for your next game.</div></div><label class="switch"><input type="checkbox" id="s-boot"><span></span></label></div>
         <div class="setting"><div class="txt"><div>Boost the app in front</div><div>The window you're using gets above-normal CPU priority, in any mode.</div></div><label class="switch"><input type="checkbox" id="s-focus"><span></span></label></div>
         <div class="setting"><div class="txt"><div>Admin tweaks</div><div>Lets modes pause Windows Update, clear cached memory and measure frame rate. Windows asks you once; Lanes can then do only those things as admin.</div></div>
@@ -796,7 +811,20 @@
       </div>
     </div></div>
   </div>
-</main>
+  </div>
+  <nav id="dock" aria-label="Tools"></nav>
+  </main>
+  <div id="tools" role="dialog" aria-label="All tools"><div class="tools-in">
+    <button id="srch-all"><svg class="i"><use href="#search"/></svg>Find any setting or tool<kbd>Ctrl K</kbd></button>
+    <div id="tools-list"></div>
+    <div class="tools-foot"><div class="now" id="now" aria-label="What Lanes is doing now"></div></div>
+    <div class="tools-foot"><span class="pill" id="pill"><span class="dot"></span><span id="engine-status">Starting</span></span><div class="spacer"></div>
+      <button class="btn sm ghost" id="tools-pins">Choose the dock's tools</button>
+      <button class="btn sm ghost" id="startstop"><svg class="i"><use href="#power"/></svg><span>Stop</span></button>
+      <button class="btn sm ghost" id="quit" data-tip="Puts everything back and closes Lanes. The X button only hides it.">Quit</button></div>
+  </div></div>
+  <canvas id="mood" aria-hidden="true"></canvas>
+  <aside id="look" role="dialog" aria-label="Look and feel"></aside>
 </div>
 <dialog id="quick" class="modal" aria-labelledby="quick-title">
   <div class="card-head"><h2 id="quick-title">Quick controls</h2><div class="spacer"></div>
@@ -946,9 +974,11 @@
 <script src="tidy.js"></script>
 <script src="commands.js"></script>
 <script src="appreport.js"></script>
-<script src="grooves.js"></script>
 <script src="speed.js"></script>
+<script src="shots.js"></script>
 <script src="browser.js"></script>
+<script src="look.js"></script>
+<script src="home.js"></script>
 <script src="shell.js"></script>
 </body>
 </html>

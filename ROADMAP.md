@@ -78,7 +78,23 @@ NVIDIA, AMD and Intel.
 - Private source repository and CI that runs every test on each change.
 - Beta channel, hardware reports ("works on my model"), public download page.
 
+- Mouse profiles for every maker. The page is called "Mouse profiles" and names the mouse you have (1.63), but the settings
+  inside a mouse can only be changed on Logitech ones so far. Each maker has its own protocol; libratbag (MIT) documents
+  several. Every maker needs its own mouse to test on before Lanes writes to it.
+
 # Planned versions after 1.52.0 (written 24 December 2026)
+
+The owner's goal for the sidebar (24 December 2026): eight more tools, down to the bottom. In order: Screenshots and Screen recorder (1.63), Files (1.64), Apps (1.65), Torrents (1.66), Phone (1.67), AI (1.68), VPN and proxies (1.70); Lanes Browser after that. A line appears only when its tool works.
+
+The new home screen (24 December 2026, approved and built in 1.63; One row is the default, the big card opens from it as "Browse modes", the rest is in Look and feel): a mix of the mockups "One at a time" and
+"Control centre". One large mode with its neighbours at the sides, quick controls below, a dock of tools, All tools for the
+rest. Look and feel, modelled on the owner's own TV launcher: light, dark or true black; ten themes or a colour of your own;
+moods (road lights, live weather, snow, Christmas, storm, cosy, cinema night, autumn, off); frost, crystal or basalt; a
+backdrop or your own picture; three layouts, three sizes, and what shows. Rules: words stay readable on any colour or
+picture; everything stands still in a game, behind other windows and with reduced motion; live weather is off until turned
+on, because it needs a place and the internet. The launcher is GPL-3.0, so its code isn't copied. Design sources: unprompted
+(MIT, its checklist), Galaxy by Uiverse (MIT, small controls, with credit), Vue Bits (Commons Clause: ideas only, its parts
+can't be passed on or ported). ai-memory (MIT) is for coding assistants, so it isn't part of Lanes.
 
 Order agreed with the owner in outline; each version still gets its own design and a yes before it is built. The rules
 above apply. Anything that talks to another device or program is off until the user turns it on.
@@ -160,11 +176,11 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - Ctrl+Alt+D downloads from the page in front in Chrome, Edge, Brave or Firefox, Ctrl+Alt+V the copied link. Both can also be put on keys of your own.
 - Right-click a page, link, picture or video and choose Download with Lanes: a small add-on that reaches Lanes through the browser's own native messaging, with no open port. Added by hand for now.
 - Every tool has its own line in the sidebar. A tool that isn't built yet gets its line when it is: Screenshots, Apps, Torrents, Browser, AI, VPN, Proxies.
-- Overview's banner moves: the grooves take a shape for each mode, and the heartbeat sits in it.
+- Overview's top moves: light trails on slanted lanes, faster the harder the PC works (the owner's pick from four designs, 24 December 2026).
 - Internet speed. Disk space with a folder tree that opens in place.
 - Later: the browser stores (Edge and Firefox are free but need the owner's account; Chrome's has a one-time fee), and taking over all downloads.
 
-## 1.63: Screenshots and screen recording
+## 1.63: Screenshots and screen recording (built 24 December 2026)
 
 - An area, a window, the whole screen or a long page; arrows, text, boxes, blur, numbers; copy, save, pin on top; text from a picture. Ctrl+Alt+S, approved by the owner.
 - Record the screen, a window or an area, with the PC's sound and the microphone, as a video or a GIF. Uses the graphics card's own encoder. No streaming and no scenes.
@@ -176,6 +192,7 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 
 - A Files tab: folder tabs, tags, preview, copy, move, rename, recycle, with Search inside it. File Explorer stays.
 - Search reads scanned PDFs and old Office files. One "do this next" line on Overview.
+- Convert: drop files in, pick what they should become, all on this PC with no upload and no size limit. Pictures (PNG, JPG, WebP, AVIF, HEIC where Windows can read it), sound and video through the ffmpeg Lanes already installs, many at once, originals kept. Prompted by VERT (AGPL-3.0): ideas only, no code. Documents only if a small, well-licensed tool does them properly.
 
 ## 1.65: Apps and Windows settings
 
@@ -207,6 +224,7 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - An MCP server on top of the 1.57 commands, started by the AI app on this PC, with no open port: search files, manage downloads, read the PC's state.
 - The user picks which actions are allowed. Deleting, uninstalling and admin actions always ask in Lanes. Nothing in
   Riot, Vanguard or FACEIT is reachable, and it stops while a protected game runs.
+- Fast web steps: number the buttons and boxes on a page and let the model pick a number, instead of sending pictures of the screen. Prompted by jev-ultrafast (MIT), now part of browser-use. It needs the user's own AI account or a local model, asks before anything that sends, buys or deletes, and never gets past a site's human check.
 
 ## 1.69: The same Lanes on every PC
 
@@ -221,6 +239,9 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - Proxies: one for downloads only or for the whole PC, HTTP or SOCKS5, with a test and an off switch that puts back what was there.
 - Fewer adverts in every app: a choice of encrypted DNS services that block advert and tracker addresses, with one switch back. It can't remove adverts inside YouTube.
 - To check first: anti-cheat rules (off by default during protected games), what a dropped connection leaks, and how passwords are kept.
+- Looked at on 24 December 2026. VPN: the official WireGuard for Windows (MIT) for tunnels the user imports; EasyTier (LGPL-3.0, run as its own unchanged program) as "My network", which joins the user's own PCs, and friends' for LAN games, without a rented server; Tailscale (BSD-3-Clause) if it's already installed: show and switch it, no more.
+- Proxies: Windows' own proxy setting first, which needs nothing extra. One proxy for one app is what ProxyBridge (MIT) and ProxiFyre (AGPL-3.0, ideas only) do; check what driver each needs before choosing. v2rayN, Hiddify and Clash Verge Rev (all GPL-3.0) are for ideas on importing links, delay tests and a clear on/off only.
+- Anything that adds a network driver stays off while an anti-cheat game runs, and is tried against each anti-cheat's published rules before it ships.
 
 ## Alongside: an installer Windows trusts
 
