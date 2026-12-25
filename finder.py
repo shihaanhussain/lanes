@@ -15,7 +15,7 @@ import ctypes, difflib, email, html, json, os, re, sqlite3, stat, subprocess, sy
 from email import policy
 from pathlib import Path
 
-import cleaner, store, tobin
+import cleaner, oldoffice, store, tobin
 
 NOWIN = 0x08000000
 HIDDEN, SYSTEM, REPARSE = 0x2, 0x4, 0x400
@@ -23,6 +23,8 @@ CLOUD = 0x1000 | 0x40000 | 0x400000  # not on this PC: reading it would download
 TEXT_MAX = 300_000      # characters kept per file
 FILE_MAX = 100 << 20    # bigger documents are listed by name only
 STUCK_S = 45            # one document may take this long
+SCAN_PAGES = 40         # pages read from one scanned PDF
+READS = 2               # goes up when Lanes learns to read more kinds, so files it knew by name only are read again
 PAGE = 60
 
 TYPES = {
@@ -163,7 +165,7 @@ def _zipped(path, pattern):
     return "\n".join(out)
 
 
-def _pdf(path):
+def _pdf(path, ocr=None):
     import logging
     import pypdf
     logging.getLogger("pypdf").setLevel(logging.CRITICAL)
@@ -177,7 +179,20 @@ def _pdf(path):
         t = page.extract_text() or ""
         out.append(t)
         n += len(t)
+    if len("".join("".join(out).split())) < 20 * len(out):  # pages without words: pictures of paper, from a scanner
+        if not ocr:
+            raise Scan
+        for i in range(min(len(out), SCAN_PAGES)):
+            if n >= TEXT_MAX or not ocr.go():
+                break
+            t = ocr.page(path, i)
+            out.append(t)
+            n += len(t)
     return "\n".join(out)
+
+
+class Scan(Exception):
+    """A scanned PDF, met while reading pictures is switched off."""
 
 
 def _mail(path):
@@ -196,14 +211,21 @@ Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null=[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
 $null=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
 $null=[Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics,ContentType=WindowsRuntime]
+$null=[Windows.Data.Pdf.PdfDocument,Windows.Data.Pdf,ContentType=WindowsRuntime]
+$null=[Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]
+$n=([System.WindowsRuntimeSystemExtensions].GetMethods()|?{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction'})[0]
 $m=([System.WindowsRuntimeSystemExtensions].GetMethods()|?{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0]
 function Await($o,$t){$k=$m.MakeGenericMethod($t).Invoke($null,@($o));if(-not $k.Wait(20000)){throw 'slow'};$k.Result}
 $e=[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
 if(-not $e){'none';exit}
 'ready'
 while($null -ne ($p=[Console]::In.ReadLine())){try{
+$p,$q=$p.Split("`t")
 $f=Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($p)) ([Windows.Storage.StorageFile])
-$s=Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+if($null -ne $q){if($p -ne $was){$doc=Await ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($f)) ([Windows.Data.Pdf.PdfDocument]);$was=$p}
+$g=$doc.GetPage([uint32]$q);$o=[Windows.Data.Pdf.PdfPageRenderOptions]::new();$w=[Math]::Min(2200,[Math]::Max(1000,$g.Size.Width*2));$o.DestinationWidth=[uint32][Math]::Min($w,2200*$g.Size.Width/$g.Size.Height)
+$s=[Windows.Storage.Streams.InMemoryRandomAccessStream]::new();if(-not $n.Invoke($null,@($g.RenderToStreamAsync($s,$o))).Wait(20000)){throw 'slow'};$g.Dispose()
+}else{$s=Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])}
 try{$d=Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder])
 $x=[Math]::Max($d.PixelWidth,$d.PixelHeight);if($x -gt [Windows.Media.Ocr.OcrEngine]::MaxImageDimension){throw 'big'}
 $b=Await ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
@@ -214,11 +236,15 @@ $r=Await ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult]);ConvertTo-Json 
 
 class Ocr:
     """Windows' own text recognition, through one PowerShell that stays open while pictures are read."""
-    def __init__(self):
-        self.p, self.off = None, False
+    def __init__(self, go=lambda: True):
+        self.p, self.off, self.go = None, False, go
 
-    def read(self, path):
-        if self.off or "\n" in path:
+    def page(self, path, i):
+        """The words on one page of a PDF, which Windows draws first."""
+        return self.read(path, f"\t{int(i)}")
+
+    def read(self, path, page=""):
+        if self.off or "\n" in path or "\t" in path:
             return ""
         try:
             if not self.p or self.p.poll() is not None:
@@ -230,7 +256,7 @@ class Ocr:
                     self.close()
                     self.off = True
                     return ""
-            self.p.stdin.write(path + "\n")
+            self.p.stdin.write(path + page + "\n")
             self.p.stdin.flush()
             line = self.p.stdout.readline()
             return json.loads(line) if line else ""
@@ -258,7 +284,9 @@ def text_of(path, ext, size, ocr=None):
     elif ext in ZIPPED:
         t = _zipped(path, ZIPPED[ext])
     elif ext == "pdf":
-        t = _pdf(path)
+        t = _pdf(path, ocr)
+    elif ext in oldoffice.EXTS:
+        t = oldoffice.read(path, TEXT_MAX)
     elif ext == "eml":
         t = _mail(path)
     elif ext == "rtf":
@@ -271,7 +299,7 @@ def text_of(path, ext, size, ocr=None):
 
 
 def _has_text(ext):
-    return ext in PLAIN or ext in ZIPPED or ext in ("pdf", "eml", "rtf")
+    return ext in PLAIN or ext in ZIPPED or ext in oldoffice.EXTS or ext in ("pdf", "eml", "rtf")
 
 
 # ---------- building the index (its own process) ----------
@@ -356,6 +384,13 @@ def build(folders, kept=(), pictures=True, go=lambda: True, tell=lambda **k: Non
             c.execute("DELETE FROM files WHERE id=?", (i,))
             c.execute("DELETE FROM body WHERE rowid=?", (i,))
         c.commit()
+        was = c.execute("SELECT value FROM meta WHERE key='reads'").fetchone()
+        if not was or was[0] != str(READS):
+            c.execute(f"UPDATE files SET how='new' WHERE how='name' AND size>0 AND ext IN ('pdf',{','.join('?' * len(oldoffice.EXTS))})", oldoffice.EXTS)
+            c.execute("INSERT OR REPLACE INTO meta VALUES ('reads', ?)", (str(READS),))
+        if pictures:
+            c.execute("UPDATE files SET how='new' WHERE how='scan'")
+        c.commit()
         if not pictures:
             marks = ",".join("?" * len(PICTURES))
             todo = c.execute(f"SELECT id, path, name, ext, size FROM files WHERE how='new' AND ext NOT IN ({marks}) ORDER BY mtime DESC",
@@ -363,7 +398,7 @@ def build(folders, kept=(), pictures=True, go=lambda: True, tell=lambda **k: Non
         else:
             todo = c.execute("SELECT id, path, name, ext, size FROM files WHERE how='new' "
                              "ORDER BY ext IN ('png','jpg','jpeg','bmp','tif','tiff'), mtime DESC").fetchall()
-        ocr = Ocr()
+        ocr = Ocr(go)
         try:
             for k, (i, path, name, ext, size) in enumerate(todo):
                 if not go():
@@ -376,12 +411,18 @@ def build(folders, kept=(), pictures=True, go=lambda: True, tell=lambda **k: Non
                     c.commit()
                 how = "text"
                 try:
-                    t = text_of(path, ext, size, ocr)
+                    t = text_of(path, ext, size, ocr if pictures else None)
+                except Scan:  # read once reading pictures is switched on
+                    t, how = "", "scan"
                 except Exception:  # a damaged or locked document: listed by name
                     t, how = "", "skip"
+                if not go():  # stopped halfway through a long scan: it stays on the list
+                    c.execute("DELETE FROM stuck WHERE path=?", (path,))
+                    c.commit()
+                    return False
                 if t:
                     c.execute("UPDATE body SET text=? WHERE rowid=?", (_spaced(name + "\n" + t), i))
-                c.execute("UPDATE files SET how=? WHERE id=?", (how if t or how == "skip" else "name", i))
+                c.execute("UPDATE files SET how=? WHERE id=?", (how if t or how != "text" else "name", i))
                 if heavy:
                     c.execute("DELETE FROM stuck WHERE path=?", (path,))
                 if heavy or time.monotonic() - last > 1:

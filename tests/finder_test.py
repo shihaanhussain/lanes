@@ -95,6 +95,30 @@ def once():
 
 check("indexing stops when asked", finder.build([str(D)], kept, False, once) is False)
 
+# scanned PDFs and Office files from before 2007
+from PIL import Image, ImageDraw, ImageFont
+page = Image.new("RGB", (1240, 1754), "white")
+ImageDraw.Draw(page).text((120, 200), "Invoice from Greenfield Plumbing", fill="black", font=ImageFont.truetype("arial.ttf", 48))
+page.save(D / "scan.pdf", resolution=150)
+for f in ("old.doc", "old.xls"):
+    shutil.copy(Path(__file__).parent / "samples" / f, D / f)
+finder.build(finder.roots(), kept, False)
+how = lambda n: db.execute("SELECT how FROM files WHERE name=?", (n,)).fetchone()[0]
+check("a scanned PDF waits while reading pictures is off", how("scan.pdf") == "scan" and names("plumbing") == [])
+check("old Word and Excel files are read", names("greenhouse") == ["old.doc"] and names("marmalade") == ["old.xls"], (how("old.doc"), how("old.xls")))
+eyes = finder.Ocr()
+if eyes.page(str(D / "scan.pdf"), 0):
+    finder.build(finder.roots(), kept, True)
+    check("a scanned PDF is read once pictures are on", names("plumbing") == ["scan.pdf"] and how("scan.pdf") == "text", how("scan.pdf"))
+    check("a page that isn't there is safe", eyes.page(str(D / "scan.pdf"), 9) == "" and eyes.page(str(D / "bad.pdf"), 0) == "" and "Greenfield" in eyes.page(str(D / "scan.pdf"), 0))
+else:
+    print("SKIP reading scans: this Windows has no text recognition")
+eyes.close()
+db.execute("UPDATE files SET how='name' WHERE name='old.doc'"); db.execute("UPDATE body SET text='old.doc' WHERE rowid=(SELECT id FROM files WHERE name='old.doc')")
+db.execute("DELETE FROM meta WHERE key='reads'"); db.commit()
+finder.build(finder.roots(), kept, False)
+check("files an older Lanes knew by name only are read again", names("greenhouse") == ["old.doc"])
+
 # a document that keeps crashing the indexer
 db.execute("UPDATE files SET how='new' WHERE name='report.docx'")
 db.execute("INSERT OR REPLACE INTO stuck VALUES (?, 2)", (str(D / "report.docx"),)); db.commit()

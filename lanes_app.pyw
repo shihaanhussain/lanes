@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, weather, shots, recorder, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink
+import lanes, store, weather, shots, recorder, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink, filekit, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.63.0"
+VERSION = "1.64.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -444,7 +444,7 @@ class Api(controls.Controls):
         return self.running()
 
     def _daemon(self):
-        finder.busy[0] = fetch.busy[0] = speed.busy[0] = shots.busy[0] = in_game
+        finder.busy[0] = fetch.busy[0] = speed.busy[0] = shots.busy[0] = convert.busy[0] = in_game
         recorder.done[0] = recorded
         fetch.power[0], fetch.warn[0] = power_down, downloads_ended
         threading.Thread(target=keep_index, daemon=True, name="search updates").start()
@@ -653,7 +653,11 @@ class Api(controls.Controls):
             "drives": self._drives_level(),
             "net": self._net_total(),
             "up": round(time.time() - psutil.boot_time()),
+            "loose": nextup.loose(), "later": nextup.later(),
         }
+
+    def next_later(self, key):
+        nextup.not_now(str(key))
 
     @staticmethod
     def _sys_disk():
@@ -889,6 +893,130 @@ class Api(controls.Controls):
 
     def dl_folder(self, path):
         return fetch.set_folder(path)
+
+    # -- files --------------------------------------------------------------------------
+    def files_places(self):
+        return {**filer.places(), "tabs": store.get("files_tabs") or []}
+
+    def files_tabs(self, tabs):
+        store.put("files_tabs", [[str(p) for p in t][:40] for t in tabs if isinstance(t, list)][:10])
+
+    def files_look(self, path):
+        return filer.look(path)
+
+    def files_find(self, path, q):
+        return filer.find(path, q)
+
+    def files_picture(self, path):
+        return filer.picture(path)
+
+    def files_preview(self, path):
+        r = filer.preview(path)
+        if r.get("ext") == "zip" and not r.get("cloud") and not r.get("text"):
+            r["text"] = filekit.peek(r["path"])
+        return {**r, "convert": bool(not r.get("dir") and convert.kind_of(r.get("path", "")))}
+
+    def files_open(self, path):
+        return filer.open_path(path)
+
+    def files_show(self, path):
+        return filer.show(path)
+
+    def files_new(self, folder, name):
+        return filer.new_folder(folder, name)
+
+    def files_rename(self, path, name):
+        return filer.rename(path, name)
+
+    def files_recycle(self, paths):
+        return filer.recycle(paths)
+
+    def files_clashes(self, paths, folder):
+        return filer.clashes(paths, folder)
+
+    def files_put(self, paths, folder, move, taken="both"):
+        return filer.put(paths, folder, bool(move), str(taken))
+
+    def files_job(self):
+        return filer.job()
+
+    def files_stop(self):
+        filer.stop()
+
+    def files_undo(self):
+        return filer.undo()
+
+    def files_rename_plan(self, paths, how, a="", b=""):
+        return filekit.rename_plan(paths, str(how), a, b)
+
+    def files_rename_many(self, paths, how, a="", b=""):
+        return filekit.rename_many(paths, str(how), a, b)
+
+    def files_zip(self, paths):
+        return filekit.zip_up(paths)
+
+    def files_unzip(self, path):
+        return filekit.unzip(path)
+
+    def files_join(self, paths):
+        return filekit.join(paths)
+
+    def files_pages(self, path, pages, each=False):
+        return filekit.take(path, str(pages or ""), bool(each))
+
+    def files_details(self, path):
+        return filekit.details(path)
+
+    def files_checksum(self, path):
+        return filekit.checksum(path)
+
+    def files_same(self, a, b):
+        return filekit.same(a, b)
+
+    def files_tag(self, paths, name, on):
+        return filer.tag(paths, name, bool(on))
+
+    def files_tagged(self, name):
+        return filer.with_tag(str(name))
+
+    def files_tag_edit(self, old, name="", colour=""):
+        return filer.tag_edit(old, name, colour)
+
+    def convert_state(self):
+        return {**convert.state(), "helper": dict(dltools.STATE)}
+
+    def convert_add(self, paths):
+        return convert.add(paths)
+
+    def convert_pick(self):
+        import webview
+        ends = lambda s: ";".join("*." + e for e in sorted(s))
+        r = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True, file_types=(
+            f"Files Lanes converts ({ends(convert.PILLOW | convert.WINDOWS | convert.SOUND | convert.VIDEO | papers.WORDY | papers.SHEET | papers.SLIDES | {'pdf'})})", "All files (*.*)"))
+        return convert.add(r) if r else ""
+
+    def convert_to(self, i, to):
+        convert.set_to(i, str(to))
+
+    def convert_remove(self, i=None):
+        convert.remove(i)
+
+    def convert_option(self, name, value):
+        return convert.set_option(str(name), value)
+
+    def convert_start(self):
+        return convert.start()
+
+    def convert_stop(self):
+        convert.stop()
+
+    def convert_picture(self, i):
+        p = convert.source(i)
+        return filer.picture(p) if p else ""
+
+    def convert_open(self, i, show=False):
+        p = convert.result(i)
+        return "That file isn't there any more." if not p else ("" if filer.show(p) else "It isn't there any more.") if show else filer.open_path(p)
 
     # -- screenshots and recording --------------------------------------------------------
     def shots_state(self):
@@ -2397,6 +2525,8 @@ def quit_all():
         attempt("downloads", fetch.stop)
         attempt("tidy", tidy.stop)
         attempt("screenshots", shots.stop)
+        attempt("files", filer.stop)
+        attempt("convert", convert.stop)
         attempt("recording", recorder.stop)
         attempt("stills", recorder.stop_scenes)
         attempt("commands", COMMANDS.stop)
@@ -2644,6 +2774,15 @@ def main():
             home.append(url)
         elif url.split("/", 3)[:3] != home[0].split("/", 3)[:3]:
             w.load_url(home[0])
+        try:  # files dropped on Files or Convert: the page can't see where they are, Windows tells Lanes
+            w.dom.document.events.drop += dropped
+        except Exception as exc:
+            log_crash("drop", repr(exc))
+
+    def dropped(e):
+        paths = [f["pywebviewFullPath"] for f in (e.get("dataTransfer") or {}).get("files", []) if f.get("pywebviewFullPath")]
+        if paths:
+            w.evaluate_js(f"filesDropped({json.dumps(paths)})")
     w.events.loaded += loaded
     API.start_stop()  # Lanes starts with the window
     if (getattr(sys,"frozen",False) and "--selftest" not in sys.argv and
@@ -2818,6 +2957,15 @@ def selftest():
             js("document.getElementById('eq-space').click()")
             check("equalizer components",js("document.querySelectorAll('#eq-bands input').length===10 && !!document.getElementById('eq-file').onchange"))
             check("Windows input controls",len(API.input_options()["values"])==4)
+            js("showTab('files')")
+            for _ in range(40):
+                if js("!!document.querySelector('#fx-cols .fx-col') && !!document.querySelector('#fx-places .fx-r')"):
+                    break
+                time.sleep(.1)
+            check("Files shows folders side by side", js("!!document.querySelector('#fx-cols .fx-col') && document.querySelectorAll('#fx-places .fx-r').length>3"))
+            js("showTab('convert')")
+            time.sleep(.5)
+            check("Convert is ready for files", js("!!CV.s && !!document.getElementById('cv-drop').onclick && typeof filesDropped==='function'"))
             check("device control buttons",js("['input-read','onboard-read','thermal-open'].every(k=>!!document.getElementById(k).onclick)"))
             check("video memory field",js("document.getElementById('ai-video').type==='number'"))
             check("network comparison and recovery controls",js("['path-test','path-watch','path-stop'].every(id=>typeof document.getElementById(id).onclick==='function') && document.getElementById('path-stop').hidden"))
