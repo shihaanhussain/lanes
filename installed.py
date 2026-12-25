@@ -127,10 +127,24 @@ def _measure(folders):
         _JOB["running"] = False
 
 
+def icon_id(e):
+    """The id app_icons() knows this entry's logo by, or ""."""
+    import lanes, hashlib
+    p = "" if is_riot(e["name"], e["publisher"], e["folder"]) else _icon_path(e["icon_raw"])
+    if not p:
+        return ""
+    ico = hashlib.md5(p.encode("utf-8", "replace")).hexdigest()[:12]
+    lanes._ICON_SRC[ico] = p
+    return ico
+
+
+def can_uninstall(e):
+    return bool(e["uninstall"]) and not e["noremove"] and not is_riot(e["name"], e["publisher"], e["folder"])
+
+
 def listing():
     """{"apps": [...], "measuring": folders left, "total": bytes}. Apps without a size from the installer get their
     folder measured in the background; the page asks again to pick the sizes up."""
-    import lanes, hashlib
     if not _SIZES:
         _SIZES.update(store.get("app_sizes") or {})
     apps, todo = [], []
@@ -143,16 +157,10 @@ def listing():
             size, how = m[0], "measured" if m[2] else "partial"
         elif folder and not size and not m:
             todo.append(folder)
-        ico = ""
-        if not riot:
-            p = _icon_path(e["icon_raw"])
-            if p:
-                ico = hashlib.md5(p.encode("utf-8", "replace")).hexdigest()[:12]
-                lanes._ICON_SRC[ico] = p
         apps.append({"id": e["id"], "name": e["name"], "publisher": e["publisher"], "version": e["version"],
                      "date": e["date"] if len(e["date"]) == 8 and e["date"].isdigit() else "", "size": size, "how": how,
-                     "folder": folder, "ico": ico, "riot": riot,
-                     "can_uninstall": bool(e["uninstall"]) and not e["noremove"] and not riot})
+                     "folder": folder, "ico": icon_id(e), "riot": riot,
+                     "can_uninstall": can_uninstall(e)})
     import storeapps
     rows, loading = storeapps.rows()
     for a in rows or []:

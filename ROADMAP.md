@@ -207,11 +207,16 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - Every engine file was read for faults, and the page was checked in sections. No new features.
 - Undo and restore keep the first value and carry on past one failure. Nothing already saved is written over.
 
-## 1.65: Apps and Windows settings
+## 1.65: Apps (built 25 December 2026)
 
-- **Apps**, a place of its own: find, install, update and remove programs from winget, one at a time or all together, with the maker, the source and any admin prompt shown before anything starts. Scoop and Chocolatey too when they're already on the PC. Prompted by UniGetUI (MIT).
+- **Apps**, a place of its own: find, install, update and remove programs from winget, one at a time or all together, with the maker, the source and any admin prompt shown before anything starts. Prompted by UniGetUI (MIT).
 - Hold an app at its version, skip an update, and save the list of installed apps to put them on a new PC.
 - **Good free apps**: a short list of open-source programs for Windows with one line on each, such as 7-Zip, VLC, Joplin, KeePassXC, LocalSend, Krita, LibreOffice and qBittorrent. Installed through winget from their makers; Lanes bundles none.
+
+## Later, no version yet: Windows settings and smaller game folders
+
+- Each needs its design picked first.
+- Scoop and Chocolatey in Apps, when they're already on the PC.
 - Privacy, taskbar, Start and Explorer settings, each showing its present state and with Undo.
 - Compress game folders with Windows' own compression.
 - Left out: lowering UAC, turning off updates or virus protection, custom Windows installers.
