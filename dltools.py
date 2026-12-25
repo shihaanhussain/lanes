@@ -10,7 +10,7 @@ import store
 
 NOWIN = 0x08000000
 KIT = store.HOME / "tools"
-WINGET = {"ffmpeg": "Gyan.FFmpeg.Essentials", "deno": "DenoLand.Deno"}
+WINGET = {"ffmpeg": "Gyan.FFmpeg.Essentials", "deno": "DenoLand.Deno", "libreoffice": "TheDocumentFoundation.LibreOffice"}
 INDEX, FILES = "https://pypi.org/pypi/", "https://files.pythonhosted.org/"
 VER = re.compile(r"\d{1,5}(\.\d{1,8}){1,4}")
 STATE = {"busy": "", "msg": "", "ok": True}
@@ -41,6 +41,9 @@ def newer():
 
 def find(name):
     """A helper's path: on PATH, or where winget puts it, which a running program doesn't see on PATH yet."""
+    if name == "libreoffice":
+        import papers
+        return papers.libre() or None
     p = shutil.which(name)
     if p:
         return p
@@ -140,7 +143,7 @@ def _winget(name, verb="install"):
                         "--accept-source-agreements", "--disable-interactivity"], capture_output=True, timeout=1800, creationflags=NOWIN)
     code = r.returncode & 0xFFFFFFFF
     _OK.clear()
-    nice = {"ffmpeg": "ffmpeg", "deno": "Deno"}[name]
+    nice = {"ffmpeg": "ffmpeg", "deno": "Deno", "libreoffice": "LibreOffice"}[name]
     if verb == "upgrade" and code in (0x8A15002B, 0x8A150014):  # nothing newer, or another edition of it
         return ""
     p = find(name)

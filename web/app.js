@@ -2762,6 +2762,8 @@ function showTab(v) {
   if (v === "monitors") { loadMonitors(); loadBoxes(); }
   if (v === "search") loadFind();
   if (v === "speed") loadSpeed();
+  if (v === "files") loadFiles();
+  if (v === "convert") loadConvert();
   if (v === "shots") loadShots();
   if (v === "record") { loadShots(); loadRec(); }
   if (v === "downloads") { loadDl(); loadTidy(); }
@@ -2826,6 +2828,19 @@ function goTab(v, sel) {
   seg($("#tabs"), v, showTab); showTab(v);
   if (sel) setTimeout(() => { const el = typeof sel === "string" ? $(sel) : sel; revealSection(el); el?.scrollIntoView({ block: "start", behavior: "smooth" }); el?.classList.add("flash"); setTimeout(() => el?.classList.remove("flash"), 1400); }, 60);
 }
+const NEXT = { drives: () => goTab("clean", "#dh-card"), battery: () => goTab("clean", "#bat-card"), faceit: () => goTab("mouse"), update: () => goTab("settings"), disk: () => goTab("clean"), watch: () => goTab("clean", "#dh-card"),
+  loose: () => goTab("downloads", "#td-card"), up: () => showHogs("perf") };
+function nextLine(n) {  // the most pressing thing: [key, the line, the button]
+  const gb = b => b >= 1024 ** 3 ? Math.floor(b / 1024 ** 3) + " GB" : fmtB(b), days = Math.floor((n.up || 0) / 86400);
+  return [n.drives?.level === "bad" && ["drives", "A drive is failing. Copy what matters off it first.", "See which"],
+    n.battery && !n.battery.plugged && n.battery.pct <= 20 && ["battery", `The battery is at ${n.battery.pct}%.`, "Battery"],
+    n.faceit && ["faceit", "FACEIT is running, so your mouse curve is on hold.", "Mouse"],
+    n.disk && n.disk.free / n.disk.total < .1 && ["disk", `${n.disk.root} has only ${gb(n.disk.free)} left.`, "Free up space"],
+    n.drives?.level === "watch" && ["watch", "One of your drives is wearing out.", "See which"],
+    S.update && ["update", `Lanes ${S.update.version} is ready.`, "See the update"],
+    n.loose && ["loose", `Downloads has ${n.loose} loose files.`, "Tidy them"],
+    days >= 14 && ["up", `This PC has been on for ${days} days. A restart finishes updates and frees memory.`, "What's running"]].find(x => x && !(n.later || []).includes(x[0]));
+}
 function renderNow() {
   const n = NOW, box = $("#now");
   if (!n || !box) return;
@@ -2846,7 +2861,8 @@ function renderNow() {
     chip("up", "clock", `Up ${n.up >= 86400 ? Math.floor(n.up / 86400) + "d " : ""}${Math.floor(n.up % 86400 / 3600)}h ${Math.floor(n.up % 3600 / 60)}m`, "Time since Windows started. A restart now and then clears leaks and finishes updates."),
   ].filter(Boolean);
   setVal(box, all.join(""));
-  setVal($("#h-note"), all.filter(c => /nchip (warn|bad)"/.test(c)).join(""));  // Home only speaks up when something needs you
+  const next = nextLine(n);  // Home says one thing at a time, and only when something needs you
+  setVal($("#h-note"), next ? `<span>${esc(next[1])}</span><button data-next="${next[0]}">${esc(next[2])}</button><button class="nx" data-later="${next[0]}">Not now</button>` : "");
   const chips = [...box.children];  // narrow window: the least important chips go first, from the right
   for (let i = chips.length - 1; i > 0 && box.scrollWidth > box.clientWidth; i--) chips[i].hidden = true;
 }
@@ -3013,7 +3029,12 @@ function wire() {
       toast(steps.length?"Shortcut saved":"Shortcut removed");
     }).catch(e=>toast(e.message||String(e)));
   }
-  for (const id of ["#now", "#h-note"]) $(id).addEventListener("click", e => { const c = e.target.closest("[data-now]"); if (c) nowClick(c.dataset.now, c); });
+  $("#now").addEventListener("click", e => { const c = e.target.closest("[data-now]"); if (c) nowClick(c.dataset.now, c); });
+  $("#h-note").addEventListener("click", async e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.next) return NEXT[b.dataset.next]();
+    NOW.later = [...(NOW.later || []), b.dataset.later]; renderNow(); await call("next_later", b.dataset.later);
+  });
   $("#srch-btn").onclick = showSearch;
   wireStorage(); wireStorageKeys(); wireJunk();
 function wireQuick() {

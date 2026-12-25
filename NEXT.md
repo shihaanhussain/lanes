@@ -2,6 +2,16 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.64.0
+
+- `filer.py`: Files. Never writes over a file; one background job at a time (`_JOB`), which `filekit.py` shares. `web/files.js`: one column for each open folder.
+- `filekit.py`: rename many, zip, unzip, join, take pages, details, checksum, compare. Unzipping refuses names that lead out of the folder and keeps Windows' mark for files from the internet.
+- `convert.py`: pictures (Pillow, and Windows for HEIC and raw), sound and video (ffmpeg). `papers.py`: documents. Office opens a copy, read-only, macros off, in a process of its own that is closed after. Word is never given a PDF: it shows a hidden question and waits for ever.
+- `nextup.py`: the one line on Home. "Not now" lasts a week.
+- `oldoffice.py`: .doc, .xls and .ppt through Windows' own reader. Search reads scanned PDFs, 40 pages of each.
+- Dropped files: the page can't see their paths, so `lanes_app.dropped` hands them to `filesDropped`. Tried with real files on a real window.
+- Not tested for real: LibreOffice (only a stand-in; it isn't on the test PC), Office older than 365, Office with a document open in PowerPoint, cloud-only files, a phone or camera as a drive.
+
 # Lanes 1.63.0
 
 - `web/home.js`: Home. One row of modes by default; `Home.pick(true)` opens the big cards. `web/look.js`: Look and feel, kept in the page's storage on this PC; one canvas for the backdrop, one for the mood, still in a game, behind other windows and with less motion. At most 7% of one processor core on Home, 0.4% elsewhere (measured in headless Edge; the graphics card's share wasn't measured).

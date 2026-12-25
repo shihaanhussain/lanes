@@ -1,0 +1,70 @@
+// Convert: a list of files, what each should become, and one button.
+const CV = { s: null, timer: 0, sig: "", helper: "" };
+const CV_Q = { high: "High quality", medium: "Medium quality", small: "Small files" };
+const CV_SIDE = { 0: "Full size", 3840: "Up to 4K", 1920: "Up to 1920", 1280: "Up to 1280" };
+const CV_NAME = { DOCX: "Word (DOCX)", DOC: "Old Word (DOC)", XLSX: "Excel (XLSX)", XLS: "Old Excel (XLS)", PPTX: "PowerPoint (PPTX)", PPT: "Old PowerPoint", TXT: "Plain text", HTML: "Web page" };
+const CV_SOUND = ["MP3", "M4A", "WAV", "FLAC", "Opus", "OGG", "AAC", "AIFF", "WMA"];
+const cvKinds = r => {  // a film's kinds in two groups, so sound only is easy to find
+  const opt = l => l.map(t => `<option value="${t}" ${t === r.to ? "selected" : ""}>${CV_NAME[t] || t}</option>`).join(""), snd = r.can.filter(t => CV_SOUND.includes(t));
+  return r.kind === "video" ? `<optgroup label="Video">${opt(r.can.filter(t => !snd.includes(t)))}</optgroup><optgroup label="Only the sound">${opt(snd)}</optgroup>` : opt(r.can);
+};
+async function loadConvert() {
+  clearTimeout(CV.timer);
+  CV.s = await call("convert_state");
+  cvDraw();
+  if ((CV.s.running || CV.s.helper.busy) && tab === "convert") CV.timer = setTimeout(loadConvert, 400);
+}
+const cvState = r => r.state === "done" ? `${fmtB(r.after)}<button class="btn sm ghost" data-show="${r.id}">Show</button><button class="btn sm" data-open="${r.id}">Open</button>`
+  : r.state === "working" ? (r.kind === "image" || !r.pct ? "Working…" : `${r.pct}%<div class="st-track"><i style="width:${r.pct}%"></i></div>`) : r.state === "waiting" ? (CV.s.waiting ? "After your game" : "Waiting") : r.state === "failed" ? esc(r.error) : r.state === "stopped" ? "Stopped" : "";
+function cvDraw() {
+  const s = CV.s, rows = s.rows, todo = rows.filter(r => ["ready", "failed", "stopped"].includes(r.state)), h = s.helper;
+  if (CV.helper && !h.busy && h.msg) toast(h.msg, h.ok ? 3200 : 7000);
+  CV.helper = h.busy;
+  $("#cv-drop").classList.toggle("less", !!rows.length);
+  $("#cv-need").hidden = s.ffmpeg || !rows.some(r => ["audio", "video"].includes(r.kind));
+  $("#cv-office").hidden = !rows.some(r => r.short); $("#cv-libre").disabled = !!h.busy; $("#cv-libre").textContent = h.busy === "libreoffice" ? "Getting it…" : "Get LibreOffice…";
+  $("#cv-get").disabled = !!h.busy; $("#cv-get").textContent = h.busy === "ffmpeg" ? "Getting it…" : "Get ffmpeg…";
+  const sig = JSON.stringify(rows.map(r => [r.id, r.to, r.can, ["waiting", "working"].includes(r.state)]));
+  if (sig !== CV.sig) {  // the list itself changed; otherwise only the last column moves
+    CV.sig = sig; const had = document.activeElement?.dataset?.to;
+    $("#cv-list").innerHTML = rows.map(r => { const live = ["waiting", "working"].includes(r.state); return `<div class="cv-r" data-id="${r.id}">${r.kind === "audio" ? icon("music") : ["doc", "sheet", "slides"].includes(r.kind) ? icon("file") : `<span class="fx-t" data-cvpic="${r.id}"></span>`}<span><b title="${esc(r.name)}">${esc(r.name)}</b><small>${{ image: "Picture", audio: "Sound", video: "Video", doc: "Document", sheet: "Spreadsheet", slides: "Slides", pdf: "PDF" }[r.kind]} · ${fmtB(r.size)}</small></span>
+      <label class="cv-to">to<select class="field" data-to="${r.id}" aria-label="What ${esc(r.name)} becomes" ${live ? "disabled" : ""}>${cvKinds(r)}</select></label><span class="cv-st"></span><button class="cv-x" data-rm="${r.id}" aria-label="Take ${esc(r.name)} off the list" ${live ? "disabled" : ""}>×</button></div>`; }).join("");
+    if (had) $(`[data-to="${had}"]`)?.focus();
+    $$("[data-cvpic]").forEach(async e => { const u = await api.convert_picture(+e.dataset.cvpic).catch(() => ""); if (u) e.style.backgroundImage = `url("${u}")`; });
+  }
+  rows.forEach(r => { const e = $(`.cv-r[data-id="${r.id}"] .cv-st`); if (e) { setVal(e, cvState(r)); e.classList.toggle("bad", r.state === "failed"); } });
+  $("#cv-go").hidden = !rows.length;
+  $("#cv-start").textContent = s.running ? "Stop" : todo.length ? `Convert ${todo.length === 1 ? "1 file" : `${todo.length} files`}` : "All done";
+  $("#cv-start").disabled = !s.running && !todo.length; $("#cv-start").classList.toggle("primary", !s.running);
+  $("#cv-quality").textContent = CV_Q[s.options.quality];
+  $("#cv-folder").textContent = s.options.folder ? `Save to ${s.options.folder.replace(/\\+$/, "").split("\\").pop()}` : "Save next to the originals"; $("#cv-folder").title = s.options.folder;
+  $("#cv-more").textContent = CV_SIDE[s.options.side] + (s.options.clean ? ", details removed" : "");
+  $("#cv-more").disabled = $("#cv-quality").disabled = $("#cv-folder").disabled = $("#cv-clear").disabled = s.running;
+  const did = rows.filter(r => r.state === "done"), was = did.reduce((a, r) => a + r.size, 0), now = did.reduce((a, r) => a + r.after, 0);
+  setVal($("#cv-said"), s.waiting ? "Waiting for your game to end" : !s.running && did.length && now < was ? `${fmtB(was - now)} smaller than the originals` : "");
+}
+async function cvAdd(paths) { const why = await call("convert_add", paths); if (why) toast(why); loadConvert(); }
+const cvDrop = $("#cv-drop"), cvPage = $("#v-convert");
+cvDrop.onclick = async () => { const why = await call("convert_pick"); if (why) toast(why); loadConvert(); };
+cvPage.addEventListener("dragover", e => { if (e.dataTransfer.types.includes("Files")) { e.dataTransfer.dropEffect = "copy"; cvDrop.classList.add("over"); } });
+for (const t of ["dragleave", "drop"]) cvPage.addEventListener(t, () => cvDrop.classList.remove("over"));  // the paths come from Windows: see filesDropped
+$("#cv-get").onclick = async () => { const why = await getHelper("ffmpeg"); if (why) toast(why); loadConvert(); };
+$("#cv-libre").onclick = async () => { const why = await getHelper("libreoffice"); if (why) toast(why); loadConvert(); };
+$("#cv-more").onclick = e => { const set = (k, v) => async () => { await call("convert_option", k, v); loadConvert(); };
+  popMenu(e.currentTarget, [{ head: "Longest side of pictures and video" }, ...[0, 3840, 1920, 1280].map(n => ({ label: CV_SIDE[n], on: CV.s.options.side === n, run: set("side", n) })), "-", { label: "Remove hidden details, like the place", on: CV.s.options.clean, run: set("clean", !CV.s.options.clean) }]); };
+$("#cv-start").onclick = async () => { if (CV.s.running) await call("convert_stop"); else { const why = await call("convert_start"); if (why) toast(why); } loadConvert(); };
+$("#cv-clear").onclick = async () => { await call("convert_remove"); loadConvert(); };
+$("#cv-quality").onclick = e => popMenu(e.currentTarget, Object.entries(CV_Q).map(([k, t]) => ({ label: t, on: CV.s.options.quality === k, run: async () => { await call("convert_option", "quality", k); loadConvert(); } })));
+$("#cv-folder").onclick = e => popMenu(e.currentTarget, [{ label: "Next to the originals", on: !CV.s.options.folder, run: async () => { await call("convert_option", "folder", ""); loadConvert(); } },
+  { label: "Choose a folder…", on: !!CV.s.options.folder, run: async () => { const p = await call("pick_folder"); if (p) { const why = await call("convert_option", "folder", p); if (why) toast(why); loadConvert(); } } }]);
+$("#cv-list").addEventListener("change", async e => {
+  const id = +e.target.dataset.to, to = e.target.value, r = CV.s.rows.find(x => x.id === id); if (!r) return;
+  await call("convert_to", id, to); await loadConvert();
+  const more = CV.s.rows.filter(x => x.id !== id && x.kind === r.kind && x.to !== to && x.can.includes(to) && !["waiting", "working"].includes(x.state)).length;
+  if (more) setVal($("#cv-said"), `<button class="btn sm ghost" id="cv-all">Set ${more} more to ${esc(to)}</button>`), $("#cv-all").onclick = async () => { await call("convert_to", null, to); loadConvert(); };
+});
+$("#cv-list").addEventListener("click", async e => {
+  const d = e.target.closest("button")?.dataset; if (!d) return;
+  if (d.rm) { await call("convert_remove", +d.rm); return loadConvert(); }
+  const id = d.open || d.show; if (id) { const why = await call("convert_open", +id, !!d.show); if (why) toast(why); }
+});

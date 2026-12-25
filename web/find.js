@@ -268,7 +268,8 @@ function wireDl() {
   });
 }
 wireFind(); wireDl();
-async function getHelper(id) {  // ffmpeg or Deno, after a yes. Why it did not start, or ""
+async function getHelper(id) {  // ffmpeg, Deno or LibreOffice, after a yes. Why it did not start, or ""
+  if (id === "libreoffice") return await modal({ title: "Get LibreOffice?", ok: "Get it", body: "Windows' own installer, winget, downloads it from its makers, The Document Foundation. It's a large download, free and open source (MPL-2.0), and Windows asks for permission to install it. Continuing accepts its licence and winget's source terms." }) ? call("dl_helper", id) : "";
   const ff = id === "ffmpeg";
   if (!(await modal({ title: `Get ${ff ? "ffmpeg" : "Deno"}?`, ok: "Get it",
       body: ff ? "Windows' own installer, winget, downloads it from its Windows builder, gyan.dev. It's a large download, free and open source (GPL-3.0). Continuing accepts its licence and winget's source terms."

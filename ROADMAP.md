@@ -188,11 +188,14 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - Stills from a video: open a file or a downloaded trailer, step frame by frame, save the exact frame as a full-size PNG, or let Lanes pick one sharp still per scene. Taken from the file with ffmpeg, so a 4K video gives 3840-wide stills. HDR is turned into normal colours. Copy-protected films can't be captured.
 - Prompted by ShareX, Greenshot, Flameshot and OBS Studio (all GPL): ideas only, no code. ShareX's automatic uploads are left out: a capture stays on the PC. Off while an anti-cheat game runs.
 
-## 1.64: Files
+## 1.64: Files and Convert (built 25 December 2026)
 
 - A Files tab: folder tabs, tags, preview, copy, move, rename, recycle, with Search inside it. File Explorer stays.
-- Search reads scanned PDFs and old Office files. One "do this next" line on Overview.
-- Convert: drop files in, pick what they should become, all on this PC with no upload and no size limit. Pictures (PNG, JPG, WebP, AVIF, HEIC where Windows can read it), sound and video through the ffmpeg Lanes already installs, many at once, originals kept. Prompted by VERT (AGPL-3.0): ideas only, no code. Documents only if a small, well-licensed tool does them properly.
+- Search reads scanned PDFs and old Office files. One "do this next" line on Home.
+- Convert: drop files in, pick what they should become, all on this PC with no upload and no size limit. Pictures (PNG, JPG, WebP, AVIF, HEIC where Windows can read it), sound and video through the ffmpeg Lanes already installs, many at once, originals kept. Prompted by VERT (AGPL-3.0): ideas only, no code.
+- Documents, asked for by the owner: Word, Excel, PowerPoint, OpenDocument, PDF, web pages and text. Microsoft Office does them where it is installed, or LibreOffice (MPL-2.0), which Lanes offers to get. A PDF becomes a Word document without either: words, sizes and pictures, but tables and columns turn into plain paragraphs.
+- From the list of tools on jellykit.site, ideas only: rename many, zip and unzip, join PDFs, take pages out, what a file really is, checksums, comparing two files, size limits and removing hidden photo details. Left out: calculators, photo effects, and removing watermarks or PDF passwords.
+- For a later version: trim and crop video, rotate pages, number pages, sign and black out PDFs.
 
 ## 1.65: Apps and Windows settings
 
