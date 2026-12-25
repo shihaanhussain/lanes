@@ -4,7 +4,7 @@ Pictures go through Pillow, and HEIC and camera raw photos through Windows' own 
 go through ffmpeg, which the user gets on this page or Downloads. Documents are in papers.py. A result is written under a working name and only takes its
 real one when it is whole, so a stopped or failed file leaves nothing half-made. A name that is taken gets a number. New files
 wait while a game's mode is on."""
-import os, re, shutil, subprocess, threading, time
+import os, re, shutil, subprocess, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -154,7 +154,14 @@ def start():
         for r in todo:
             r.update(state="waiting", pct=0, error="", out="", after=0)
         _S.update(running=True, stop=False)
-    threading.Thread(target=_run, args=(todo, tool, o), daemon=True, name="convert").start()
+    try:
+        threading.Thread(target=_run, args=(todo, tool, o), daemon=True, name="convert").start()
+    except (RuntimeError, OSError):
+        with _LOCK:
+            for r in todo:
+                r["state"] = "ready"
+            _S["running"] = False
+        return "The conversion couldn't start. Try again."
     return ""
 
 
@@ -191,7 +198,7 @@ def _one(r, tool, o):
         r["state"] = "stopped"
         return
     r["state"] = "working"
-    part = None
+    work = None
     try:
         src = Path(r["path"])
         folder = Path(o["folder"] or src.parent)
@@ -199,7 +206,8 @@ def _one(r, tool, o):
             raise ValueError(why)
         ext = {"Opus": "opus"}.get(r["to"], r["to"].lower())
         pages = r["kind"] == "pdf" and r["to"] in OUT["image"]  # a folder with a picture of every page
-        part = folder / (f".{src.stem[:100]} {os.getpid()}-{r['id']}.lanes-part" + ("" if pages else f".{ext}"))
+        work = Path(tempfile.mkdtemp(dir=folder, prefix=".lanes-part-"))
+        part = work / ("pages" if pages else f"result.{ext}")
         if r["kind"] == "image":
             _picture(src, part, r["to"], o["quality"], o["side"], o["clean"])
         elif r["kind"] in papers.OUT:
@@ -222,6 +230,8 @@ def _one(r, tool, o):
                 break
             except FileExistsError:
                 continue
+        else:
+            raise ValueError("Every name Lanes tried is taken.")
         r.update(out=str(out), after=sum(f.stat().st_size for f in out.iterdir()) if pages else out.stat().st_size, pct=100, state="done")
     except Stopped:
         r["state"] = "stopped"
@@ -234,11 +244,8 @@ def _one(r, tool, o):
     except Exception:
         r.update(state="failed", error="That file is damaged, or not a kind Lanes can read.")
     finally:
-        if part and part.exists():
-            try:
-                shutil.rmtree(part) if part.is_dir() else part.unlink()  # only ever Lanes' own working file
-            except OSError:
-                pass
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 # HEIC and raw photos, read by Windows and handed over as a PNG, the right way up and in normal colours
@@ -424,10 +431,16 @@ def _film(tool, src, part, r, q, side=0, clean=False):
         p = subprocess.Popen([tool, "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file,pipe", "-i", str(src), *args, "-progress", "pipe:1", "-stats_period", "0.5", str(part)],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN | GENTLE)
         _S["procs"].add(p)
-        errs = []
-        t = threading.Thread(target=lambda e=p.stderr: errs.append(e.read()[-3000:]), daemon=True)
-        t.start()
+        errs = bytearray()
+        def drain(pipe=p.stderr, tail=errs):
+            while block := pipe.read(65536):
+                tail.extend(block)
+                del tail[:-3000]
+        t = threading.Thread(target=drain, daemon=True)
         try:
+            t.start()
+            if _S["stop"]:
+                p.kill()
             for line in p.stdout:
                 m = re.match(rb"out_time_us=(\d+)", line)
                 if m and i["secs"]:
@@ -442,7 +455,7 @@ def _film(tool, src, part, r, q, side=0, clean=False):
             raise Stopped
         if p.returncode == 0:
             return
-        said = b"".join(errs).decode("utf-8", "replace")
+        said = errs.decode("utf-8", "replace")
         if "No space left" in said:
             raise ValueError("There isn't enough room on that drive.")
     raise ValueError("ffmpeg couldn't convert that file, and nothing was saved.")

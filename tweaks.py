@@ -425,14 +425,17 @@ def admin_run():
     k32 = ctypes.windll.kernel32
     k32.CreateMutexW.restype = wintypes.HANDLE
     lock = k32.CreateMutexW(None, False, "Global\\LanesAdminQueue")
-    if lock and k32.WaitForSingleObject(lock, 600_000) not in (0, 0x80):  # 0x80: the holder died, we own it now
+    if not lock:
         return
     try:
-        _admin_queue()
-    finally:
-        if lock:
+        if k32.WaitForSingleObject(lock, 600_000) not in (0, 0x80):  # 0x80: abandoned, now ours
+            return
+        try:
+            _admin_queue()
+        finally:
             k32.ReleaseMutex(lock)
-            k32.CloseHandle(lock)
+    finally:
+        k32.CloseHandle(lock)
 
 
 def _admin_queue():
@@ -477,9 +480,16 @@ def _admin_do(req):
                 res["stopped"] = stopped
         elif cmd == "updates_on":
             back = [s for s in state.get("stopped", []) if s in UPDATE_SERVICES]  # the file is user-writable
+            res["started"], state["stopped"] = [], []
             for s in back:
-                _run("sc", "start", s)
-            res["started"], state["stopped"] = back, []
+                try:
+                    if _run("sc", "start", s).returncode in (0, 1056):  # already running
+                        res["started"].append(s)
+                        continue
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+                state["stopped"].append(s)
+                res["ok"] = False
         elif cmd == "purge":
             r = purge_standby()
             res.update(ok=r is True, **({} if r is True else {"why": r}))
@@ -764,7 +774,16 @@ def apply(prof, rec=None, keep=None):
     return rec
 
 
-def undo(rec):
+def without(prof, pending):
+    """The profile less what an earlier mode changed and couldn't put back yet: setting it again would lose the user's
+    own value. The rest of the mode still works."""
+    asks = {"power": ("power", "power_plan", "power_policy"), "power_policy": ("power_policy",), "energy_saver": ("energy_saver",),
+            "dnd": ("dnd",), "updates": ("pause_updates",), "net": ("limit_net",)}
+    drop = {k for p in pending for k in asks.get(p, ())}
+    return {k: v for k, v in prof.items() if k not in drop}
+
+
+def undo(rec, pending=None):
     """Put back everything apply() changed. Safe to call twice.
     Returns what could not be put back, in plain words ([] when everything is back)."""
     left = []
@@ -772,31 +791,43 @@ def undo(rec):
         return left
     # Only what is still as Lanes left it goes back. A power plan or Do Not Disturb setting the user changed
     # themself while the mode was on is theirs and stays.
-    if rec.get("energy_saver"):
-        import quick
-        if not quick.restore_saver(rec["energy_saver"]):
-            left.append("energy saver threshold")
-    if rec.get("power_policy"):
-        import power_policy
-        if not power_policy.mode_restore(rec["power_policy"]):
-            left.append("processor and timeout settings")
-    p = rec.get("power")
-    if p and p.get("old"):
-        now = power_get()[0]
-        if (not p.get("new") or now is None or now == p["new"]) and not power_set(p["old"]):
-            left.append("power plan")
-    d = rec.get("dnd")
-    if d and d.get("old") is not None and dnd_get() in (2, None) and not dnd_set(d["old"]):
-        left.append("Do Not Disturb")
-    # asked = the request was queued; it may have run after apply() stopped waiting, so put it back regardless
-    if rec.get("updates", {}).get("stopped") or rec.get("updates", {}).get("asked"):
-        r = admin("updates_on")
-        if not (r and r.get("ok")) and rec["updates"].get("stopped"):
-            left.append("Windows Update")
-    if rec.get("net", {}).get("apps") or rec.get("net", {}).get("asked"):
-        r = admin("net_restore")
-        if not (r and r.get("ok")) and rec["net"].get("apps"):
-            left.append("upload limit")
+    def restore(key, label):
+        change = rec.get(key) or {}
+        if not change:
+            return
+        try:
+            if key == "energy_saver":
+                import quick
+                ok = quick.restore_saver(change)
+            elif key == "power_policy":
+                import power_policy
+                ok = power_policy.mode_restore(change)
+            elif key == "power":
+                now = power_get()[0]
+                ok = not change.get("old") or (change.get("new") and now not in (None, change["new"])) or power_set(change["old"])
+            elif key == "dnd":
+                ok = change.get("old") is None or dnd_get() not in (2, None) or dnd_set(change["old"])
+            else:
+                # The helper may finish after the original request timed out.
+                if not (change.get("asked") or change.get("stopped" if key == "updates" else "apps")):
+                    return
+                result = admin("updates_on" if key == "updates" else "net_restore")
+                ok = result and result.get("ok")
+        except Exception:
+            ok = False
+        if not ok:
+            # only queued, and as far as Lanes knows nothing changed: tried again later, but no reason to worry anyone
+            if key not in ("updates", "net") or change.get("stopped" if key == "updates" else "apps"):
+                left.append(label)
+            if pending is not None:
+                pending[key] = change
+
+    restore("energy_saver", "energy saver threshold")
+    restore("power_policy", "processor and timeout settings")
+    restore("power", "power plan")
+    restore("dnd", "Do Not Disturb")
+    restore("updates", "Windows Update")
+    restore("net", "upload limit")
     return left
 
 

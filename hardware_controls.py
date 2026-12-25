@@ -555,9 +555,16 @@ def desktop_gpu_fan(percent=None, undo=False):
             restore_fn = getattr(nv, "nvmlDeviceSetDefaultFanSpeed_v2", None)
             if not restore_fn:
                 raise RuntimeError("NVML default fan restore API unavailable.")
+            failed = []
             for idx in range(count.value):
-                if restore_fn(dev, ctypes.c_uint(idx)) != 0:
-                    raise RuntimeError(f"Could not restore GPU fan {idx + 1} to automatic control.")
+                try:
+                    if restore_fn(dev, ctypes.c_uint(idx)) == 0:
+                        continue
+                except OSError:
+                    pass
+                failed.append(str(idx + 1))
+            if failed:
+                raise RuntimeError("Could not restore automatic control for GPU fans " + ", ".join(failed))
             store.delete("nv_fan_override")
             return dict(supported=True, fans=count.value, speed=None, undo=False, auto=True)
         if type(percent) is not int or not 30 <= percent <= 100:
@@ -565,10 +572,16 @@ def desktop_gpu_fan(percent=None, undo=False):
         setter = getattr(nv, "nvmlDeviceSetFanSpeed_v2", None)
         if not setter:
             raise RuntimeError("NVML fan speed setter unavailable on this driver.")
-        for idx in range(count.value):
-            if setter(dev, ctypes.c_uint(idx), ctypes.c_uint(percent)) != 0:
-                raise RuntimeError(f"Driver declined fan target for GPU fan {idx + 1}.")
+        if not getattr(nv, "nvmlDeviceSetDefaultFanSpeed_v2", None):
+            raise RuntimeError("NVML default fan restore API unavailable.")
         store.put("nv_fan_override", dict(fans=count.value, target=percent))
+        try:
+            for idx in range(count.value):
+                if setter(dev, ctypes.c_uint(idx), ctypes.c_uint(percent)) != 0:
+                    raise RuntimeError(f"Driver declined fan target for GPU fan {idx + 1}.")
+        except Exception:
+            desktop_gpu_fan(undo=True)
+            raise
         return dict(supported=True, fans=count.value, speed=percent, undo=True, auto=False)
 
 

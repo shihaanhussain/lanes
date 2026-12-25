@@ -10,11 +10,61 @@ let api = null, S = null, picked = null, tab = "overview";
 const HIST = { cpu: [], gpu: [], ram: [], fps: [] }, HMAX = 60;
 
 // ---------- small UI helpers ----------
+// Only the latest read can paint or schedule a follow-up. Resume unfinished work on return.
+const pagePolls = new Set();
+function pagePoll(view, delay, read, paint) {
+  let timer, revision = 0, pending = false;
+  const active = () => tab === view && !document.hidden;
+  const stop = () => { clearTimeout(timer); ++revision; };
+  async function refresh() {
+    stop();
+    pending = true;
+    if (!active()) return;
+    const mine = revision;
+    let value;
+    try { value = await read(); } catch { return; }  // call already showed the error
+    if (mine !== revision || !active()) return;
+    pending = !!paint(value);
+    if (pending) timer = setTimeout(refresh, delay);
+    return value;
+  }
+  pagePolls.add(Object.assign(() => { if (!active()) stop(); else if (pending) refresh(); }, { view }));
+  refresh.stop = () => { pending = false; stop(); };
+  return refresh;
+}
+document.addEventListener("visibilitychange", () => pagePolls.forEach(update => update()));
+
 function toast(msg, ms = 3200) {
   const t = document.createElement("div");
   t.className = "toast"; t.textContent = msg;
   $("#toasts").append(t);
   setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 260); }, ms);
+}
+// The custom dialogs can nest (for instance a confirmation over Memory).
+function mountModal(bg, cancel, initial) {
+  const previous = document.activeElement, behind = $$(".modal-bg").at(-1) || $(".app");
+  const dialog = $('[role="dialog"]', bg) || bg;
+  dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("aria-modal", "true");
+  if (!dialog.hasAttribute("aria-label")) dialog.setAttribute("aria-label", $("h3", bg)?.textContent || $("input", bg)?.placeholder || "Mark up");
+  behind.inert = true;
+  document.body.append(bg);
+  (initial || $("[data-x], [data-next]", bg) || bg).focus({ preventScroll: true });
+  bg.addEventListener("keydown", e => {
+    if (e.key === "Escape" && cancel) { e.preventDefault(); e.stopPropagation(); cancel(); }
+    if (e.key !== "Tab") return;
+    const items = $$("button, input, select, textarea, summary, a[href], [tabindex]", bg).filter(x => x.tabIndex >= 0 && !x.disabled && x.getClientRects().length);
+    const i = items.indexOf(document.activeElement);
+    if (i < 0 || (e.shiftKey ? i === 0 : i === items.length - 1)) {
+      e.preventDefault(); (e.shiftKey ? items.at(-1) : items[0])?.focus();
+    }
+  });
+  return () => {
+    if (!bg.isConnected) return;
+    bg.remove();
+    behind.inert = false;
+    previous.focus({ preventScroll: true });
+  };
 }
 function modal({ title, body = "", fields = [], ok = "OK", cancel = "Cancel", danger = false }) {
   return new Promise(res => {
@@ -22,35 +72,33 @@ function modal({ title, body = "", fields = [], ok = "OK", cancel = "Cancel", da
     bg.className = "modal-bg";
     bg.innerHTML = `<div class="modal" role="dialog"><h3>${esc(title)}</h3>${body ? `<p>${esc(body)}</p>` : ""}
       ${fields.map((f, i) => `<label class="lbl" style="margin-bottom:10px">${esc(f.label)}
-        ${f.type === "check" ? `<span style="display:flex;gap:8px;align-items:center;color:var(--ink)"><label class="switch"><input type="checkbox" data-f="${i}" ${f.value ? "checked" : ""}><span></span></label>${esc(f.hint || "")}</span>`
+        ${f.type === "check" ? `<span style="display:flex;gap:8px;align-items:center;color:var(--ink)"><label class="switch"><input type="checkbox" data-f="${i}" aria-label="${esc([f.label, f.hint].filter(Boolean).join(" "))}" ${f.value ? "checked" : ""}><span></span></label>${esc(f.hint || "")}</span>`
         : `<span style="display:flex;gap:6px"><input class="field" data-f="${i}" value="${esc(f.value || "")}" placeholder="${esc(f.placeholder || "")}">
            ${f.browse ? `<button class="btn sm" data-browse="${i}">Browse…</button>` : ""}</span>`}</label>`).join("")}
       <div class="acts">${cancel ? `<button class="btn ghost" data-x>${esc(cancel)}</button>` : ""}
         <button class="btn ${danger ? "danger" : "primary"}" data-ok>${esc(ok)}</button></div></div>`;
-    const close = v => { bg.remove(); document.removeEventListener("keydown", key); res(v); };
+    const close = v => { unmount(); res(v); };
     const vals = () => fields.map((f, i) => { const el = $(`[data-f="${i}"]`, bg); return f.type === "check" ? el.checked : el.value; });
     // Enter confirms only from a text box. On a button the browser presses that button, so Enter on Cancel cancels.
-    const key = e => {
-      if (e.key === "Escape") close(null);
-      else if (e.key === "Enter" && !danger && e.target.matches && e.target.matches("input.field")) close(vals());
-    };
-    document.addEventListener("keydown", key);
+    bg.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !danger && !e.isComposing && e.target.matches("input.field")) { e.preventDefault(); close(vals()); }
+    });
     bg.addEventListener("click", async e => {
       if (e.target === bg || e.target.closest("[data-x]")) close(null);
       else if (e.target.closest("[data-ok]")) close(vals());
       const b = e.target.closest("[data-browse]");
       if (b) { const v = await fields[+b.dataset.browse].browse(); if (v) $(`[data-f="${b.dataset.browse}"]`, bg).value = v; }
     });
-    document.body.append(bg);
-    // a destructive box starts on Cancel: a stray Enter or Space must not delete or end anything
-    ((danger && $("[data-x]", bg)) || $("input.field", bg) || $("[data-ok]", bg)).focus();
+    // A stray Enter or Space must not confirm a destructive action.
+    const initial = (danger && $("[data-x]", bg)) || $("input.field", bg) || $("[data-ok]", bg);
+    const unmount = mountModal(bg, () => close(null), initial);
   });
 }
 function seg(el, value, onPick) {
   const thumb = $(".thumb", el) || el.insertAdjacentElement("afterbegin", Object.assign(document.createElement("span"), { className: "thumb" }));
   const place = () => {
     const on = $$("button", el).find(b => b.dataset.v === el.dataset.value);
-    $$("button", el).forEach(b => b.classList.toggle("on", b === on));
+    $$("button", el).forEach(b => { b.classList.toggle("on", b === on); b.setAttribute("aria-pressed", b === on); });
     thumb.style.opacity = on ? 1 : 0;
     if (on) { thumb.style.left = on.offsetLeft + "px"; thumb.style.width = on.offsetWidth + "px"; }
   };
@@ -66,17 +114,13 @@ function seg(el, value, onPick) {
 ["dragover", "drop"].forEach(t => window.addEventListener(t, e => e.preventDefault()));
 const setVal = (el, v) => { if (el.dataset.v !== v) { el.dataset.v = v; el.innerHTML = v; } };
 const call = async (fn, ...a) => { try { return await api[fn](...a); } catch (e) { toast(`Something went wrong: ${e.message || e}`); throw e; } };
-const busy = async (btn, work) => { btn.disabled = true; try { return await work(); } finally { btn.disabled = false; } };
+const busy = async (btn, work) => {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try { return await work(); } finally { btn.disabled = false; }
+};
 
 // ---------- sparklines ----------
-function spark(svg, pts, max = 100) {
-  if (pts.length < 2) { $$("path",svg).forEach(p=>p.removeAttribute("d"));return; }
-  const step = 100 / (HMAX - 1), x0 = 100 - step * (pts.length - 1);
-  const y = v => 32 - 28 * Math.min(1, v / max);
-  const line = pts.map((v, i) => `${i ? "L" : "M"}${(x0 + i * step).toFixed(2)},${y(v).toFixed(2)}`).join("");
-  $(".line", svg).setAttribute("d", line);
-  $(".area", svg).setAttribute("d", `${line}L100,34L${x0.toFixed(2)},34Z`);
-}
 const push = (k, v) => { HIST[k].push(v ?? 0); if (HIST[k].length > HMAX) HIST[k].shift(); };
 
 // ---------- render ----------
@@ -97,23 +141,22 @@ function renderKpis() {
   const k = S.kpi, g = k.gpu;
   push("cpu", k.cpu); push("ram", k.ram); if(g && Number.isFinite(g.load))push("gpu",g.load); else HIST.gpu.length=0;
   window.Home?.render();
-  const kpi = (id, v, sub, hot, data, max) => {
+  const kpi = (id, v, sub, hot) => {
     const el = $(id);
     el.classList.toggle("hot", !!hot);
     setVal($(".val", el), v);
     setVal($(".sub", el), esc(sub));
-    el.dataset.tip = $(".sub", el).textContent;
-    spark($("svg.spark", el), data, max);
+    if (el.dataset.tip !== sub) el.dataset.tip = sub;
   };
   const h = S.heat || {};
   kpi("#k-cpu", `${Math.round(k.cpu)}<span class="u">%</span>`,
-      h.cpu_slowing ? `held at ${h.cpu_limit}% speed · heat or power` : `${k.threads} threads`, k.cpu >= 90 || h.cpu_slowing, HIST.cpu);
+      h.cpu_slowing ? `held at ${h.cpu_limit}% speed · heat or power` : `${k.threads} threads`, k.cpu >= 90 || h.cpu_slowing);
   const gHot = h.gpu_hot || h.gpu_slowing;
   kpi("#k-gpu", g ? `${Math.round(g.load)}<span class="u">%</span>` : "—",
       g ? `VRAM ${g.vram_used.toFixed(1)}/${Math.round(g.vram_total)} GB${g.temp != null ? ` · ${g.temp}°C` : ""}${gHot ? " · slowing down" : ""}` : "No GPU readings",
-      g && (g.load >= 95 || gHot), HIST.gpu);
+      g && (g.load >= 95 || gHot));
   kpi("#k-ram", `${Math.round(k.ram_free)} GB free`, `${Math.round(k.ram)}% used · ${k.ram_free.toFixed(1)} GB free of ${Math.round(k.ram_total)}`,
-      k.ram_free < k.reserve, HIST.ram);
+      k.ram_free < k.reserve);
   const f = k.fps, fe = $("#k-fps");
   if(f && Number.isFinite(f.avg_fps)){
     if(renderKpis.game!==f.game)HIST.fps.length=0;
@@ -122,8 +165,8 @@ function renderKpis() {
   }else HIST.fps.length=0;
   $(".val", fe).classList.toggle("off", !f);
   kpi("#k-fps", f ? `${Math.round(f.avg_fps)}<span class="u">fps</span>` : "—",
-      f ? `1% low ${Math.round(f.low1)} · ${esc(f.game)}` : S.live ? "measuring…" : "measured during games",
-      false, HIST.fps, Math.max(60, ...HIST.fps) * 1.1);
+      f ? `1% low ${Math.round(f.low1)} · ${f.game}` : S.live ? "measuring…" : "measured during games",
+      false);
 }
 
 function renderTiles() {
@@ -197,9 +240,9 @@ function renderJobs() {
   rowsDiff($("#jobs tbody"), S.jobs, j => j.id, (j, fresh) => `<tr class="${fresh ? "enter" : ""}" data-id="${j.id}">
     <td><span class="chip ${j.state === "Running" ? "acc" : j.state.startsWith("Paused") ? "warn" : ""}">${esc(j.state)}</span>${j.heavy ? ` <span class="muted small">heavy</span>` : ""}</td>
     <td>${esc(j.kind)}</td><td class="num">${esc(j.ram)}</td><td><div class="cmd" title="${esc(j.cmd)}">${esc(j.cmd)}</div></td>
-    <td><div class="row-actions">${j.running ? (j.state === "Paused" ? `<button class="btn sm icon" data-job="resume" data-tip="Resume">${icon("play")}</button>`
-      : `<button class="btn sm icon" data-job="pause" data-tip="Pause">${icon("pause")}</button>`) : ""}
-      <button class="btn sm icon danger" data-job="end" data-tip="${j.running ? "End it" : "Remove from queue"}">${icon("x")}</button></div></td></tr>`);
+    <td><div class="row-actions">${j.running ? (j.state === "Paused" ? `<button class="btn sm icon" data-job="resume" aria-label="Resume" data-tip="Resume">${icon("play")}</button>`
+      : `<button class="btn sm icon" data-job="pause" aria-label="Pause" data-tip="Pause">${icon("pause")}</button>`) : ""}
+      <button class="btn sm icon danger" data-job="end" aria-label="${j.running ? "End it" : "Remove from queue"}" data-tip="${j.running ? "End it" : "Remove from queue"}">${icon("x")}</button></div></td></tr>`);
   $("#jobs-empty").hidden = S.jobs.length > 0;
   $("#jobs").hidden = !S.jobs.length;
 }
@@ -214,6 +257,8 @@ function renderSettings() {
   setVal($("#s-admin"), S.admin_old ? "Update…" : S.admin ? "Remove" : "Allow…");
   setVal($("#s-ver"), `Version ${esc(S.version)}`);
   const u = $("#s-upd");
+  renderSettings.defaultUpdate ??= u.innerHTML;
+  if (!S.update && u.dataset.v) setVal(u, renderSettings.defaultUpdate);
   if (S.update) setVal(u, `<div class="banner"><div class="txt"><b>Lanes ${esc(S.update.version)}</b> is ready.
     <span class="muted">${esc((S.update.notes || "").split("\n")[0])}</span></div>
     <button class="btn primary sm" data-act="update">${icon("download")}${esc(S.update_msg || "Update now")}</button></div>`);
@@ -221,7 +266,19 @@ function renderSettings() {
 
 async function tick() {
   clearTimeout(tick.t);
-  try { S = await api.state(); } catch (e) { tick.t = setTimeout(tick, 2000); return; }
+  if (document.hidden) return;
+  const mine = tick.revision = (tick.revision || 0) + 1;
+  let state;
+  try { state = await api.state(); } catch (e) {
+    if (mine !== tick.revision) return;
+    if (!tick.failed) toast(`Something went wrong: ${e.message || e}`);
+    tick.failed = true; tick.t = setTimeout(tick, 2000); return;
+  }
+  if (mine !== tick.revision) return;
+  tick.failed = false;
+  S = state;
+  if (document.hidden) return;
+  tick.t = setTimeout(tick, 1000);
   if (!tick.shiftSaid && S.shift_keys?.length) {
     tick.shiftSaid=true;
     for (const cell of $$("#shortcut-keys td:first-child")) {
@@ -237,11 +294,15 @@ async function tick() {
     toast([a && `${a}: off, because on your keyboard that types a letter.`, b && `${b}: another app is using it.`,
       "Modes still switch from the window and the tray."].filter(Boolean).join(" "), 9000);
   }
+  if (NOW && !renderNow.ready) { renderNow.ready = true; renderNow(); }
   renderHeader(); renderKpis(); Dashboard.chart(); renderVram(); renderTiles(); renderOptimized(); renderJobs(); renderSettings();
   if (tab === "focus") renderPomo();
-  clearTimeout(tick.t); tick.t = setTimeout(tick, document.hidden ? 10000 : 1000);  // nobody is looking: hardly ask
+
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && tick.t) tick(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { clearTimeout(tick.t); tick.revision = (tick.revision || 0) + 1; }
+  else if (api) tick();
+});
 
 // ---------- mouse ----------
 // Curves go to Raw Accel's own driver through Lanes' bridge. The graph is Raw Accel's own maths (mouse_curve),
@@ -277,11 +338,12 @@ function raFields() {
   } else $("#ra-npts").textContent = `${ed.points.length} of ${M.lut_max} points`;
 }
 function raChanged() {
+  const n = ++RA.ask;
+  clearTimeout(RA.timer);
   $("#ra-err").textContent = "";
   if (RA.ed.kind === "drawn") { RA.newPts = raLocal(RA.ed); $("#ra-npts").textContent = `${RA.ed.points.length} of ${M.lut_max} points`; return raDraw(); }
-  clearTimeout(RA.timer);
   RA.timer = setTimeout(async () => {
-    const n = ++RA.ask, r = await call("mouse_curve", RA.ed, RA.top);
+    const r = await call("mouse_curve", RA.ed, RA.top);
     if (n !== RA.ask) return;
     if (r.error) { $("#ra-err").textContent = r.error; return; }
     RA.newPts = r.pts; raDraw();
@@ -335,8 +397,12 @@ function raSpeed(out) {  // the pointer's speed is after the curve: work back to
   $("#ra-spd").textContent = s.toFixed(1); $("#ra-peak").textContent = RA.peak.toFixed(1); $("#ra-at").textContent = "×" + at.toFixed(2);
   if (!RA.frame) RA.frame = requestAnimationFrame(() => { RA.frame = 0; raDraw(); });
 }
+let mouseRevision = 0;
 async function loadMouse() {
-  M = await call("mouse");
+  const mine = ++mouseRevision, m = await call("mouse");
+  if (mine !== mouseRevision) return;
+  M = m;
+  const ask = ++RA.ask; clearTimeout(RA.timer);
   $("#ra-missing").hidden = !!M.dir;
   $("#ra-dir").textContent = M.own ? "Lanes Mouse, built into Lanes" : M.dir || "Mouse driver folder not set";
   const drv = $("#ra-driver");
@@ -366,7 +432,9 @@ async function loadMouse() {
   seg($("#ra-kind"), RA.ed.kind, raKind);
   raFields();
   const r = await call("mouse_curve", M.spec, RA.top);
+  if (mine !== mouseRevision) return;
   RA.nowPts = r.pts || null;
+  if (ask !== RA.ask) return;
   RA.newPts = RA.ed.kind === "drawn" ? raLocal(RA.ed) : RA.nowPts;
   raDraw();
 }
@@ -508,7 +576,14 @@ function wireMouse() {
 }
 
 // ---------- vibrance ----------
-let V = null;
+let V = null, vibRevision = 0;
+async function updateVib(method, ...args) {
+  const mine = ++vibRevision, v = await call(method, ...args);
+  if (mine !== vibRevision) return;
+  if (v.error) { toast(v.error, 5000); return; }
+  renderVib(v);
+  return v;
+}
 const rangeFill = r => r.style.setProperty("--p", `${(r.value - (r.min || 0)) / ((r.max || 100) - (r.min || 0)) * 100}%`);
 // Every slider's coloured part follows its handle, whether a hand or a script moves it.
 { const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
@@ -525,28 +600,30 @@ function renderVib(v) {
     : v.backend === "AMD" ? "Uses the Radeon driver's saturation setting" : "Uses NVIDIA's own driver setting";
   const d = $("#vib-desk");
   if (document.activeElement !== d) { d.value = v.desktop; rangeFill(d); $("#vib-desk-v").textContent = v.desktop + "%"; }
-  seg($("#vib-dmode"), v.desktop_mode, async m => renderVib(await call("vib_opts", null, null, m)));
+  seg($("#vib-dmode"), v.desktop_mode, m => updateVib("vib_opts", null, null, m));
   $("#vib-desk-row").hidden = v.desktop_mode !== "custom";
-  seg($("#vib-scr"), v.screens, async s => renderVib(await call("vib_opts", s)));
+  seg($("#vib-scr"), v.screens, s => updateVib("vib_opts", s));
   $("#vib-full").checked = v.fullscreen_only;
   $("#vib-scr-list").textContent = (v.displays || []).map(d => `${d.name}${d.primary ? " (main)" : ""}${d.now ? ` ${d.now.w}×${d.now.h} ${d.now.hz} Hz` : ""}`).join(" · ");
   const resOpt = a => {
     const cur = a.res ? `${a.res.w}x${a.res.h}x${a.res.hz}` : "";
     const list = VIB_MODES.slice();
     if (cur && !list.some(m => `${m.w}x${m.h}x${m.hz}` === cur)) list.unshift(a.res);
-    return `<select class="field sm" data-res><option value="">Screen's own</option>${list.map(m => { const k = `${m.w}x${m.h}x${m.hz}`;
+    return `<select class="field sm" data-res aria-label="Resolution for ${esc(a.app)}"><option value="">Screen's own</option>${list.map(m => { const k = `${m.w}x${m.h}x${m.hz}`;
       return `<option value="${k}"${k === cur ? " selected" : ""}>${m.w}×${m.h} · ${m.hz} Hz</option>`; }).join("")}</select>`;
   };
+  const focus = document.activeElement, row = focus.closest("#vib-apps tr[data-app]");
   $("#vib-apps tbody").innerHTML = v.apps.map(a => { const p = a.pct ?? v.desktop; return `<tr data-app="${esc(a.app)}"><td>${esc(a.app)}</td>
-    <td><input type="range" min="50" max="100" value="${p}" style="--p:${(p - 50) * 2}%"></td>
-    <td class="num"><b>${a.pct != null ? a.pct + "%" : "—"}</b></td><td>${resOpt(a)}</td><td><div class="row-actions"><button class="btn sm icon danger" data-vib="rm" data-tip="Remove">${icon("x")}</button></div></td></tr>`; }).join("");
+    <td><input type="range" aria-label="Vibrance for ${esc(a.app)}" min="50" max="100" value="${p}" style="--p:${(p - 50) * 2}%"></td>
+    <td class="num"><b>${a.pct != null ? a.pct + "%" : "—"}</b></td><td>${resOpt(a)}</td><td><div class="row-actions"><button class="btn sm icon danger" data-vib="rm" aria-label="Remove ${esc(a.app)}" data-tip="Remove">${icon("x")}</button></div></td></tr>`; }).join("");
   $("#vib-empty").hidden = v.apps.length > 0;
   $("#vib-apps").hidden = !v.apps.length;
+  if (row) $$("#vib-apps tr[data-app]").find(t => t.dataset.app === row.dataset.app)?.querySelector(focus.tagName)?.focus({ preventScroll: true });
 }
 let VIB_MODES = [];
 async function loadVib() {
   if (!VIB_MODES.length) { const r = await call("vib_modes"); VIB_MODES = (r.modes || []).filter(m => m.hz >= 50); }
-  renderVib(await call("vib"));
+  await updateVib("vib");
   loadVibSuggest();
 }
 async function loadVibSuggest() {
@@ -591,6 +668,10 @@ const parts = (tz, d) => Object.fromEntries(new Intl.DateTimeFormat("en-GB", { t
   day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(d).map(p => [p.type, p.value]));
 const wall = (tz, d) => { const p = parts(tz, d); return Date.UTC(+p.year, p.month - 1, +p.day, p.hour % 24, +p.minute); };
 let clockTimer = null;
+document.addEventListener("visibilitychange", () => {
+  clearInterval(clockTimer);
+  if (!document.hidden && tab === "focus") { renderFocus(); clockTimer = setInterval(renderFocus, 1000); }
+});
 function renderFocus() {
   const d = new Date(), hm = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
   $("#f-zone").textContent = `Your time · ${HOME_TZ.replace(/_/g, " ")}`;
@@ -713,7 +794,7 @@ async function loadStartup() {
   $("#su-facts").textContent = `${on} of ${r.apps.length} start with Windows`;
   $("#su tbody").innerHTML = r.apps.map(a => `<tr data-id="${esc(a.id)}"><td><div>${esc(a.name)}</div><div class="cmd" title="${esc(a.command)}">${esc(a.command)}</div></td>
     <td class="ink2">${esc(a.where)}</td><td>${a.locked ? `<span class="lockc" data-tip="Anti-cheat and Windows Security are never switched off by Lanes">${icon("lock")}${a.on ? "On" : "Off"}</span>`
-      : `<label class="switch" ${a.admin && !r.admin ? 'data-tip="All-users apps need admin tweaks"' : ""}><input type="checkbox" data-su ${a.on ? "checked" : ""} ${a.admin && !r.admin ? "disabled" : ""}><span></span></label>`}</td></tr>`).join("");
+      : `<label class="switch" ${a.admin && !r.admin ? 'data-tip="All-users apps need admin tweaks"' : ""}><input type="checkbox" data-su aria-label="${esc(a.name)}" ${a.on ? "checked" : ""} ${a.admin && !r.admin ? "disabled" : ""}><span></span></label>`}</td></tr>`).join("");
 }
 async function loadDriver(force = false) {
   $("#dr-body").textContent = "Checking…";
@@ -859,7 +940,7 @@ async function loadDisks(fresh = false) {
 }
 
 // ---------- project junk, old installers, keep list ----------
-const JN = { s: null, keep: [], sel: { projects: new Set(), installers: new Set() }, timer: 0, busy: null };
+const JN = { s: null, keep: [], sel: { projects: new Set(), installers: new Set() }, busy: null };
 const JN_UI = { projects: ["#pj-body", "#pj-go", "#pj-sub"], installers: ["#oi-body", "#oi-go", "#oi-sub"] };
 const base = p => p.slice(p.lastIndexOf("\\") + 1);
 function renderJunk(kind) {
@@ -893,12 +974,11 @@ function renderKeep() {
   $("#kl-body").innerHTML = JN.keep.map(p => `<div class="st-row">${icon("lock")}<span class="st-n" title="${esc(p)}">${esc(p)}</span><button class="btn sm ghost" data-kl-rm="${esc(p)}">Remove</button></div>`).join("")
     || `<div class="muted small">Nothing yet. Add a folder and Lanes won't clean it or move it to the Recycle Bin.</div>`;
 }
-async function junkPoll() {
-  clearTimeout(JN.timer);
-  JN.s = await call("junk_state");
+const junkPoll = pagePoll("clean", 800, () => call("junk_state"), s => {
+  JN.s = s;
   renderJunk("projects"); renderJunk("installers");
-  if ((JN.s.projects?.running || JN.s.installers?.running) && tab === "clean") JN.timer = setTimeout(junkPoll, 800);
-}
+  return s.projects?.running || s.installers?.running;
+});
 async function loadJunk() { JN.keep = await call("keep_list"); renderKeep(); await junkPoll(); }
 async function junkMove(kind) {
   const pick = JN.s[kind].items.filter(x => JN.sel[kind].has(x.path));
@@ -911,19 +991,19 @@ async function junkMove(kind) {
   let n = 0, why = "";
   try {
     for (const x of pick) { const err = await call("junk_recycle", kind, x.path); if (err) why = `${base(x.path)}: ${err}`; else { n++; JN.sel[kind].delete(x.path); } }
-  } finally { JN.busy = null; }
+  } finally { JN.busy = null; renderJunk(kind); }
   toast(why ? `${n} of ${pick.length} moved. ${why}` : `${n} moved to the Recycle Bin.`, why ? 6000 : 2600);
   await junkPoll();
 }
 function wireJunk() {
   for (const kind of ["projects", "installers"]) {
     const [bodySel, goSel] = JN_UI[kind];
-    $(goSel).onclick = async () => {
+    $(goSel).onclick = () => busy($(goSel), async () => {
       if (JN.s?.[kind]?.running) { await call("junk_cancel", kind); return; }
       const r = await call("junk_start", kind);
       if (r?.error) return toast(r.error);
-      JN.sel[kind].clear(); junkPoll();
-    };
+      JN.sel[kind].clear(); await junkPoll();
+    });
     $(bodySel).addEventListener("change", e => { const p = e.target.dataset.jn; if (!p) return; e.target.checked ? JN.sel[kind].add(p) : JN.sel[kind].delete(p); renderJunk(kind); });
     $(bodySel).addEventListener("click", async e => {
       const sh = e.target.closest("[data-jn-show]");
@@ -951,19 +1031,19 @@ async function optimizePoll() {
   toast(OP.why ? `Drive ${OP.letter}: ${OP.why}` : `Drive ${OP.letter} is optimized.`, 4200);
 }
 // ---------- uninstall leftovers ----------
-async function loadLeftovers() {
-  clearTimeout(PC.loTimer);
-  PC.lo = await call("leftovers");
+const loadLeftovers = pagePoll("pc", 10000, () => call("leftovers"), lo => {
+  if (PC.lo && lo.items.length > PC.lo.items.length) loadInstalled();
+  PC.lo = lo;
   renderLeftovers();
-  if (PC.lo.waiting && tab === "pc") PC.loTimer = setTimeout(async () => { const had = PC.lo.items.length; await loadLeftovers(); if (PC.lo.items.length > had) loadInstalled(); }, 10000);
-}
+  return lo.waiting;
+});
 function renderLeftovers() {
-  $("#ia-left").innerHTML = (PC.lo?.items || []).map(a => `<div class="lo-row"><div class="st-n"><b>${esc(a.name)} is gone, but its folder is still here</b><div class="muted small" title="${esc(a.folder)}">${esc(a.folder)} · ${fmtB(a.size)} · ${a.files.toLocaleString()} files</div></div>
-    <div class="acts"><button class="btn sm ghost" data-lo-show="${esc(a.id)}">Open</button><button class="btn sm ghost" data-lo-keep="${esc(a.id)}">Keep</button><button class="btn sm" data-lo-bin="${esc(a.id)}">Recycle</button></div></div>`).join("");
+  setVal($("#ia-left"), (PC.lo?.items || []).map(a => `<div class="lo-row"><div class="st-n"><b>${esc(a.name)} is gone, but its folder is still here</b><div class="muted small" title="${esc(a.folder)}">${esc(a.folder)} · ${fmtB(a.size)} · ${a.files.toLocaleString()} files</div></div>
+    <div class="acts"><button class="btn sm ghost" data-lo-show="${esc(a.id)}">Open</button><button class="btn sm ghost" data-lo-keep="${esc(a.id)}">Keep</button><button class="btn sm" data-lo-bin="${esc(a.id)}">Recycle</button></div></div>`).join(""));
 }
 
 // ---------- PC tab: temperatures, network use, Windows events, installed apps, duplicate files ----------
-const PC = { tpH: 24, nu: "today", ev: "7d", harmless: false, iaSort: "size", iaFind: "", ia: null, iaTimer: 0, evR: null, du: null, duRes: null, duTimer: 0, duRoot: null, duDrives: [], duShow: 40 };
+const PC = { tpH: 24, nu: "today", ev: "7d", harmless: false, iaSort: "size", iaFind: "", ia: null, tpRev: 0, nuRev: 0, evRev: 0, evR: null, du: null, duRes: null, duRoot: null, duDrives: [], duShow: 40 };
 const when = t => new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 async function pcIcons(rows, redraw) {
   const need = [...new Set(rows.map(r => r.ico).filter(i => i && !(i in ICO)))];
@@ -989,7 +1069,8 @@ function tpChart(r) {
       ${r.has.limit ? `<span class="heldl"><i></i>CPU held back</span>` : ""}</div></div>`;
 }
 async function loadTemps() {
-  const r = await call("temps", PC.tpH), n = r.now;
+  const mine = ++PC.tpRev, r = await call("temps", PC.tpH), n = r.now;
+  if (mine !== PC.tpRev) return;
   $("#tp-sub").textContent = r.gpu_name || "";
   if (!n) { $("#tp-body").innerHTML = `<div class="muted small">Lanes takes a reading every minute while it runs. Come back in a few minutes.</div>`; return; }
   const m = (label, val, tip, cls = "") => `<div class="dh-m ${cls}"${tip ? ` data-tip="${esc(tip)}"` : ""}><small>${label}</small><b>${val}</b></div>`;
@@ -1005,12 +1086,15 @@ async function loadTemps() {
     <div class="muted small">A reading every minute while Lanes runs, kept for 7 days. CPU core temperature needs a kernel driver, which Lanes never installs; Windows' own "CPU held back" shows when heat or power slowed it.</div>`;
 }
 async function loadNetUse(fresh = false) {
-  const body = $("#nu-body");
+  const mine = ++PC.nuRev, body = $("#nu-body");
+  $("#nu-sub").textContent = "";
   body.innerHTML = `<div class="muted small">Asking Windows…</div>`;
   const r = await call("net_use", PC.nu, fresh);
+  if (mine !== PC.nuRev) return;
   if (r.error) { $("#nu-sub").textContent = ""; body.innerHTML = `<div class="muted small">${esc(r.error)}</div>`; return; }
   $("#nu-sub").textContent = `↓ ${fmtB(r.total.down)} · ↑ ${fmtB(r.total.up)} all apps`;
   const draw = () => {
+    if (mine !== PC.nuRev) return;
     const top = r.apps[0]?.total || 1;
     body.innerHTML = (r.apps.length ? r.apps.slice(0, 30).map(a => `<div class="nu-row"${a.path ? ` title="${esc(a.path)}"` : ""}>${appIco(a)}<span class="st-n">${esc(a.name)}</span>
         <span class="st-s" data-tip="Downloaded">↓ ${fmtB(a.down)}</span><span class="st-s" data-tip="Uploaded">↑ ${fmtB(a.up)}</span><i class="st-bar" style="width:${a.total / top * 100}%"></i></div>`).join("")
@@ -1038,34 +1122,42 @@ function renderEvents() {
 }
 async function loadEvents(fresh = false) {
   $("#ev-body").innerHTML = `<div class="muted small">Reading Windows' event log…</div>`;
-  PC.evR = await call("win_events", PC.ev, fresh);
+  PC.evR = null; $("#ev-sub").textContent = "";
+  const mine = ++PC.evRev, r = await call("win_events", PC.ev, fresh);
+  if (mine !== PC.evRev) return;
+  PC.evR = r;
   renderEvents();
 }
 const ymd = s => s ? new Date(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8)).toLocaleDateString() : "—";
 function renderInstalled() {
   const r = PC.ia, body = $("#ia-body");
   if (!r) return;
-  if (r.error) { body.innerHTML = `<div class="muted small">${esc(r.error)}</div>`; return; }
+  if (r.error) { $("#ia-sub").textContent = ""; setVal(body, `<div class="muted small">${esc(r.error)}</div>`); return; }
   $("#ia-sub").textContent = `${r.apps.length} apps · ${fmtB(r.total)}${r.measuring ? ` · measuring ${r.measuring} folders` : ""}${r.store_loading && !r.store_ok ? " · reading Store apps" : ""}`;
   const f = PC.iaFind.trim().toLowerCase();
   let apps = r.apps.filter(a => !f || `${a.name} ${a.publisher}`.toLowerCase().includes(f));
   apps = [...apps].sort(PC.iaSort === "name" ? (a, b) => a.name.localeCompare(b.name) : PC.iaSort === "date" ? (a, b) => (b.date || "").localeCompare(a.date || "") : (a, b) => (b.size || 0) - (a.size || 0));
   const size = a => a.size ? `<span${a.how === "installer" ? ` data-tip="The size the app gave Windows when it installed"` : a.how === "partial" ? ` data-tip="At least this much: the folder was too big to measure fully"` : ` data-tip="Its folder, measured by Lanes"`}>${fmtB(a.size)}</span>` : a.folder && r.measuring ? `<span class="muted">measuring…</span>` : `<span class="muted" data-tip="The app didn't tell Windows its size or folder">—</span>`;
-  body.innerHTML = (apps.length ? apps.map(a => `<div class="ia-row">${appIco(a)}<div class="st-n"><b>${esc(a.name)}</b><div class="muted small">${esc([a.publisher, a.version].filter(Boolean).join(" · "))}</div></div>
+  const html = (apps.length ? apps.map(a => `<div class="ia-row">${appIco(a)}<div class="st-n"><b>${esc(a.name)}</b><div class="muted small">${esc([a.publisher, a.version].filter(Boolean).join(" · "))}</div></div>
       <span class="st-s">${ymd(a.date)}</span><span class="st-s">${size(a)}</span>
-      <div class="acts">${a.riot ? `<span class="muted small" data-tip="Lanes never touches Riot's apps or files.">Left alone</span>` : `<button class="btn sm ghost" data-ia-rep="${esc(a.id)}">Report</button>${a.folder && !a.store ? `<button class="btn sm ghost" data-ia-dir="${esc(a.id)}" data-tip="Open its folder">${icon("folder")}</button>` : ""}
+      <div class="acts">${a.riot ? `<span class="muted small" data-tip="Lanes never touches Riot's apps or files.">Left alone</span>` : `<button class="btn sm ghost" data-ia-rep="${esc(a.id)}">Report</button>${a.folder && !a.store ? `<button class="btn sm ghost" data-ia-dir="${esc(a.id)}" aria-label="Open its folder" data-tip="Open its folder">${icon("folder")}</button>` : ""}
         ${a.can_uninstall ? `<button class="btn sm ghost" data-ia-un="${esc(a.id)}">Uninstall</button>` : `<span class="muted small" data-tip="${a.store ? "Windows needs this one" : "It has no uninstaller of its own. Windows Settings may still remove it."}">—</span>`}`}</div></div>`).join("")
     : `<div class="muted small">No app matches.</div>`)
     + `<div class="muted small pc-foot">${r.store_ok || r.store_loading ? "Some" : "Store apps couldn't be read this time. They and some"} Windows parts are listed in Windows Settings. <button class="link" id="ia-settings">Open Installed apps</button></div>`;
+  if (body.dataset.v !== html) {
+    const active = document.activeElement;
+    const key = ["iaDir", "iaRep", "iaUn"].find(k => k in active.dataset);
+    setVal(body, html);
+    if (key) $$("button", body).find(b => b.dataset[key] === active.dataset[key])?.focus({ preventScroll: true });
+  }
   pcIcons(apps.slice(0, 200), renderInstalledIcons);
 }
 function renderInstalledIcons() { if (tab === "pc") renderInstalled(); }
-async function loadInstalled() {
-  clearTimeout(PC.iaTimer);
-  PC.ia = await call("installed_apps");
+const loadInstalled = pagePoll("pc", 4000, () => call("installed_apps"), ia => {
+  PC.ia = ia;
   renderInstalled();
-  if ((PC.ia.measuring || PC.ia.store_loading) && tab === "pc") PC.iaTimer = setTimeout(loadInstalled, 4000);
-}
+  return ia.measuring || ia.store_loading;
+});
 function renderDupes() {
   const body = $("#du-body"), s = PC.du, res = PC.duRes;
   $("#du-go").innerHTML = s?.running ? `${icon("x")}Stop` : `${icon("search")}Find`;
@@ -1083,13 +1175,13 @@ function renderDupes() {
   }
   const st = res.status, gs = res.groups, extra = gs.reduce((a, g) => a + g.size * (g.files.filter(f => !f.gone).length - 1), 0);
   const head = `<div class="du-sum"><b>${gs.length ? `${gs.length} sets of copies · ${fmtB(extra)} in extra copies` : "No duplicate files found"}</b>
-    <span class="muted small">${st.files.toLocaleString()} files checked in ${st.root}${st.cancelled ? " · stopped early" : ""}${st.cloud ? ` · ${st.cloud.toLocaleString()} online-only files skipped` : ""}</span></div>`;
+    <span class="muted small">${st.files.toLocaleString()} files checked in ${esc(st.root)}${st.cancelled ? " · stopped early" : ""}${st.cloud ? ` · ${st.cloud.toLocaleString()} online-only files skipped` : ""}</span></div>`;
   const grp = (g, gi) => {
     const left = g.files.filter(f => !f.gone).length;
     return `<div class="du-group"><div class="du-gh"><b>${left} copies</b> · ${fmtB(g.size)} each · <span class="muted">${fmtB(g.size * (left - 1))} extra</span></div>
       ${g.files.map(f => { const i = f.path.lastIndexOf("\\"); return `<div class="du-file${f.gone ? " gone" : ""}">${icon("file")}<span class="st-n" title="${esc(f.path)}">${esc(f.path.slice(i + 1))}<small class="muted"> ${esc(f.path.slice(0, i))}</small></span>
         <span class="st-s" data-tip="Last changed">${new Date(f.mtime * 1000).toLocaleDateString()}</span>
-        <span class="acts">${f.gone ? `<span class="muted small">moved</span>` : `<button class="btn sm ghost" data-du-show="${esc(f.path)}" data-tip="Show in File Explorer">${icon("external")}</button>
+        <span class="acts">${f.gone ? `<span class="muted small">moved</span>` : `<button class="btn sm ghost" data-du-show="${esc(f.path)}" aria-label="Show in File Explorer" data-tip="Show in File Explorer">${icon("external")}</button>
           <button class="btn sm ghost" data-du-bin="${esc(f.path)}" data-g="${gi}" ${left < 2 ? "disabled" : ""} data-tip="${left < 2 ? "The last copy always stays" : "Move this copy to the Recycle Bin"}">Recycle</button>`}</span></div>`; }).join("")}</div>`;
   };
   body.innerHTML = head + gs.slice(0, PC.duShow).map(grp).join("")
@@ -1097,16 +1189,19 @@ function renderDupes() {
     + (st.more ? `<div class="muted small">${st.more} smaller sets not shown.</div>` : "")
     + `<div class="muted small pc-foot">Recycle moves one copy to the Recycle Bin, where you can put it back. Lanes checks the copies still match first, and the last copy always stays.</div>`;
 }
-async function duPoll() {
-  clearTimeout(PC.duTimer);
-  PC.du = await call("dupes_status");
-  if (PC.du?.running) { renderDupes(); if (tab === "pc") PC.duTimer = setTimeout(duPoll, 700); return; }
-  PC.duRes = PC.du?.done && !PC.du.error ? await call("dupes_result") : null;
-  if (PC.du?.root) PC.duRoot = PC.du.root;
+const duPoll = pagePoll("pc", 700, async () => {
+  const status = await call("dupes_status");
+  const result = status?.done && !status.running && !status.error ? await call("dupes_result") : null;
+  return { status, result };
+}, ({ status, result }) => {
+  PC.du = status; PC.duRes = result;
+  if (status?.root && (!PC.duRoot || status.running)) PC.duRoot = status.root;
   renderDupes();
-}
+  return status?.running;
+});
 async function loadDupes() {
-  const r = await call("storage_drives");
+  const chosen = PC.duRoot, r = await call("storage_drives");
+  if (chosen !== PC.duRoot || tab !== "pc") return;
   PC.duDrives = r.drives;
   if (!PC.duRoot) PC.duRoot = (PC.duDrives.find(d => /^c:/i.test(d.root)) || PC.duDrives[0])?.root || null;
   $("#du-drives").innerHTML = PC.duDrives.map(d => `<button data-v="${esc(d.root)}" data-tip="${esc(`${d.fs} · ${fmtB(d.used)} used`)}">${esc(d.root.replace(/\\$/, ""))}</button>`).join("");
@@ -1873,13 +1968,13 @@ function wirePC() {
     loadLeftovers();
   });
   $("#du-pick").onclick = async () => { const p = await call("pick_folder"); if (p) { PC.duRoot = p; loadDupes(); } };
-  $("#du-go").onclick = async () => {
+  $("#du-go").onclick = () => busy($("#du-go"), async () => {
     if (PC.du?.running) { await call("dupes_cancel"); return; }
     if (!PC.duRoot) return toast("Pick a drive or folder first.");
     const r = await call("dupes_start", PC.duRoot, +$("#du-min").value);
     if (r?.error) return toast(r.error);
-    PC.duRes = null; PC.duShow = 40; PC.du = r; duPoll();
-  };
+    PC.duRes = null; PC.duShow = 40; PC.du = r; renderDupes(); duPoll();
+  });
   $("#du-body").addEventListener("click", async e => {
     if (e.target.closest("#du-more")) { PC.duShow += 40; return renderDupes(); }
     const sh = e.target.closest("[data-du-show]");
@@ -1892,12 +1987,12 @@ function wirePC() {
     const err = await call("dupes_recycle", p);
     if (err) return toast(err, 4200);
     toast(`${name} is in the Recycle Bin.`);
-    PC.duRes = await call("dupes_result"); renderDupes();
+    await duPoll();
   });
 }
 
 // ---------- storage map ----------
-const ST = { drives: [], root: null, parts: [], view: null, scans: {}, timer: 0 };
+const ST = { drives: [], root: null, parts: [], view: null, scans: {}, revision: 0, drivesRev: 0 };
 function squarify(vals, x, y, w, h) {
   const total = vals.reduce((a, b) => a + b, 0), out = [];
   if (!total || w <= 0 || h <= 0) return out;
@@ -1949,12 +2044,16 @@ function stBasket() {
 }
 async function stReview() {
   const list = [...ST_MARK].sort((a, b) => b[1] - a[1]);
+  if (ST.recycling || !list.length) return;
   const ok = await modal({ title: `Move ${list.length} item${list.length === 1 ? "" : "s"} to the Recycle Bin?`, ok: "Recycle", danger: true,
     body: `${list.slice(0, 10).map(([p, s]) => `${p} (${fmtB(s)})`).join(", ")}${list.length > 10 ? ` and ${list.length - 10} more` : ""}. You can put them back until you empty the Recycle Bin; the space is free after that.` });
   if (!ok) return;
   let n = 0, why = "";
+  ST.recycling = true;
   $$("#st-basket button").forEach(b => b.disabled = true);
-  for (const [p] of list) { const err = await call("storage_recycle", p); if (err) why = `${base(p)}: ${err}`; else { n++; ST_MARK.delete(p); } }
+  try {
+    for (const [p] of list) { const err = await call("storage_recycle", p); if (err) why = `${base(p)}: ${err}`; else { n++; ST_MARK.delete(p); } }
+  } finally { ST.recycling = false; stBasket(); }
   toast(why ? `${n} of ${list.length} moved. ${why}` : `${n} moved to the Recycle Bin.`, why ? 6000 : 2600);
   stLoadView();
 }
@@ -1967,7 +2066,7 @@ function stRow(it, above = []) {
       ${stTick(stPath([...v.parts, ...rel]), it.size, !it.flag && !it.stays)}<i class="st-dot k-${it.kind || "other"}"></i><span class="st-n" title="${esc(it.name)}">${esc(it.name)}${it.again ? ` <small class="muted">can be built again</small>` : ""}</span>
       <span class="st-s">${it.flag === "riot" ? `<span class="muted">not read</span>` : fmtB(it.size)}</span>
       <i class="st-bar" style="width:${v.size ? it.size / v.size * 100 : 0}%"></i>
-      ${it.flag === "riot" ? "" : `<button class="btn sm ghost st-show" data-st-show="${esc(key)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button>`}</div>${open ? stRows(open, rel) : ""}`;
+      ${it.flag === "riot" ? "" : `<button class="btn sm ghost st-show" data-st-show="${esc(key)}" aria-label="Show in File Explorer" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button>`}</div>${open ? stRows(open, rel) : ""}`;
 }
 function stRows(v, above = []) {
   const n = above.length ? 20 : 40, more = v.items.slice(n), rest = v.rest.n + more.length, size = v.rest.size + more.reduce((a, x) => a + x.size, 0);
@@ -2009,41 +2108,56 @@ function renderStorage() {
     <div class="st-legend">${Object.entries(ST_KINDS).map(([k, t]) => `<span><i class="st-dot k-${k}"></i>${t}</span>`).join("")}<span><i class="st-dot again"></i>Can be built again</span></div>
     <div class="st-basket" id="st-basket" hidden></div>
     <div class="st-extra">
-      <div><h3>Biggest files${v.parts.length ? " here" : ""}</h3>${v.big.slice(0, 12).map(b => `<div class="st-row">${stTick(b.path, b.size, !b.stays)}<span class="st-n" title="${esc(b.path)}">${esc(b.path.split("\\").pop())}<small class="muted"> ${esc(b.path.split("\\").slice(0, -1).join("\\"))}</small></span><span class="st-s">${fmtB(b.size)}</span><button class="btn sm ghost st-show" data-st-path="${esc(b.path)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button></div>`).join("") || `<div class="muted small">None</div>`}</div>
+      <div><h3>Biggest files${v.parts.length ? " here" : ""}</h3>${v.big.slice(0, 12).map(b => `<div class="st-row">${stTick(b.path, b.size, !b.stays)}<span class="st-n" title="${esc(b.path)}">${esc(b.path.split("\\").pop())}<small class="muted"> ${esc(b.path.split("\\").slice(0, -1).join("\\"))}</small></span><span class="st-s">${fmtB(b.size)}</span><button class="btn sm ghost st-show" data-st-path="${esc(b.path)}" aria-label="Show in File Explorer" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button></div>`).join("") || `<div class="muted small">None</div>`}</div>
       ${v.types.length ? `<div><h3>By file type</h3>${v.types.map(t => `<div class="st-row"><span class="st-n">${esc(t.ext)}</span><span class="st-s">${fmtB(t.size)}</span><i class="st-bar" style="width:${t.size / v.types[0].size * 100}%"></i></div>`).join("")}</div>` : ""}
     </div>
     <div class="muted small">Press an arrow to open a folder in the list, or a name to go into it. Tick what you don't need, then review them together. Windows, installed apps and your keep list are left alone. Sizes are file sizes as Windows lists them.${v.scan?.elapsed ? ` Scanned in ${v.scan.elapsed} s.` : ""}</div>`;
   stDraw(); stBasket();
 }
 async function stLoadView() {
-  ST.view = await call("storage_view", ST.root, ST.parts);
+  const mine = ++ST.revision, root = ST.root, view = await call("storage_view", root, ST.parts);
+  if (mine !== ST.revision || root !== ST.root) return;
+  ST.view = view;
   ST_OPEN.clear();
   renderStorage();
 }
-async function stPoll() {
-  clearTimeout(ST.timer);
-  const s = await call("storage_status", ST.root);
-  ST.scans[ST.root] = s;
-  if (s && s.running) { renderStorage(); ST.timer = setTimeout(stPoll, 700); return; }
-  if (s && s.done && !s.error) { ST.parts = []; await stLoadView(); } else renderStorage();
-}
+const stPoll = pagePoll("clean", 700, async () => {
+  const root = ST.root, revision = ST.revision;
+  return { root, revision, s: await call("storage_status", root) };
+}, ({ root, revision, s }) => {
+  if (root !== ST.root || revision !== ST.revision) return;
+  ST.scans[root] = s;
+  if (s?.running) { renderStorage(); return true; }
+  if (s?.done && !s.error) { ST.parts = []; stLoadView(); } else renderStorage();
+});
 async function loadStorage() {
-  const r = await call("storage_drives");
+  const mine = ++ST.drivesRev, r = await call("storage_drives");
+  if (mine !== ST.drivesRev) return;
   ST.drives = r.drives; ST.scans = r.scans || {};
-  if (!ST.root || !ST.drives.some(d => d.root === ST.root)) ST.root = (ST.drives.find(d => /^c:/i.test(d.root)) || ST.drives[0])?.root;
+  if (!ST.root || !ST.drives.some(d => d.root === ST.root)) { ST.root = (ST.drives.find(d => /^c:/i.test(d.root)) || ST.drives[0])?.root; ST.view = null; ST.parts = []; ++ST.revision; }
+  stPoll.stop();
   $("#st-drives").innerHTML = ST.drives.map(d => `<button data-v="${esc(d.root)}" data-tip="${esc(`${d.fs} · ${fmtB(d.free)} free of ${fmtB(d.total)}`)}">${esc(d.root.replace(/\\$/, ""))}</button>`).join("");
-  seg($("#st-drives"), ST.root, async v => { ST.root = v; ST.parts = []; ST.view = null; const s = ST.scans[v]; if (s?.running) stPoll(); else if (s?.done) await stLoadView(); else renderStorage(); });
+  seg($("#st-drives"), ST.root, v => {
+    stPoll.stop(); ++ST.revision;
+    ST.root = v; ST.parts = []; ST.view = null; ST_OPEN.clear();
+    renderStorage();
+    if (ST.scans[v]?.running) stPoll(); else if (ST.scans[v]?.done) stLoadView();
+  });
   const s = ST.scans[ST.root];
   if (s?.running) stPoll(); else if (s?.done) await stLoadView(); else renderStorage();
 }
 function wireStorage() {
-  $("#st-scan").onclick = async () => {
+  $("#st-scan").onclick = () => busy($("#st-scan"), async () => {
+    const root = ST.root;
+    if (!root) return;
     const s = ST.scans[ST.root];
-    if (s?.running) { await call("storage_cancel", ST.root); return; }
-    const r = await call("storage_scan", ST.root);
+    if (s?.running) { await call("storage_cancel", root); return; }
+    const r = await call("storage_scan", root);
     if (r?.error) return toast(r.error);
-    ST.view = null; ST_MARK.clear(); ST.scans[ST.root] = r; stPoll();
-  };
+    ++ST.drivesRev; ST.scans[root] = r;
+    if (root !== ST.root) return;
+    ++ST.revision; ST.view = null; ST_MARK.clear(); renderStorage(); stPoll();
+  });
   $("#st-body").addEventListener("click", async e => {
     const show = e.target.closest("[data-st-show],[data-st-path]");
     if (show) {
@@ -2067,7 +2181,7 @@ function wireStorage() {
 function wireStorageKeys() {
   $("#st-body").addEventListener("change", e => { const t = e.target.dataset.stTick; if (!t) return; e.target.checked ? ST_MARK.set(t, +e.target.dataset.size) : ST_MARK.delete(t); stDraw(); stBasket(); });
   $("#st-body").addEventListener("keydown", e => {
-    if (e.key === "Enter" && e.target.matches("[data-st-go]")) e.target.click();
+    if (["Enter", " "].includes(e.key) && e.target.matches("[data-st-go]")) { e.preventDefault(); e.target.click(); }
     if (e.key === "Backspace" && !e.target.matches("input") && ST.view?.parts.length) { ST.parts = ST.parts.slice(0, -1); stLoadView(); }
   });
   let t = 0; new ResizeObserver(() => { clearTimeout(t); t = setTimeout(stDraw, 80); }).observe($("#st-body"));
@@ -2156,6 +2270,7 @@ async function startClean() {
   } finally {
     CL.busy = false;
     $("#cl-busy").hidden = true;
+    renderClean();
   }
   await loadClean();
 }
@@ -2166,6 +2281,7 @@ function wireClean() {
     const id = e.target.dataset.cl; if (!id) return;
     e.target.checked ? CL.sel.add(id) : CL.sel.delete(id);
     renderClean();
+    $$("[data-cl]").find(x => x.dataset.cl === id)?.focus({ preventScroll: true });
   });
 }
 
@@ -2351,8 +2467,8 @@ function showVramHelp(v) {
     <p>${esc(App)} holds ${v.app_gb} of your ${v.total} GB. When the card's memory is full, Blender and games borrow slower system RAM and slow down.</p>
     <ol class="vram-steps">${steps.map(([h, b]) => `<li><b>${esc(h)}</b><div class="muted">${esc(b)}</div></li>`).join("")}</ol>
     <div class="acts"><button class="btn primary" data-x>Done</button></div></div>`;
-  bg.addEventListener("click", e => { if (e.target === bg || e.target.closest("[data-x]")) bg.remove(); });
-  document.body.append(bg);
+  bg.addEventListener("click", e => { if (e.target === bg || e.target.closest("[data-x]")) close(); });
+  const close = mountModal(bg, () => close());
 }
 function renderVram() {
   const v = S.vram, el = $("#vram-note");
@@ -2502,9 +2618,19 @@ async function showHogs(view = "busy") {
     }
     return (svcs.list || []).filter(s => (!runOnly || s.state === "running") && (!q || s.display.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)));
   };
+  const table = html => {
+    const body = $("tbody", bg), active = document.activeElement;
+    if (body.dataset.v === html) return;
+    const focused = body.contains(active) && active.matches("button");
+    setVal(body, html);
+    if (focused) {
+      const keys = ["hog", "app", "proc", "n", "pid", "k"];
+      $$("button", body).find(b => keys.every(k => b.dataset[k] === active.dataset[k]))?.focus({ preventScroll: true });
+    }
+  };
   const draw = () => {
-    $(".hog-intro", bg).innerHTML = INTRO[view];
-    $("thead", bg).innerHTML = head[view];
+    setVal($(".hog-intro", bg), INTRO[view]);
+    setVal($("thead", bg), head[view]);
     const tools = view === "procs" || view === "svcs";
     $(".hog-tools", bg).hidden = !tools;
     $("[data-svc-run]", bg).hidden = $("[data-svc-open]", bg).hidden = view !== "svcs";
@@ -2517,10 +2643,10 @@ async function showHogs(view = "busy") {
     if (tools) {
       const list = shown(), cols = view === "procs" ? 6 : 4;
       $("[data-count]", bg).textContent = loaded ? `${list.length} of ${view === "procs" ? procs.length : svcs.list.length}` : "";
-      $("tbody", bg).innerHTML = !loaded ? `<tr><td colspan="${cols}" class="muted">${icon("activity")} Reading…</td></tr>`
+      table(!loaded ? `<tr><td colspan="${cols}" class="muted">${icon("activity")} Reading…</td></tr>`
         : svcs.error && view === "svcs" ? `<tr><td colspan="4" class="muted">${esc(svcs.error)}</td></tr>`
         : list.length ? list.slice(0, 400).map(view === "procs" ? procRow : svcRow).join("") + (list.length > 400 ? `<tr><td colspan="${cols}" class="muted small">${list.length - 400} more: search to narrow the list</td></tr>` : "")
-        : `<tr><td colspan="${cols}" class="muted">Nothing matches</td></tr>`;
+        : `<tr><td colspan="${cols}" class="muted">Nothing matches</td></tr>`);
       $(".hog-note", bg).textContent = "Riot, Vanguard and other anti-cheat are never listed.";
       return;
     }
@@ -2529,9 +2655,9 @@ async function showHogs(view = "busy") {
     const sys = apps.system || [];
     const sysPart = view === "all" && loaded && sys.length
       ? `<tr class="hog-sec" data-sys><td colspan="${cols}"><span>Windows and protected programs</span> <span class="muted">${sys.length}</span><button class="btn sm ghost">${showSys ? "Hide" : "Show"}</button></td></tr>${showSys ? sys.map(sysRow).join("") : ""}` : "";
-    $("tbody", bg).innerHTML = !loaded ? `<tr><td colspan="${cols}" class="muted">${icon("activity")} Measuring for a second…</td></tr>`
+    table(!loaded ? `<tr><td colspan="${cols}" class="muted">${icon("activity")} Measuring for a second…</td></tr>`
       : (list.length ? list.map(r => view === "busy" ? hogRow(r) : appRow(r, asked)).join("")
-      : `<tr><td colspan="${cols}" class="muted">${view === "busy" ? "Nothing in the background is using much right now." : "No apps to close."}</td></tr>`) + sysPart;
+      : `<tr><td colspan="${cols}" class="muted">${view === "busy" ? "Nothing in the background is using much right now." : "No apps to close."}</td></tr>`) + sysPart);
     $(".hog-note", bg).textContent = view === "busy" ? "Changes stay until you undo them or quit Lanes."
       : "Riot, Vanguard and other anti-cheat are never listed.";
     $("[data-undo-all]", bg).hidden = $("[data-ease-all]", bg).hidden = view !== "busy";
@@ -2539,7 +2665,7 @@ async function showHogs(view = "busy") {
     $("[data-ease-all]", bg).disabled = !rows.some(r => easable(r));
   };
   const load = async () => {
-    if (busyNow || !open) return;
+    if (busyNow || !open || bg.inert || document.hidden) return;
     busyNow = true;
     const want = view;
     try {
@@ -2551,16 +2677,18 @@ async function showHogs(view = "busy") {
         apps = await call("apps");
         for (const k of [...asked]) if (!apps.apps.some(a => a.key === k)) asked.delete(k);  // it closed
       }
-      loaded = want === view;
-      if (open && want === view) draw();
+      if (!open || bg.inert || document.hidden || want !== view) return;
+      loaded = true;
+      draw();
       if (want === "svcs") return;
       const need = [...new Set((want === "busy" ? rows : want === "procs" ? shown().slice(0, 120) : [...apps.apps, ...(apps.system || [])]).map(r => r.ico).filter(i => i && !(i in ICO)))];
       if (need.length) {
         const got = await call("app_icons", need) || {};
         for (const i of need) ICO[i] = got[i] || "";
-        if (open && want === view) draw();
+        if (open && !bg.inert && !document.hidden && want === view) draw();
       }
-    } finally { busyNow = false; }
+    } catch { /* call already showed the error; keep refreshing */ }
+    finally { busyNow = false; if (open && want !== view) load(); }
   };
   const tech = on => { $(".hogs", bg).classList.toggle("tech-on", on); $("[data-tech]", bg).textContent = on ? "Hide technical details" : "Show technical details"; $("[data-tech]", bg).setAttribute("aria-pressed", on); localStorage.setItem("lanes-tech", on ? "1" : ""); };
   tech(!!localStorage.getItem("lanes-tech"));
@@ -2568,10 +2696,12 @@ async function showHogs(view = "busy") {
   seg($("#hog-view", bg), view, v => { view = v; loaded = false; find = ""; $("[data-find]", bg).value = ""; draw(); load(); });
   $("[data-find]", bg).addEventListener("input", e => { find = e.target.value; draw(); });
   $("[data-svc-run] input", bg).addEventListener("change", e => { runOnly = e.target.checked; draw(); });
-  (async function sample() {  // the performance graphs: one sample a second while the panel is open
-    if (!open) return;
+  let sampleTimer, listTimer, cycle = 0;
+  async function sample(mine = cycle) {  // the performance graphs: one sample a second while the panel is open
+    if (!open || document.hidden) return;
     try {
       const s = await call("perf");
+      if (mine !== cycle) return;
       if (perfPrev) {
         const dt = Math.max(0.2, s.t - perfPrev.t);
         s.dr = s.disk && perfPrev.disk ? [0, 1].map(i => Math.max(0, s.disk[i] - perfPrev.disk[i]) / dt) : null;
@@ -2581,15 +2711,22 @@ async function showHogs(view = "busy") {
       perfPrev = s;
       if (open && view === "perf") draw();
     } catch {}
-    setTimeout(sample, 1000);
-  })();
+    if (mine === cycle && open && !document.hidden) sampleTimer = setTimeout(sample, 1000);
+  }
+  async function again(mine = cycle) {
+    await load();
+    if (mine === cycle && open && !document.hidden) listTimer = setTimeout(again, 2500);
+  }
+  function visibility() {
+    ++cycle;
+    clearTimeout(sampleTimer); clearTimeout(listTimer);
+    if (!document.hidden && open) { sample(); again(); }
+  }
   const close = () => {
-    open = false; bg.remove(); document.removeEventListener("keydown", key);
+    open = false; visibility(); document.removeEventListener("visibilitychange", visibility); unmount();
     const left = rows.filter(r => r.eased || r.held).length;
     if (left) toast(`${left} app${left > 1 ? "s" : ""} still eased or paused. Lanes memory manager › Undo all puts them back.`, 4500);
   };
-  const key = e => { if (e.key === "Escape" && document.querySelectorAll(".modal-bg").length === 1) close(); };
-  document.addEventListener("keydown", key);
   const endTree = async (label, key, pids, btn) => {  // asks first, naming what ends and what stays; true when it went ahead
     const t = await call("app_tree", key, pids);
     const names = l => l.slice(0, 8).map(n => n.replace(/\.exe$/i, "")).join(", ") + (l.length > 8 ? ` and ${l.length - 8} more` : "");
@@ -2597,8 +2734,7 @@ async function showHogs(view = "busy") {
         : `${label} hasn't started any other programs, so this ends ${label} alone.`)
       + (t.kept.length ? ` Left running (protected): ${names(t.kept)}.` : "") + " Anything not saved in them is lost.";
     if (!(await modal({ title: `End ${label} and what it started?`, ok: "End tree", danger: true, body }))) return false;
-    btn.disabled = true;
-    const res = await call("app_end_tree", key, pids);
+    const res = await busy(btn, () => call("app_end_tree", key, pids));
     toast(res.ended ? `Ended ${res.ended} process${res.ended > 1 ? "es" : ""}.${res.kept.length ? ` Left running: ${names(res.kept)}.` : ""}`
       : `Windows didn't let Lanes end ${label}.`, 5000);
     await new Promise(res2 => setTimeout(res2, 800));
@@ -2614,8 +2750,7 @@ async function showHogs(view = "busy") {
       if (b.dataset.hog === "tree") { if (await endTree(label, key, r.pids, b)) await load(); return; }
       if (!(await modal({ title: `End ${label}?`, ok: "End task", danger: true,
         body: `${r.pids.length > 1 ? `All ${r.pids.length} of its processes end` : "It ends"} straight away. Anything not saved in it is lost. Programs it started keep running.` }))) return;
-      b.disabled = true;
-      const res = await call("app_close", key, r.pids, true);
+      const res = await busy(b, () => call("app_close", key, r.pids, true));
       toast(res.ended ? `${label} ended.` : `Windows didn't let Lanes end ${label}.`);
       await new Promise(res2 => setTimeout(res2, 800));
       return load();
@@ -2624,8 +2759,7 @@ async function showHogs(view = "busy") {
       const act = b.dataset.hog, name = b.dataset.n;
       if (act === "close" && !(await modal({ title: `Close ${name.replace(/\.exe$/i, "")}?`, ok: "Close it",
         body: "Its windows get the same request as clicking X, so it can ask you to save first. If it has no window, Lanes ends it." }))) return;
-      b.disabled = true;
-      const n = await call("hog_act", act, name);
+      const n = await busy(b, () => call("hog_act", act, name));
       if (!n && act !== "undo") toast(`Windows didn't let Lanes change ${name}.`);
       await load();
     }
@@ -2638,8 +2772,7 @@ async function showHogs(view = "busy") {
       const name = pb.dataset.n, label = name.replace(/\.exe$/i, ""), pid = +pb.dataset.pid, polite = pb.dataset.proc === "close";
       if (!(await modal(polite ? { title: `Close ${label}?`, ok: "Close", body: "Lanes sends the same request as clicking its X and never ends it itself." }
         : { title: `End ${label} (${pid})?`, ok: "End task", danger: true, body: "This one process ends straight away. Anything not saved in it is lost. The rest of the program may keep running." }))) return;
-      pb.disabled = true;
-      const res = await call("proc_end", pid, name);
+      const res = await busy(pb, () => call("proc_end", pid, name));
       toast(res.ended ? `${label} (${pid}) ended.` : res.asked ? `Asked ${label} to close.` : `Windows didn't let Lanes end ${label}.`);
       await new Promise(r => setTimeout(r, 700));
       return load();
@@ -2664,8 +2797,7 @@ async function showHogs(view = "busy") {
           ? await modal({ title: `Close ${r.label}?`, ok: "Close", body: "Its windows get the same request as clicking X, so it can ask you to save first." })
           : false;
       if (!ok) return;
-      a.disabled = true;
-      const res = await call("app_close", r.key, r.pids, force);
+      const res = await busy(a, () => call("app_close", r.key, r.pids, force));
       if (res.asked) { asked.add(r.key); toast(`Asked ${r.label} to close.`); }
       else if (res.ended) { asked.delete(r.key); toast(`${r.label} closed.`); }
       else if (res.busy) toast(`${r.label} has a dialog open (saving or opening a file?). Answer that first, then close it.`, 6000);
@@ -2680,10 +2812,10 @@ async function showHogs(view = "busy") {
       await load();
     }
   });
-  document.body.append(bg);
+  const unmount = mountModal(bg, close);
   draw();
-  await load();
-  (async function again() { await new Promise(r => setTimeout(r, 2500)); if (open) { await load(); again(); } })();
+  document.addEventListener("visibilitychange", visibility);
+  visibility();
 }
 
 // ---------- help: problem reports and the first-run guide ----------
@@ -2696,13 +2828,12 @@ async function showReport() {
     <pre class="report">${esc(r.text)}</pre>
     <div class="acts"><button class="btn ghost" data-x>Close</button><button class="btn" data-copy>Copy</button>
       <button class="btn primary" data-open>${icon("ext")}Open GitHub</button></div></div>`;
-  const close = () => bg.remove();
+  const close = mountModal(bg, () => close());
   bg.addEventListener("click", async e => {
     if (e.target === bg || e.target.closest("[data-x]")) close();
     if (e.target.closest("[data-copy]")) { await navigator.clipboard.writeText(r.text); toast("Copied"); }
     if (e.target.closest("[data-open]")) { call("open_link", r.url); call("crash_notice", true); $("#crash-note")?.remove(); close(); }
   });
-  document.body.append(bg);
 }
 const GUIDE = [
   ["Modes", "gamepad", "A mode sets up your PC for one job. Gaming pauses heavy background jobs, calms other apps, switches the power plan, frees RAM and turns on Do Not Disturb; Focus keeps notifications quiet. Pick one on Home and press Turn on. Gaming can wait armed and turn on by itself when a game starts."],
@@ -2712,7 +2843,7 @@ const GUIDE = [
   ["Clean and check", "broom", "The Clean tab frees disk space without touching cookies, passwords or your files. Settings › Drivers and updates shows your BIOS, chipset driver and Windows updates."],
 ];
 function showGuide(step = 0) {
-  $(".guide-bg")?.remove();
+  $(".guide-bg")?.unmount();
   const [title, ic, text] = GUIDE[step], last = step === GUIDE.length - 1;
   const bg = document.createElement("div");
   bg.className = "modal-bg guide-bg";
@@ -2721,13 +2852,13 @@ function showGuide(step = 0) {
     <div class="dots">${GUIDE.map((_, i) => `<i class="${i === step ? "on" : ""}"></i>`).join("")}</div>
     <div class="acts">${last ? "" : `<button class="btn ghost" data-skip>Skip</button>`}${step ? `<button class="btn" data-back>Back</button>` : ""}
       <button class="btn primary" data-next>${last ? "Done" : "Next"}</button></div></div>`;
-  const finish = () => { bg.remove(); call("guide", true); };
+  const finish = () => { bg.unmount(); call("guide", true); };
   bg.addEventListener("click", e => {
     if (e.target.closest("[data-skip]")) finish();
     else if (e.target.closest("[data-back]")) showGuide(step - 1);
     else if (e.target.closest("[data-next]")) last ? finish() : showGuide(step + 1);
   });
-  document.body.append(bg);
+  bg.unmount = mountModal(bg, finish);
 }
 async function wireHelp() {
   if (wireHelp.done) return;  // once per page
@@ -2753,8 +2884,13 @@ function showTab(v) {
   if(v!=="pc" && !$("#noise-stop").disabled)$("#noise-stop").click();
   tab = v;
   $$(".view").forEach(el => el.classList.toggle("on", el.id === "v-" + v));
+  pagePolls.forEach(update => { if (update.view !== v) update(); });
   window.shellTab?.(v);
-  if (v === "mouse") { loadMouse(); loadDpi(); call("vib").then(v => { V = v; loadGames(); }); }
+  if (v === "mouse") {
+    loadMouse(); loadDpi();
+    const mine = ++vibRevision;
+    call("vib").then(v => { if (mine === vibRevision) { V = v; loadGames(); } });
+  }
   if (v === "vibrance") loadVib();
   if (v === "smooth") { loadSmooth(); loadHistory(); }
   if (v === "settings") { loadCli(); loadBrowser(); loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver(); }
@@ -2771,7 +2907,7 @@ function showTab(v) {
   if (v === "downloads") { loadDl(); loadTidy(); }
   if (v === "pc") loadPC();
   clearInterval(clockTimer);
-  if (v === "focus") { renderFocus(); clockTimer = setInterval(renderFocus, 1000); }
+  if (v === "focus" && !document.hidden) { renderFocus(); clockTimer = setInterval(renderFocus, 1000); }
 }
 
 // ---------- actions ----------
@@ -2804,13 +2940,13 @@ document.addEventListener("click", async e => {
   const lk = e.target.closest("[data-link]");
   if (lk) return call("open_link", lk.dataset.link);
   const vb = e.target.closest("[data-vib]");
-  if (vb) renderVib(await call("vib_edit", null, null, null, null, vb.closest("tr").dataset.app));
+  if (vb) await updateVib("vib_edit", null, null, null, null, vb.closest("tr").dataset.app);
 });
 
 // ---------- "right now" chips and search, by the tabs ----------
 let NOW = null, NET_PREV = null, NET_RATE = null;
 function popMenu(anchor, items) {
-  $$(".pop").forEach(p => p.remove());
+  popMenu.close?.();
   const m = document.createElement("div");
   m.className = "pop";
   m.innerHTML = items.map((it, i) => it === "-" ? `<hr>` : it.head ? `<div class="pop-h">${esc(it.head)}</div>`
@@ -2819,18 +2955,34 @@ function popMenu(anchor, items) {
   const r = anchor.getBoundingClientRect();
   m.style.top = Math.max(8, r.bottom + 6 + m.offsetHeight > innerHeight ? r.top - 6 - m.offsetHeight : r.bottom + 6) + "px";
   m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + "px";
-  const close = () => { m.remove(); document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", esc_); };
-  const away = e => { if (!m.contains(e.target) && !anchor.contains(e.target)) close(); };
-  const esc_ = e => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  const close = (restore = true) => {
+    m.remove(); popMenu.close = null;
+    document.removeEventListener("pointerdown", away, true);
+    document.removeEventListener("keydown", key, true);
+    if (restore) anchor.focus?.({ preventScroll: true });
+  };
+  const away = e => { if (!m.contains(e.target) && !anchor.contains(e.target)) close(false); };
+  const buttons = $$("button:enabled", m);
+  const key = e => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === "Tab") close();
+    else if (buttons.length && ["ArrowDown", "ArrowUp"].includes(e.key)) {
+      e.preventDefault(); e.stopPropagation();
+      const i = buttons.indexOf(document.activeElement);
+      buttons[(i + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length].focus();
+    }
+  };
+  popMenu.close = close;
   document.addEventListener("pointerdown", away, true);
-  document.addEventListener("keydown", esc_);
+  document.addEventListener("keydown", key, true);
+  buttons[0]?.focus({ preventScroll: true });
   m.onclick = e => { const b = e.target.closest("button[data-i]"); if (b) { close(); items[+b.dataset.i].run(); } };
 }
 function goTab(v, sel) {
   seg($("#tabs"), v, showTab); showTab(v);
-  if (sel) setTimeout(() => { const el = typeof sel === "string" ? $(sel) : sel; revealSection(el); el?.scrollIntoView({ block: "start", behavior: "smooth" }); el?.classList.add("flash"); setTimeout(() => el?.classList.remove("flash"), 1400); }, 60);
+  if (sel) setTimeout(() => { if (tab !== v) return; const el = typeof sel === "string" ? $(sel) : sel; revealSection(el); el?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" }); el?.classList.add("flash"); setTimeout(() => el?.classList.remove("flash"), 1400); }, 60);
 }
-const NEXT = { drives: () => goTab("clean", "#dh-card"), battery: () => goTab("clean", "#bat-card"), faceit: () => goTab("mouse"), update: () => goTab("settings"), disk: () => goTab("clean"), watch: () => goTab("clean", "#dh-card"),
+const NEXT = { drives: () => goTab("clean", "#dh-card"), battery: () => goTab("clean", "#bat-card"), faceit: () => goTab("mouse"), update: () => goTab("settings", "#s-upd"), disk: () => goTab("clean", "#cl-groups"), watch: () => goTab("clean", "#dh-card"),
   loose: () => goTab("downloads", "#td-card"), up: () => showHogs("perf") };
 function nextLine(n) {  // the most pressing thing: [key, the line, the button]
   const gb = b => b >= 1024 ** 3 ? Math.floor(b / 1024 ** 3) + " GB" : fmtB(b), days = Math.floor((n.up || 0) / 86400);
@@ -2845,7 +2997,7 @@ function nextLine(n) {  // the most pressing thing: [key, the line, the button]
 }
 function renderNow() {
   const n = NOW, box = $("#now");
-  if (!n || !box) return;
+  if (!n || !box || !S) return;
   const live = S.armed ? (S.live ? "on" : "armed") : "";
   const chip = (k, icon, text, tip, cls = "") => `<button class="nchip ${cls}" data-now="${k}" data-tip="${esc(tip)}"><svg class="i"><use href="#${icon}"/></svg><span>${text}</span></button>`;
   const all = [
@@ -2867,12 +3019,19 @@ function renderNow() {
   setVal($("#h-note"), next ? `<span>${esc(next[1])}</span><button data-next="${next[0]}">${esc(next[2])}</button><button class="nx" data-later="${next[0]}">Not now</button>` : "");
   Top.numbers();
   if (renderNow.line !== !!next) { renderNow.line = !!next; window.Home?.layout(); }  // the cards make room for it
+  if (!$(".app").classList.contains("tools-on")) return;
   const chips = [...box.children];  // narrow window: the least important chips go first, from the right
-  for (let i = chips.length - 1; i > 0 && box.scrollWidth > box.clientWidth; i--) chips[i].hidden = true;
+  chips.forEach(c => { if (c.hidden) c.hidden = false; });
+  const width = box.clientWidth, widths = chips.map(c => c.offsetWidth);
+  const firstWide = widths.findIndex(w => w > width);
+  if (firstWide >= 0) chips.slice(Math.max(1, firstWide)).forEach(c => c.hidden = true);
 }
 async function loadNow() {
   try {
-    NOW = await call("now");
+    const mine = loadNow.revision = (loadNow.revision || 0) + 1;
+    const n = await call("now");
+    if (mine !== loadNow.revision) return;
+    NOW = n;
     const t = NOW.net;
     if (t && NET_PREV && t.t > NET_PREV.t) NET_RATE = [Math.max(0, t.down - NET_PREV.down) / (t.t - NET_PREV.t), Math.max(0, t.up - NET_PREV.up) / (t.t - NET_PREV.t)];
     NET_PREV = t;
@@ -2899,7 +3058,7 @@ async function nowClick(k, el) {
     run: async () => { const r = await call("now_look", l); toast(r.ok ? `${l} on ${r.ok} of ${r.of} screen${r.of === 1 ? "" : "s"}.` : "No screen took the look. Open Monitors to see why."); loadNow(); } })),
     "-", { label: "Open Monitors", run: () => goTab("monitors") }]);
 }
-const TAB_NAMES = { overview: "Home", mouse: "Mouse", vibrance: "Vibrance", monitors: "Monitors", smooth: "Smoothness", focus: "Focus", clean: "Clean", search: "Search", downloads: "Downloads", pc: "PC", settings: "Settings" };
+const TAB_NAMES = { overview: "Home", files: "Files", convert: "Convert", shots: "Screenshots", record: "Screen recorder", speed: "Internet speed", modes: "Modes", optimize: "Optimizer", mouse: "Mouse", vibrance: "Vibrance", monitors: "Monitors", smooth: "Smoothness", focus: "Focus", clean: "Clean", search: "Search", downloads: "Downloads", pc: "PC", settings: "Settings" };
 function searchItems() {
   const out = [];
   for (const [v, name] of Object.entries(TAB_NAMES)) {
@@ -2907,7 +3066,7 @@ function searchItems() {
     $$(`#v-${v} .card-head h2`).forEach(h => out.push({ label: h.textContent.trim(), kind: name, run: () => goTab(v, h.closest(".card")) }));
   }
   const acts = [
-    ["Free RAM on its own when it runs low", "Settings", () => goTab("settings")],
+    ["Free RAM on its own when it runs low", "Settings", () => goTab("settings", "#rk-on")],
     ["Free RAM now", "Action", () => $("#free-ram").click()],
     ["Disk space", "Clean up", () => goTab("clean", "#st-card")],
     ["Drive health", "Clean", () => goTab("clean", "#dh-card")],
@@ -2944,7 +3103,7 @@ function searchItems() {
     ["All apps", "Memory manager", () => showHogs("all")],
     ["Add a game", "Action", () => $("#add-game").click()],
     ["Turn the mode off", "Mode", () => S.armed && call("activate", null).then(() => { S.armed = null; renderTiles(); loadNow(); })],
-    ["Check for updates", "Settings", () => goTab("settings")],
+    ["Check for updates", "Settings", () => goTab("settings", "#s-check")],
   ];
   acts.forEach(([label, kind, run]) => out.push({ label, kind, run }));
   (S.modes || []).forEach(m => out.push({ label: `${m.name} mode`, kind: "Turn on", run: async () => { S.armed = await call("activate", m.name); renderTiles(); loadNow(); toast(`${m.name} is on`); } }));
@@ -2953,12 +3112,11 @@ function searchItems() {
   return out;
 }
 function showSearch() {
-  if ($(".srch-bg")) return;
+  if (!S || $(".modal-bg")) return;
   const all = searchItems();
   const bg = document.createElement("div");
   bg.className = "modal-bg srch-bg";
   bg.innerHTML = `<div class="srch-box"><div class="srch-in"><svg class="i"><use href="#search"/></svg><input placeholder="Search settings and actions" spellcheck="false"><kbd>Esc</kbd></div><div class="srch-list"></div></div>`;
-  document.body.append(bg);
   const inp = $("input", bg), list = $(".srch-list", bg);
   let hits = [], at = 0;
   const score = (it, q) => { const l = it.label.toLowerCase(), k = it.kind.toLowerCase(); return l.startsWith(q) ? 3 : l.split(/\s+/).some(w => w.startsWith(q)) ? 2 : l.includes(q) || k.includes(q) ? 1 : 0; };
@@ -2968,14 +3126,20 @@ function showSearch() {
     at = Math.min(at, Math.max(0, hits.length - 1));
     list.innerHTML = hits.length ? hits.map((h, i) => `<button data-i="${i}"${i === at ? ` class="on"` : ""}><span>${esc(h.label)}</span><small>${esc(h.kind)}</small></button>`).join("") : `<div class="muted small srch-none">Nothing matches</div>`;
   };
-  const close = () => bg.remove();
+  const close = mountModal(bg, () => close(), inp);
   const go = i => { const h = hits[i]; if (h) { close(); h.run(); } };
   inp.addEventListener("input", () => { at = 0; draw(); });
   inp.addEventListener("keydown", e => {
-    if (e.key === "ArrowDown") { at = Math.min(hits.length - 1, at + 1); draw(); e.preventDefault(); }
-    else if (e.key === "ArrowUp") { at = Math.max(0, at - 1); draw(); e.preventDefault(); }
-    else if (e.key === "Enter") go(at);
-    else if (e.key === "Escape") { e.stopPropagation(); close(); }
+    if (e.isComposing) return;
+    if (e.key === "Enter") return go(at);
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    if (!hits.length) return;
+    const buttons = $$("button", list);
+    buttons[at].classList.remove("on");
+    at = Math.max(0, Math.min(hits.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)));
+    buttons[at].classList.add("on");
+    buttons[at].scrollIntoView({ block: "nearest" });
   });
   list.onclick = e => { const b = e.target.closest("button[data-i]"); if (b) go(+b.dataset.i); };
   bg.addEventListener("pointerdown", e => { if (e.target === bg) close(); });
@@ -3253,7 +3417,12 @@ function wireQuick() {
   on("save",async()=>battery(await apiCall("battery_saver",Number(el("percent").value))));
   on("revert",async()=>battery(await apiCall("battery_saver",null,true)));
   let mediaTimer, mediaRev=0, screenRev=0;
+  document.addEventListener("visibilitychange", () => {
+    clearTimeout(mediaTimer); ++mediaRev;
+    if (panel.open && !document.hidden) player();
+  });
   async function player() {
+    if (!panel.open || document.hidden) return;
     const rev=++mediaRev, track=el("track"),bar=el("playback");
     clearTimeout(mediaTimer);
     try {
@@ -3272,7 +3441,7 @@ function wireQuick() {
             for(const item of bar.children) item.disabled=true;
             try{await apiCall("playback",key,m.source);note("");}
             catch(e){note(e.message||"Player unavailable.");}
-            finally{bar.dataset.sig="";if(panel.open) mediaTimer=setTimeout(player,350);}
+            finally{bar.dataset.sig="";if(panel.open && !document.hidden) mediaTimer=setTimeout(player,350);}
           };
           bar.append(b);
         }
@@ -3338,7 +3507,7 @@ function wireQuick() {
   });
   on("refresh",refresh);
   el("close").onclick=()=>panel.close();
-  window.openQuick=()=>{if(!panel.open) panel.showModal();note("");refresh();};
+  window.openQuick=()=>{if(!panel.open) panel.showModal();note("");refresh();ControlsV2.loadNativeTray();};
   $("#quick-button").onclick=window.openQuick;
   for(const name of ["wifi","bluetooth","audio"]){
     $("#dash-"+name).onclick=()=>{
@@ -3361,15 +3530,15 @@ wireQuick();
 wirePC();
   $("#dh-read").onclick = e => busy(e.currentTarget, () => loadDisks(true));
   $("#bat-read").onclick = e => busy(e.currentTarget, () => loadBattery(true));
-  $("#dh-body").addEventListener("click", e => { const o = e.target.closest("[data-opt]"); if (o) return optimizeDrive(o.dataset.opt); const a = e.target.closest("[data-act]"); if (a && ACTS[a.dataset.act]) ACTS[a.dataset.act](a); });
-  document.addEventListener("keydown", e => { if (!$("dialog[open]") && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); showSearch(); } });
+  $("#dh-body").addEventListener("click", e => { const o = e.target.closest("[data-opt]"); if (o) return optimizeDrive(o.dataset.opt); });
+  document.addEventListener("keydown", e => { if (!$("dialog[open], .modal-bg, .pop") && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); showSearch(); } });
   loadNow(); setInterval(() => { if (!document.hidden) loadNow(); }, 4000);
   seg($("#tabs"), "overview", showTab);
   $("#look-open").onclick = () => Look.open(true);
   showTab("overview");
   $("#startstop").onclick = e => busy(e.currentTarget, () => call("start_stop"));
   $("#quit").onclick = async () => { if (await modal({ title: "Quit Lanes?", body: "Everything a mode changed goes back first. Hotkeys stop working until you open Lanes again.", ok: "Quit" })) call("quit"); };
-  $("#upd-pill").onclick = () => { seg($("#tabs"), "settings", showTab); showTab("settings"); };
+  $("#upd-pill").onclick = () => goTab("settings", "#s-upd");
   $("#activate").onclick = e => busy(e.currentTarget, async () => {
     S.armed = await call("toggle", picked);  // Lanes decides on its real state; show the answer at once
     S.status = S.armed ? "waiting" : "off"; S.live = false;
@@ -3507,28 +3676,26 @@ wirePC();
   $("#ra-clear").onclick = async () => { const n = $("#ra-prof").value; await call("mouse_clear", n); toast(`${n}: mouse cleared`); loadMouse(); };
   $("#ra-open").onclick = async () => { const e = await call("mouse_open"); if (e) toast(e); };
   // vibrance
-  $("#vib-on").onchange = async e => renderVib(await call("vib_edit", e.target.checked));
+  $("#vib-on").onchange = e => updateVib("vib_edit", e.target.checked);
   const d = $("#vib-desk");
   d.oninput = () => { rangeFill(d); $("#vib-desk-v").textContent = d.value + "%"; };
-  d.onchange = async () => renderVib(await call("vib_edit", null, +d.value));
+  d.onchange = () => updateVib("vib_edit", null, +d.value);
   $("#vib-run").addEventListener("click", async e => {
     const b = e.target.closest("[data-run]"); if (!b) return;
-    b.disabled = true;
-    const v = await call("vib_edit", !V?.enabled && !(V?.apps || []).length ? true : null, null, b.dataset.run, 100);
-    renderVib(v); loadVibSuggest();
+    const v = await busy(b, () => updateVib("vib_edit", !V?.enabled && !(V?.apps || []).length ? true : null, null, b.dataset.run, 100));
+    if (!v) return;
+    loadVibSuggest();
     toast(`${b.dataset.run.replace(/\.exe$/i, "")} added at 100%. Drag its slider to change it.`);
   });
-  $("#vib-browse").onclick = async () => { renderVib(await call("vib_pick", 100)); loadVibSuggest(); };
-  $("#vib-full").onchange = async e => renderVib(await call("vib_opts", null, e.target.checked));
+  $("#vib-browse").onclick = async () => { await updateVib("vib_pick", 100); loadVibSuggest(); };
+  $("#vib-full").onchange = e => updateVib("vib_opts", null, e.target.checked);
   $("#vib-apps").addEventListener("input", e => { const r = e.target; if (r.type === "range") { rangeFill(r); r.closest("tr").querySelector("b").textContent = r.value + "%"; } });
   $("#vib-apps").addEventListener("change", async e => {
     const r = e.target, app = r.closest("tr")?.dataset.app;
-    if (r.type === "range") renderVib(await call("vib_edit", null, null, app, +r.value));
+    if (r.type === "range") await updateVib("vib_edit", null, null, app, +r.value);
     if (r.matches("[data-res]")) {
       const [w, h, hz] = r.value ? r.value.split("x").map(Number) : [];
-      const out = await call("vib_res", app, r.value ? { w, h, hz } : null);
-      if (out.error) return toast(out.error, 5000);
-      renderVib(out);
+      if (!await updateVib("vib_res", app, r.value ? { w, h, hz } : null)) return;
       if (r.value) toast(`${app} will switch its screen to ${w}×${h} while it's in front.`, 4000);
     }
   });
@@ -3588,7 +3755,7 @@ wirePC();
   };
   $("#s-check").onclick = e => busy(e.currentTarget, async () => { const u = await call("check_update", true); toast(u?.error ? u.error : u ? `Lanes ${u.version} is ready` : "You have the latest version.", u?.error ? 6000 : undefined); });
   $("#s-releases").onclick = () => call("open_link", "https://github.com/shihaanhussain/lanes/releases");
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("dialog[open]") && !$(".modal-bg")) call("hide"); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !e.defaultPrevented && !$("dialog[open], .modal-bg, .pop")) call("hide"); });
 }
 
 window.addEventListener("pywebviewready", () => {

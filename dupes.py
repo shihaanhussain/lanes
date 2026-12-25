@@ -25,6 +25,7 @@ HEAD = 64 * 1024
 MAX_GROUPS = 400
 _S = {"scan": None}
 _LOCK = threading.Lock()
+_RECYCLE = threading.Lock()
 
 
 def _skip_dir(name, path, windir):
@@ -119,8 +120,9 @@ def _run(scan):
                 groups.append((size, list(one.values())))
         scan["phase"] = "compare"
         scan["to_hash"] = sum(size * len(v) for size, v in groups)
-        first = _split(scan, groups, head=True)
-        full = _split(scan, [(s, v) for s, v, _ in first], head=False)
+        first = _split(scan, [(s, v) for s, v in groups if s > HEAD], head=True)
+        whole = [(s, v) for s, v in groups if s <= HEAD]
+        full = _split(scan, whole + [(s, v) for s, v, _ in first], head=False)
         full.sort(key=lambda g: -(g[0] * (len(g[1]) - 1)))
         scan["groups"] = [{"size": s, "hash": k, "files": [{"path": p, "mtime": round(m)} for p, m in
                                                             sorted(v, key=lambda x: x[1])]} for s, v, k in full[:MAX_GROUPS]]
@@ -149,7 +151,10 @@ def start(root, min_bytes=1 << 20):
                           "files": 0, "denied": 0, "cloud": 0, "hashed": 0, "to_hash": 0, "current": root, "groups": [],
                           "more": 0, "extra": 0, "error": None, "elapsed": 0, "cancelled": False,
                           "_cancel": threading.Event(), "_t0": time.monotonic()}
-    threading.Thread(target=_run, args=(s,), daemon=True, name="dupes").start()
+    try:
+        threading.Thread(target=_run, args=(s,), daemon=True, name="dupes").start()
+    except (RuntimeError, OSError):
+        s.update(running=False, done=True, error="The search couldn't start. Try again.")
     return status()
 
 
@@ -229,7 +234,11 @@ def to_recycle_bin(path, ask_windows=False):
 def recycle(path):
     """Move one copy to the Recycle Bin. "" when done, else why not. Checks first: it is in the last result, it isn't
     the group's last copy, and its content still matches the others."""
-    path = str(path)
+    with _RECYCLE:
+        return _recycle(str(path))
+
+
+def _recycle(path):
     g = _in_result(path)
     if not g:
         return "Lanes only moves files from its last search. Search again."

@@ -1,12 +1,11 @@
 // Internet speed: one press, one number.
-const SP = { s: null, timer: 0 };
+const SP = { s: null };
 const spNum = n => n >= 100 ? Math.round(n).toLocaleString() : (n || 0).toFixed(n >= 10 ? 0 : 1);
-async function loadSpeed() {
-  clearTimeout(SP.timer);
-  const s = SP.s = await call("speed_state");
+const loadSpeed = pagePoll("speed", 150, () => call("speed_state"), s => {
+  SP.s = s;
   drawSpeed();
-  if (s.running && tab === "speed") SP.timer = setTimeout(loadSpeed, 150);
-}
+  return s.running;
+});
 function drawSpeed() {
   const s = SP.s, r = s.running ? null : s.log[0], big = s.running ? s.now : r?.down;
   $("#sp-num").textContent = big === undefined ? "—" : spNum(big);
@@ -25,4 +24,4 @@ function drawSpeed() {
   const old = s.running ? [] : s.log.slice(1);
   $("#sp-log").innerHTML = old.length ? `<h3>Earlier</h3><table><tbody>${old.map(x => `<tr><td>${esc(new Date(x.t * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</td><td class="num">${spNum(x.down)} down</td><td class="num">${spNum(x.up)} up</td><td class="num">${x.ping} ms</td></tr>`).join("")}</tbody></table>` : "";
 }
-$("#sp-go").onclick = async () => { const why = SP.s?.running ? (await call("speed_stop"), "") : await call("speed_start"); if (why) toast(why, 6000); loadSpeed(); };
+$("#sp-go").onclick = e => busy(e.currentTarget, async () => { const why = SP.s?.running ? (await call("speed_stop"), "") : await call("speed_start"); if (why) toast(why, 6000); await loadSpeed(); });

@@ -227,17 +227,18 @@ const Look = (() => {
   const next = () => { raf = 1; setTimeout(requestAnimationFrame, 28, frame); };  // about 30 pictures a second is plenty for light and snow, also on a 240 Hz screen
   function frame(ms) {
     raf = 0;
+    if (document.hidden) return;
     if (still() || !moves()) return draw();
     last = Math.min(last, ms);
     const dt = Math.min(.06, (ms - last) / 1000); last = ms; window.Home?.paint(dt); moods(dt); next();
   }
   const draw = () => { if (app.dataset.view !== "overview") { $("#mood").width = 1; return; } window.Home?.paint(0); moods(0); };
-  const play = () => { if (raf) return; if (still() || !moves()) return draw(); last = performance.now(); next(); };
+  const play = () => { if (raf || document.hidden) return; if (still() || !moves()) return draw(); last = performance.now(); next(); };
   const arrive = () => { arrived = performance.now() + 5000; play(); };  // turning Gaming on may move for five seconds, then it stands still
 
   // ---------- the clock and the weather ----------
   function clock() {
-    if (!L.clock) return;
+    if (!L.clock || document.hidden) return;
     const d = new Date(), f = /^en-US/i.test(navigator.language), t = weather && `${Math.round(f ? weather.temp * 1.8 + 32 : weather.temp)}°`;
     setVal($("#h-clock"), `${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}<small>${t ? t + " · " : ""}${d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</small>`);
   }
@@ -295,7 +296,10 @@ const Look = (() => {
   $("#photo-file").onchange = e => { const f = e.target.files[0]; if (f) pickPhoto(f); e.target.value = ""; };
   function open(on = !app.classList.contains("look-on")) {
     window.toolsOpen?.(false);
+    const was = app.classList.contains("look-on");
+    if (on && !was) open.from = document.activeElement;
     app.classList.toggle("look-on", on); panel.inert = !on; window.Home?.layout();
+    if (!on && was) open.from?.focus({ preventScroll: true });
     if (on) $(".x", panel).focus({ preventScroll: true, focusVisible: false });
   }
   panel.inert = true;
@@ -303,7 +307,7 @@ const Look = (() => {
   const kept = localStorage.getItem("lanes-ui-photo");
   if (L.back === "Yours") { if (kept) usePhoto(kept).then(apply); else L.back = "Plain"; } else if (kept) usePhoto(kept);
   addEventListener("focus", play); addEventListener("resize", () => { clearTimeout(apply.t); apply.t = setTimeout(apply, 120); });
-  document.addEventListener("visibilitychange", play); reduced.addEventListener("change", apply);
+  document.addEventListener("visibilitychange", () => { clock(); play(); }); reduced.addEventListener("change", apply);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", apply);
   setInterval(() => { clock(); play(); }, 5000);
   addEventListener("pywebviewready", readWeather); setInterval(readWeather, 30 * 60e3);

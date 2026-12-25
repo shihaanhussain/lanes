@@ -99,7 +99,7 @@ def power_mode(mode=None, undo=False):
         cur_guid = _get_overlay_guid()
         cur_mode = _GUID_TO_MODE.get(cur_guid)
         saved = store.get("native_power_mode_undo")
-        if mode is None and not undo:
+        if not undo and (mode is None or mode == cur_mode):
             return dict(
                 supported=cur_mode is not None,
                 current=cur_mode,
@@ -148,7 +148,7 @@ def windows_theme(theme=None, undo=False):
     with _LOCK:
         before = _read_theme()
         saved = store.get("native_theme_undo")
-        if theme is None and not undo:
+        if not undo and (theme is None or theme == before):
             return dict(current=before, undo=bool(saved and saved.get("after") == before))
         if undo:
             if not saved or saved.get("after") != before:
@@ -209,7 +209,7 @@ def refresh_rate(hz=None, undo=False):
         if not info:
             return dict(supported=False, current=None, rates=[], undo=False)
         saved = store.get("native_hz_undo")
-        if hz is None and not undo:
+        if not undo and (hz is None or type(hz) is int and hz == info["current"]):
             return dict(supported=len(info["rates"]) > 1, **info, undo=bool(saved and saved.get("after") == info["current"]))
         if undo:
             if not saved or saved.get("after") != info["current"]:

@@ -76,7 +76,7 @@ def brightness(level=None, undo=False):
         if not 0 <= before <= MAX_LEVEL:
             return dict(supported=False, level=None, max_level=0, undo=False)
         saved = store.get("spectrum_undo")
-        if level is None and not undo:
+        if not undo and (level is None or type(level) is int and level == before):
             return dict(supported=True, level=before, max_level=MAX_LEVEL,
                         undo=bool(saved and saved.get("after") == before))
         if undo:

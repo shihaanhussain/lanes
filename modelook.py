@@ -64,5 +64,6 @@ def switch(old, new):
                 ok = False
             if ok:
                 back.append(mid)
-        store.put(PREV, None)
+        pending = [mid for mid in prev.get("ids", []) if mid not in back]
+        store.put(PREV, {**prev, "ids": pending} if pending else None)
         return {"back": back}

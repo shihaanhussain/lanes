@@ -89,7 +89,7 @@ vibrance.set_screens = lambda lv, only, rest: calls.append(("screens", lv, tuple
 gamescreen.window_screen = lambda hwnd=None: (front["screen"], front["screen"] == "\\\\.\\D2", front["full"])
 gamescreen.primary = lambda: "\\\\.\\D2"
 gamescreen.apply = lambda d, m: calls.append(("res", d, m["w"], m["h"]))
-gamescreen.restore = lambda d: calls.append(("back", d))
+gamescreen.restore = lambda d: calls.append(("back", d)) or True
 gamescreen.restore_all = lambda: calls.append(("back_all",))
 lanes.foreground_pid = lambda: front["pid"]
 procs = {1: ("chrome.exe", 0, 0), 2: ("Game.exe", 0, 0)}
@@ -135,7 +135,7 @@ step(2)
 calls.clear()
 lanes.STOP.set()
 th.join(5)
-check("quitting puts the resolution and the desktop level back", ("back", "\\\\.\\D1") in calls and ("all", 20) in calls, calls)
+check("quitting puts the resolution and the desktop level back", ("back_all",) in calls and ("all", 20) in calls, calls)
 check("no game process was ever opened", opened == [], opened)
 
 # ---- the Api

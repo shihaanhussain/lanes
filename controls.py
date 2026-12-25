@@ -474,13 +474,17 @@ ConvertTo-Json -InputObject $d -Compress
         return mouse_prog.macros(name,steps,delete)
 
     def run_lanes_macro(self,name):
-        import mouse_prog, quick
+        import mouse_prog
         def step(act):
             if act=="show":
                 w=getattr(self,"_window",None)
                 if w: w.show()
             elif act in ("media","next","previous"):
-                quick.media(dict(media="toggle",next="next",previous="previous")[act])
+                player=self.playback()
+                if not player.get("available"):
+                    raise ValueError("No active media player.")
+                action=("pause" if player["playing"] else "play") if act=="media" else act
+                self.playback(action,player["source"])
             elif act=="meter":
                 self.performance_window()
             elif act.startswith("mode:"):

@@ -5,7 +5,7 @@ Safety guarantees:
 - Primary Left/Right mouse clicks (CID 0x0050 / 0x0051) can never be unmapped.
 - Macro execution never injects into protected / anti-cheat games.
 """
-import struct, threading, time
+import struct, threading, time, uuid
 from pathlib import Path
 import input_panel as panel, mousedpi as hid, lanes, store, device_sessions
 
@@ -141,13 +141,18 @@ def write_onboard_slot(slot, expected_profile, *, dpi_steps=None, active_dpi=Non
             raise ValueError("Refusing to overwrite an onboard slot whose checksum cannot be verified.")
         backup_dir = lanes.HOME / "mouse_backups"
         backup_dir.mkdir(parents=True, exist_ok=True)
-        backup = backup_dir / f"slot-{slot}-{int(time.time())}.bin"
-        backup.write_bytes(before)
         updated = patch_onboard_profile(before, dpi_steps=dpi_steps, active_dpi=active_dpi, hz=hz)
         live = panel.runtime_values(mouse) if current["mode"] == 2 else None
-        _write_slot_sector(mouse, idx, slot, updated)
-        _keep_live(mouse, live)
+        backup = backup_dir / f"slot-{slot}-{uuid.uuid4().hex}.bin"
+        with backup.open("xb") as f:
+            f.write(before)
+        if backup.read_bytes() != before:
+            raise RuntimeError("Could not verify the mouse backup.")
         store.put("onboard_last_backup", dict(slot=slot, device=current["device"], path=str(backup)))
+        try:
+            _write_slot_sector(mouse, idx, slot, updated)
+        finally:
+            _keep_live(mouse, live)
         return dict(slot=slot, backup=str(backup), verified=True)
 
 
@@ -163,8 +168,10 @@ def restore_onboard_backup(expected_profile):
             raise ValueError("Reconnect the original mouse and refresh profiles before restoring.")
         raw = Path(rec["path"]).read_bytes()
         live = panel.runtime_values(mouse) if current["mode"] == 2 else None
-        _write_slot_sector(mouse, current["index"], rec["slot"], raw)
-        _keep_live(mouse, live)
+        try:
+            _write_slot_sector(mouse, current["index"], rec["slot"], raw)
+        finally:
+            _keep_live(mouse, live)
         return dict(slot=rec["slot"], restored=True)
 
 

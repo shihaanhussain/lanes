@@ -214,7 +214,7 @@
         <div id="remap-status" class="small muted" role="status"></div>
         <div class="toolrow">
           <input class="field" id="macro-name" placeholder="Macro name" style="width:150px">
-          <select class="field" id="macro-action"><option value="show">Show Lanes</option><option value="media">Play / Pause</option><option value="next">Next track</option><option value="quick">Quick controls</option><option value="meter">Performance window</option></select>
+          <select class="field" id="macro-action" aria-label="Action"><option value="show">Show Lanes</option><option value="media">Play / Pause</option><option value="next">Next track</option><option value="quick">Quick controls</option><option value="meter">Performance window</option></select>
           <label class="small">Delay ms <input class="field num" id="macro-delay" type="number" min="10" max="5000" value="100" style="width:80px"></label>
           <button class="btn sm" id="macro-save">Save macro</button>
         </div>
@@ -251,7 +251,7 @@
         <div id="dpi-ctl" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap" hidden>
           <span class="muted small">Now <b id="dpi-now" class="num">—</b></span><span class="spacer"></span>
           <span id="dpi-presets" style="display:flex;gap:6px"></span>
-          <input class="field num" id="dpi-val" type="number" min="50" max="64000" step="50" style="width:110px">
+          <input class="field num" id="dpi-val" aria-label="DPI" type="number" min="50" max="64000" step="50" style="width:110px">
           <button class="btn sm primary" id="dpi-apply">Set</button>
           <button class="btn sm" id="dpi-save" data-tip="Lanes puts this DPI back on the mouse whenever it starts.">Set as everyday</button>
           <button class="btn sm ghost" id="dpi-forget" hidden>Forget everyday</button></div>
@@ -262,14 +262,14 @@
           <button class="btn sm" id="ra-save-every">Save current as everyday</button></div>
         <div class="card"><div class="card-head"><h2>Per mode</h2><span class="sub" id="ra-saved"></span></div>
           <p class="muted small" style="margin:0 0 12px">Save the current curve to a mode. It switches in when the mode turns on, and your previous curve comes back after.</p>
-          <div style="display:flex;gap:8px"><select class="field" id="ra-prof" style="width:180px"></select><button class="btn sm" id="ra-use">Use current</button><button class="btn sm ghost" id="ra-clear">Clear</button></div></div>
+          <div style="display:flex;gap:8px"><select class="field" id="ra-prof" aria-label="Mode" style="width:180px"></select><button class="btn sm" id="ra-use">Use current</button><button class="btn sm ghost" id="ra-clear">Clear</button></div></div>
       </div>
       <div class="card"><div class="card-head"><h2>Per game</h2><span class="sub" id="pg-state"></span></div>
         <p class="muted small" style="margin:0 0 12px">A game's own curve and vibrance win over the mode's while that game runs.</p>
-        <div class="pg-row"><select class="field" id="pg-game" style="width:220px"></select>
+        <div class="pg-row"><select class="field" id="pg-game" aria-label="Game" style="width:220px"></select>
           <button class="btn sm" id="pg-use">Use current curve</button><button class="btn sm ghost" id="pg-clear">Clear curve</button>
           <span class="spacer"></span><span class="muted small">Vibrance</span>
-          <input type="range" min="50" max="100" id="pg-vib" style="width:180px"><b id="pg-vib-v" class="num" style="width:44px"></b>
+          <input type="range" min="50" max="100" id="pg-vib" aria-label="Vibrance" style="width:180px"><b id="pg-vib-v" class="num" style="width:44px"></b>
           <button class="btn sm ghost" id="pg-vib-clear" data-tip="Back to the desktop level">Clear</button></div></div>
       <div class="card" style="display:flex;align-items:center;gap:12px"><svg class="i"><use href="#folder"/></svg><span class="muted small" id="ra-dir" style="flex:1"></span>
         <button class="btn sm ghost" data-act="ra-licence" data-tip="Lanes Mouse is built on Raw Accel by a1xd and others, MIT licence.">Licence</button><button class="btn sm ghost" data-act="ra-dir" data-tip="Use a mouse driver folder of your own instead, for another driver version.">Change</button><button class="btn sm" id="ra-open" data-tip="Every driver setting, in the driver's own window."><svg class="i"><use href="#ext"/></svg>Advanced settings</button></div>
@@ -280,10 +280,10 @@
       <div class="card"><div class="setting" style="padding:0">
         <div class="txt"><div>Per-game vibrance</div><div>Each game gets its own level while it's in front. The desktop keeps normal colours, or a level of its own.</div></div>
         <span class="pill" id="vib-nv"></span>
-        <label class="switch"><input type="checkbox" id="vib-on"><span></span></label></div></div>
+        <label class="switch"><input type="checkbox" id="vib-on" aria-label="Vibrance"><span></span></label></div></div>
       <div class="card"><div class="card-head"><h2>Desktop</h2><span class="sub">Everything that isn't a listed game</span><div class="spacer"></div>
           <div class="seg" id="vib-dmode"><button data-v="normal" data-tip="Only games change. The desktop keeps your graphics driver's normal colours.">Normal colours</button><button data-v="custom" data-tip="The desktop gets a level of its own too.">My level</button></div></div>
-        <div class="vib-desk-row" id="vib-desk-row"><input type="range" min="50" max="100" id="vib-desk"><b id="vib-desk-v"></b></div></div>
+        <div class="vib-desk-row" id="vib-desk-row"><input type="range" min="50" max="100" id="vib-desk" aria-label="Desktop vibrance"><b id="vib-desk-v"></b></div></div>
       <div class="card"><div class="card-head"><h2>While a game is in front</h2><span class="sub" id="vib-scr-list"></span></div>
         <div class="vib-opts">
           <span class="lbl">Its level goes on</span>
@@ -314,7 +314,7 @@
       </div>
       <div class="card"><div class="card-head"><h2>History</h2><span class="sub" id="hi-facts"></span><div class="spacer"></div>
           <span class="legend"><i class="lg acc"></i>1% low <i class="lg"></i>Average</span>
-          <select class="field" id="hi-game" style="width:200px"></select></div>
+          <select class="field" id="hi-game" aria-label="Game" style="width:200px"></select></div>
         <svg id="hi-plot" viewBox="0 0 800 220" preserveAspectRatio="none"></svg>
         <div class="empty" id="hi-empty">No measured sessions yet. Every game played in Gaming or Baseline adds a point here.</div></div>
       <div class="card"><div class="card-head"><h2>Measured sessions</h2></div>
@@ -416,7 +416,7 @@
       <div class="fx-bar"><div class="fx-tabs" id="fx-tabs" role="tablist" aria-label="Open folders"></div>
         <label class="fx-find"><svg class="i"><use href="#search"/></svg><input id="fx-q" placeholder="Search in here" spellcheck="false" autocomplete="off" aria-label="Search in this folder"></label></div>
       <div class="fx-body"><div class="fx-side" id="fx-places" role="group" aria-label="Places"></div>
-        <div class="fx-cols" id="fx-cols"></div><div class="fx-hits" id="fx-hits" hidden></div>
+        <div class="fx-cols" id="fx-cols"></div><div class="fx-hits" id="fx-hits" tabindex="0" aria-label="Results" aria-multiselectable="true" hidden></div>
         <aside class="fx-view" id="fx-view" aria-label="Preview"></aside></div>
       <div class="fx-foot" id="fx-foot" role="status" hidden></div>
     </div></div>
@@ -466,7 +466,7 @@
     </div></div>
     <div class="view" id="v-search"><div class="stack">
       <div class="card"><div class="card-head"><h2>Find a file</h2><span class="sub" id="fd-sub"></span></div>
-        <div class="fd-box"><svg class="i"><use href="#search"/></svg><input id="fd-q" placeholder="A name, or words you remember from inside it" spellcheck="false" autocomplete="off" aria-label="Find a file"></div>
+        <div class="fd-box"><svg class="i"><use href="#search"/></svg><input id="fd-q" role="combobox" aria-expanded="false" aria-controls="fd-list" aria-autocomplete="list" placeholder="A name, or words you remember from inside it" spellcheck="false" autocomplete="off" aria-label="Find a file"></div>
         <div id="fd-list" role="listbox" aria-label="Results"></div></div>
       <div class="card" id="fd-card"><div class="card-head"><h2>Where Lanes looks</h2><div class="spacer"></div>
         <button class="btn sm ghost" id="fd-add"><svg class="i"><use href="#folder"/></svg>Add folder…</button><button class="btn sm" id="fd-update">Update now</button></div>
@@ -754,7 +754,7 @@
         <button class="btn sm ghost" id="ev-open" data-tip="Windows' own Event Viewer, with every detail"><svg class="i"><use href="#external"/></svg>Event Viewer</button></div>
         <div id="ev-body"><div class="muted small">Reading Windows' event log…</div></div></div>
       <div class="card" id="ia-card"><div class="card-head"><h2>Installed apps</h2><span class="sub" id="ia-sub"></span><div class="spacer"></div>
-        <input class="field" id="ia-find" placeholder="Search apps" style="width:170px">
+        <input class="field" id="ia-find" aria-label="Search apps" placeholder="Search apps" style="width:170px">
         <div class="seg" id="ia-sort"><button data-v="size">Size</button><button data-v="name">Name</button><button data-v="date">Newest</button></div></div>
         <div id="ia-left"></div>
         <div id="ia-body"><div class="muted small">Reading…</div></div></div>
@@ -764,7 +764,7 @@
         <div class="st-basket" id="wa-bar" hidden></div></div>
       <div class="card" id="du-card"><div class="card-head"><h2>Duplicate files</h2><span class="sub" id="du-sub"></span><div class="spacer"></div>
         <div class="seg" id="du-drives"></div><button class="btn sm ghost" id="du-pick"><svg class="i"><use href="#folder"/></svg>Folder…</button>
-        <select class="field" id="du-min" style="width:auto;height:30px"><option value="1">1 MB and up</option><option value="10">10 MB and up</option><option value="100">100 MB and up</option></select>
+        <select class="field" id="du-min" aria-label="Minimum file size" style="width:auto;height:30px"><option value="1">1 MB and up</option><option value="10">10 MB and up</option><option value="100">100 MB and up</option></select>
         <button class="btn sm" id="du-go"><svg class="i"><use href="#search"/></svg>Find</button></div>
         <div id="du-body"></div></div>
     </div></div>
@@ -772,8 +772,8 @@
     <div class="view" id="v-settings"><div class="stack">
       <div class="card">
         <div class="setting"><div class="txt"><div>Look and feel</div><div>Light or dark, the colour, the mood, the backdrop, and what Home shows.</div></div><button class="btn sm" id="look-open">Choose</button></div>
-        <div class="setting"><div class="txt"><div>Start with Windows</div><div>Lanes waits by the clock, ready for your next game.</div></div><label class="switch"><input type="checkbox" id="s-boot"><span></span></label></div>
-        <div class="setting"><div class="txt"><div>Boost the app in front</div><div>The window you're using gets above-normal CPU priority, in any mode.</div></div><label class="switch"><input type="checkbox" id="s-focus"><span></span></label></div>
+        <div class="setting"><div class="txt"><div>Start with Windows</div><div>Lanes waits by the clock, ready for your next game.</div></div><label class="switch"><input type="checkbox" id="s-boot" aria-label="Start with Windows"><span></span></label></div>
+        <div class="setting"><div class="txt"><div>Boost the app in front</div><div>The window you're using gets above-normal CPU priority, in any mode.</div></div><label class="switch"><input type="checkbox" id="s-focus" aria-label="Boost the app in front"><span></span></label></div>
         <div class="setting"><div class="txt"><div>Admin tweaks</div><div>Lets modes pause Windows Update, clear cached memory and measure frame rate. Windows asks you once; Lanes can then do only those things as admin.</div></div>
           <span class="pill" id="s-admin-pill"></span><button class="btn sm" id="s-admin"></button></div>
       </div>
@@ -786,8 +786,8 @@
       </div>
       <div class="card"><div class="card-head"><h2>Network during games</h2><span class="sub">Pauses sync and torrent apps, caps other apps' uploads</span>
           <div class="spacer"></div><span class="pill" id="n-admin"></span></div>
-        <div class="setting"><div class="txt"><div>Gaming</div><div>While a game runs</div></div><label class="switch"><input type="checkbox" data-net="Gaming"><span></span></label></div>
-        <div class="setting"><div class="txt"><div>Streaming</div><div>While OBS or Streamlabs runs the mode</div></div><label class="switch"><input type="checkbox" data-net="Streaming"><span></span></label></div>
+        <div class="setting"><div class="txt"><div>Gaming</div><div>While a game runs</div></div><label class="switch"><input type="checkbox" data-net="Gaming" aria-label="Gaming"><span></span></label></div>
+        <div class="setting"><div class="txt"><div>Streaming</div><div>While OBS or Streamlabs runs the mode</div></div><label class="switch"><input type="checkbox" data-net="Streaming" aria-label="Streaming"><span></span></label></div>
         <div class="setting"><div class="txt"><div>Upload cap per app</div><div>Windows can cap what a PC sends, not what it receives. Launchers' own "no downloads while playing" setting covers their downloads.</div></div>
           <label class="lbl" style="flex-direction:row;align-items:center;gap:6px"><input class="field num" id="n-mbps" type="number" min="0.1" step="0.5" style="width:80px">Mbps</label></div>
         <label class="lbl" style="margin-top:8px">Paused while on<input class="field" id="n-pause"></label>
@@ -983,7 +983,7 @@
   <div class="card-head"><h2 id="inspector-title"></h2><div class="spacer"></div><button class="btn sm" id="inspector-close" autofocus>Done</button></div>
   <div id="inspector-body"></div>
 </dialog>
-<div id="toasts"></div>
+<div id="toasts" role="status" aria-live="polite" aria-relevant="additions"></div>
 <script src="power.js"></script>
 <script src="studio.js"></script>
 <script src="dashboard.js"></script>

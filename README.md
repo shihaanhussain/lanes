@@ -142,7 +142,7 @@ Still stuck? [Open an issue](https://github.com/shihaanhussain/lanes/issues) wit
 - **Snapdragon and other ARM PCs:** not tested. Hardware controls may be missing.
 - **AMD and Intel graphics:** Lanes has support for them, but it's been tried on NVIDIA PCs only.
 
-## Highlights (`v1.64.1` development source)
+## Highlights (`v1.64.2` development source)
 
 - **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.
 - **Anti-Cheat Safe by Design**: Zero game injection, zero custom kernel drivers, never modifies Vanguard, FACEIT, EAC, or BattlEye. Crash watcher restores every paused process, power setting, mouse/audio profile, and desktop GPU fan target automatically.

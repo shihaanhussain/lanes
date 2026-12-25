@@ -202,6 +202,11 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - Lanes must cost next to nothing itself: settings are read over one connection, the page hardly asks while it's hidden, and nothing is redrawn when nothing moves.
 - The dock runs from edge to edge with as many tools as fit. Beside the clock: what's playing, internet speed and free disk space.
 
+## 1.64.2: A fault hunt (built 25 December 2026)
+
+- Every engine file was read for faults, and the page was checked in sections. No new features.
+- Undo and restore keep the first value and carry on past one failure. Nothing already saved is written over.
+
 ## 1.65: Apps and Windows settings
 
 - **Apps**, a place of its own: find, install, update and remove programs from winget, one at a time or all together, with the maker, the source and any admin prompt shown before anything starts. Scoop and Chocolatey too when they're already on the PC. Prompted by UniGetUI (MIT).

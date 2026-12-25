@@ -7,6 +7,23 @@ import audio_dsp as dsp, store
 
 
 class AudioDSPTest(unittest.TestCase):
+    def test_backup_bytes(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(dsp,"apo_config_dir",return_value=Path(d)):
+            cfg = Path(d)/"config.txt"
+            data = b"# caf\xe9\r\nPreamp: -2 dB\r\n"
+            cfg.write_bytes(data)
+            dsp.attach_include()
+            self.assertEqual(Path(store.get("apo_config_backup")).read_bytes(), data)
+            self.assertTrue(cfg.read_bytes().startswith(data))
+
+    def test_two_backups(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(dsp,"apo_config_dir",return_value=Path(d)), patch("time.time",return_value=100):
+            (Path(d)/"config.txt").write_bytes(b"# settings\n")
+            dsp.attach_include()
+            first = Path(store.get("apo_config_backup"))
+            dsp.attach_include("capture")
+            self.assertEqual(first.read_bytes(), b"# settings\n")
+
     def setUp(self):
         for k in ("dsp_spatial", "dsp_mic_mode", "apo_config_backup"):
             store.delete(k)

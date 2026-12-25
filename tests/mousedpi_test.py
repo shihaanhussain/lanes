@@ -94,5 +94,25 @@ M._FOUND[:] = [0.0, None]
 check("no mouse: status says not found", M.status() == {"found": False, "name": None, "dpi": None})
 check("no mouse: set_dpi explains", "didn't answer" in M.set_dpi(800))
 
+from unittest.mock import Mock, patch
+with patch.object(M, "_hid"), patch.object(M, "_setup") as setup:
+    setup.SetupDiEnumDeviceInterfaces.side_effect = [True, False]
+    setup.SetupDiGetDeviceInterfaceDetailW.return_value = False
+    try:
+        check("device disconnected before size query", M._hid_paths() == [])
+    except struct.error:
+        check("device disconnected before size query", False)
+
+ch = FakeChannel({M.F_XDPI: 29})
+m = M.Mouse(ch, 1, 1)
+m.index(M.F_XDPI)
+with patch.object(ch, "request", side_effect=[None, bytes(16)]) as send:
+    check("unreadable lift-off distance prevents writes", not m.set_dpi(800) and send.call_count == 1)
+
+first, shared = Mock(), Mock()
+with patch.object(M,"mice",return_value=[M.Mouse(first,1,1),M.Mouse(shared,2,1),M.Mouse(shared,2,2)]):
+    M._mouse(fresh=True)
+    check("shared receiver closed once", shared.close.call_count == 1)
+
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

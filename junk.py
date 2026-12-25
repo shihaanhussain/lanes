@@ -66,7 +66,10 @@ def downloads():
     out = ctypes.c_wchar_p()
     try:
         if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out)) == 0 and out.value:
-            return Path(out.value)
+            try:
+                return Path(out.value)
+            finally:
+                ctypes.windll.ole32.CoTaskMemFree(out)
     except (OSError, AttributeError):
         pass
     return Path.home() / "Downloads"

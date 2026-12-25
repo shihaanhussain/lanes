@@ -461,16 +461,37 @@ def _cleanmgr(handlers, timeout=3600):
     flag = "StateFlags0777"
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base) as k:
         names = [winreg.EnumKey(k, i) for i in range(winreg.QueryInfoKey(k)[0])]
-    for n in names:
-        try:
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{base}\\{n}", 0, winreg.KEY_SET_VALUE) as k:
-                winreg.SetValueEx(k, flag, 0, winreg.REG_DWORD, 2 if n in handlers else 0)
-        except OSError:
-            pass
-    si = subprocess.STARTUPINFO()
-    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    si.wShowWindow = 0
-    subprocess.run(["cleanmgr.exe", "/sagerun:777"], startupinfo=si, timeout=timeout)
+    saved = {}
+    access = winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE
+    try:
+        for n in names:
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{base}\\{n}", 0, access) as k:
+                    try:
+                        old = winreg.QueryValueEx(k, flag)
+                    except FileNotFoundError:
+                        old = None
+                    winreg.SetValueEx(k, flag, 0, winreg.REG_DWORD, 2 if n in handlers else 0)
+                    saved[n] = old
+            except OSError:
+                pass  # Windows keeps this one to itself; the others still get cleaned
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0
+        subprocess.run(["cleanmgr.exe", "/sagerun:777"], startupinfo=si, timeout=timeout)
+    finally:
+        failed = False
+        for n, old in saved.items():
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{base}\\{n}", 0, access) as k:
+                    if old is None:
+                        winreg.DeleteValue(k, flag)
+                    else:
+                        winreg.SetValueEx(k, flag, 0, old[1], old[0])
+            except OSError:
+                failed = True
+        if failed:
+            raise OSError("Some Disk Cleanup settings couldn't be put back.")
 
 
 def _free(drive=SYSDRIVE):

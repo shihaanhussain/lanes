@@ -25,7 +25,7 @@ import lanes, store, weather, shots, recorder, tweaks, gpu, hw, startup, vibranc
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.64.1"
+VERSION = "1.64.2"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -447,8 +447,6 @@ class Api(controls.Controls):
         finder.busy[0] = fetch.busy[0] = speed.busy[0] = shots.busy[0] = convert.busy[0] = in_game
         recorder.done[0] = recorded
         fetch.power[0], fetch.warn[0] = power_down, downloads_ended
-        threading.Thread(target=keep_index, daemon=True, name="search updates").start()
-        threading.Thread(target=keep_tidy, daemon=True, name="tidy").start()
         if store.get("cli"):
             threading.Thread(target=cli_switch, daemon=True, name="command line").start()
         if store.get("browser_link"):
@@ -490,8 +488,7 @@ class Api(controls.Controls):
         armed = lanes.ACTIVE
         live = bool(on and st.get("profile"))
         running = st.get("running", []) if on else []
-        queued = sorted(filter(None, (lanes.load(f, None) for f in lanes.QUEUE.glob("*.json"))),
-                        key=lambda j: j["created"]) if lanes.QUEUE.exists() else []
+        queued = sorted(lanes.queue_read(), key=lambda j: j["created"])
         game_paused = set(st.get("paused", []))
         jobs = [{"id": j["id"], "kind": j["kind"], "cmd": " ".join(j["cmd"]), "heavy": j["heavy"], "running": True,
                  "ram": f"{j.get('rss_gb', 0):.1f} GB",
@@ -1631,11 +1628,21 @@ class Api(controls.Controls):
             return "That job hasn't started yet."
         pids = [p.pid for p in lanes.tree(job["pid"])]
         if pause:
-            lanes.job_hold(pids, True)  # on record first: a crash must not leave the job frozen
-            lanes.pause(pids); self._manual.add(jid)
+            marked = lanes.job_hold(pids, True)
+            if not marked:
+                return "This job couldn't be paused."
+            paused = lanes.pause(marked)
+            lanes.job_hold(marked - paused.keys(), False)
+            if not paused:
+                return "This job couldn't be paused."
+            self._manual.add(jid)
         else:
-            lanes.resume(pids); self._manual.discard(jid)
-            lanes.job_hold(pids, False)
+            held = set(pids).intersection(lanes.JOBS_HELD)
+            failed = lanes.resume(held)
+            lanes.job_hold(held - failed, False)
+            if failed:
+                return "Some apps are still paused. Try again."
+            self._manual.discard(jid)
 
     def end_job(self, jid):
         job = self._job(jid)
@@ -2213,6 +2220,8 @@ def admin_clean(adm):
         return {i: dict(freed=0, files=0, skipped=0, why="update the admin helper in Settings first") for i in adm}
     CLEAN["step"] = adm[0]
     r = tweaks.admin("clean", wait=60, _cancel=True, ids=adm, keep=cleaner.KEEP)  # no answer: the request is taken back
+    if r and r.get("ok") is False:
+        return {i: dict(freed=0, files=0, skipped=0, why=r.get("why") or "Cleanup could not start.") for i in adm}
     t = f"{r['t']:.6f}" if r else None
     t0, end = time.time(), time.time() + 2 * 3600  # DISM can take a long time on an old install
     if any(cleaner.drive_of(i) for i in adm):
@@ -2258,9 +2267,13 @@ def clean_worker(ids):
     freed = sum(v.get("freed", 0) for v in res.values())
     last = {"t": time.time(), "freed": freed, "result": res,
             "names": {i: cleaner.CATS[i]["name"] for i in res}}
-    store.put("clean:last", last)
-    store.put("clean:total", (store.get("clean:total") or 0) + freed)
-    CLEAN.update(running=False, step=None, result=last)
+    try:
+        store.put("clean:last", last)
+        store.put("clean:total", (store.get("clean:total") or 0) + freed)
+    except Exception as e:
+        log_crash("cleanup history", repr(e))
+    finally:
+        CLEAN.update(running=False, step=None, result=last)
 
 
 POMO = {"phase": None, "ends": None, "work": 25, "brk": 5, "off_since": None}
@@ -2419,8 +2432,11 @@ def keep_index():
     """Look for changed files every half hour while Lanes is open, starting a minute after it opens."""
     time.sleep(60)
     while not QUITTING[0]:
-        if finder.roots() and not in_game():
-            finder.update()
+        try:
+            if finder.roots() and not in_game():
+                finder.update()
+        except Exception as e:
+            log_crash("search updates", repr(e))
         time.sleep(60)
 
 
@@ -2548,9 +2564,10 @@ def quit_all():
         attempt("screens", monitors.release_layers)
         attempt("apps", lanes.release)
         held = list(lanes.JOBS_HELD)
-        for pid in held:
-            attempt("resume", lanes.resume, [pid])
-        attempt("jobs", lanes.job_hold, held, False)
+        def resume_jobs():
+            failed = lanes.resume(held)
+            lanes.job_hold(set(held) - failed, False)
+        attempt("jobs", resume_jobs)
         API._manual.clear()
     finally:
         lanes.STOP.set()
@@ -2804,7 +2821,7 @@ def main():
         threading.Thread(target=setup_files.listen_for_upgrade,
                          args=(HERE / "lanes_app.pyw", request_exit, lambda: QUITTING[0]), daemon=True).start()
     for t in (hotkey_thread, tray_thread, action_thread, update_thread, pomo_thread, heat_thread, ram_thread, tidy_install,
-              screen_thread):
+              screen_thread, keep_index, keep_tidy):
         threading.Thread(target=t, daemon=True).start()
     lanes.HOME.mkdir(parents=True, exist_ok=True)
     try:

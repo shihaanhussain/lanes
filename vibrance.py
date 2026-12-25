@@ -28,16 +28,17 @@ def _api():
                  "get": ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(DVCInfo)),
                  "set": ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int32),
                  "name": ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p)}
+        found = {}
         for k, i in _ID.items():
             ptr = q(i)
             if not ptr and k == "name":  # only used to tell screens apart; without it every screen is set
                 continue
             if not ptr:
                 raise OSError(f"NVIDIA driver lacks function {k}")
-            _fn[k] = proto[k](ptr)
-        if _fn["init"]() != 0:
-            _fn.clear()
+            found[k] = proto[k](ptr)
+        if found["init"]() != 0:
             raise OSError("NVIDIA driver didn't initialise")
+        _fn.update(found)
     return _fn
 
 
@@ -89,17 +90,22 @@ def _set(h, level):
 
 def set_all(level):
     """Set every display to level (0-63)."""
-    for h in displays():
-        _set(h, level)
+    set_screens(level, (), level)
 
 
 def set_screens(level, only, rest):
     """level on the screens named in only (Windows screen names such as DISPLAY1), rest on the others. A display whose
     screen the driver doesn't name gets level, as set_all would."""
     only = {s.upper() for s in only}
+    failed = None
     for h in displays():
         n = NAMES.get(h)
-        _set(h, level if n is None or n.upper() in only else rest)
+        try:
+            _set(h, level if n is None or n.upper() in only else rest)
+        except OSError as e:
+            failed = e
+    if failed:
+        raise failed
 
 
 def percent(level):

@@ -70,6 +70,20 @@ class Power(unittest.TestCase):
         with self.assertRaises(ValueError):p.apply(dict(ac_cpu=50),self.record,self.keep)
         self.write.assert_not_called()
 
+    def test_restore_read_failure(self):
+        p.apply(dict(ac_cpu=60,dc_cpu=80),self.record,self.keep)
+        with patch.object(p,"read",side_effect=[OSError("unavailable"),80]):
+            self.assertFalse(p.mode_restore(self.record["power_policy"]))
+        self.assertEqual(self.state["dc_cpu"],90)
+
+    def test_retry_activation(self):
+        p.apply(dict(ac_cpu=60),self.record,self.keep)
+        self.apply_plan.side_effect=[False,True]
+        pending={}
+        self.assertTrue(tweaks.undo(self.record,pending))
+        self.assertEqual(tweaks.undo(pending),[])
+        self.assertEqual(self.apply_plan.call_count,3)
+
     def test_desktop_no_dc_changes(self):
         self.bat.return_value=None
         p.apply(dict(dc_cpu=20,ac_cpu=95),self.record,self.keep)

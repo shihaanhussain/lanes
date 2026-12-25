@@ -288,6 +288,24 @@ r = monitors.apply_look(d.id, "Night")
 check("a look sets its brightness and its picture", r["set"].get("brightness") == 25 and "layer" in r["set"] and level["v"] == 25)
 check("the same look on both screens", monitors.apply_look(e.id, "Night")["set"]["layer"] == r["set"]["layer"])
 
+a,b,c = fresh()
+monitors.set_layer(c.id,"dim",20)
+c.limit = 0
+check("reset refused", not monitors.reset_layer(c.id))
+c.limit = None
+check("reset retries the original calibration", monitors.reset_layer(c.id) and c.ramp == CAL)
+
+a,b,c = fresh()
+monitors.set_value(a.id,"brightness",40)
+monitors.set_value(a.id,"mode",5)
+a.v[0x10] = 70
+def load_mode(code,value):
+    if code == 0xDC:
+        a.v[0x10] = 40
+    return Fake.set(a,code,value)
+a.set = load_mode
+check("mode loads its own brightness during restore", monitors.restore(a.id)["ok"] and a.v[0x10] == 70)
+
 monitors.BACKEND = lambda: []
 check("no screen at all is not an error", monitors.list_monitors() == [] and monitors.keep_layers(first=True) == 0)
 

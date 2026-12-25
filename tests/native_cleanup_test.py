@@ -19,6 +19,7 @@ class NativeAndCleanupTest(unittest.TestCase):
             res = nt.power_mode("performance")
             self.assertEqual(res["current"], "performance")
             self.assertTrue(res["undo"])
+            nt.power_mode("performance")
             back = nt.power_mode(undo=True)
             self.assertEqual(back["current"], "balanced")
             self.assertFalse(back["undo"])
@@ -33,6 +34,7 @@ class NativeAndCleanupTest(unittest.TestCase):
             res = nt.windows_theme("light")
             self.assertEqual(res["current"], "light")
             self.assertTrue(res["undo"])
+            nt.windows_theme("light")
             back = nt.windows_theme(undo=True)
             self.assertEqual(back["current"], "dark")
             self.assertFalse(back["undo"])
@@ -47,6 +49,7 @@ class NativeAndCleanupTest(unittest.TestCase):
             self.assertTrue(res["undo"])
             with self.assertRaises(ValueError):
                 nt.refresh_rate(120)
+            nt.refresh_rate(240)
             back = nt.refresh_rate(undo=True)
             self.assertEqual(back["current"], 60)
             self.assertFalse(back["undo"])

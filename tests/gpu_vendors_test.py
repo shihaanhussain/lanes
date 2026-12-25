@@ -7,6 +7,9 @@ import gpu_vendors as gv, store
 
 
 class GPUVendorsTest(unittest.TestCase):
+    def test_missing_adapter(self):
+        before = [dict(name="a",version="1",status="OK"),dict(name="b",version="1",status="OK")]
+        self.assertFalse(gv.verify_driver_update(before,[dict(before[0],version="2")])["verified"])
     def setUp(self):
         store.delete("nv_game_tuning_undo")
 

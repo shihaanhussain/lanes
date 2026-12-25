@@ -98,6 +98,49 @@ spec = importlib.util.spec_from_loader("lanes_app", importlib.machinery.SourceFi
 app = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(app)
 api = app.Api()
+from unittest.mock import patch, Mock
+with patch.object(app.threading,"Thread") as thread, patch.object(lanes,"daemon"), patch.object(lanes,"MODE_HOOKS",[]), \
+        patch.object(app.temps,"start"), patch.object(app.fetch,"start"), patch.object(store,"get",return_value=None):
+    api._daemon()
+    api._daemon()
+    for target in (app.keep_index,app.keep_tidy):
+        check("no duplicate "+target.__name__,sum(c.kwargs.get("target") == target for c in thread.call_args_list) <= 1)
+with patch.object(lanes,"QUEUE",WORK/"queue"):
+    lanes.QUEUE.mkdir(parents=True,exist_ok=True)
+    (lanes.QUEUE/"broken.json").write_text('{"id":"broken"}')
+    (lanes.QUEUE/"ok.json").write_text('{"id":"ok","created":1,"cmd":["app"],"kind":"app"}')
+    try:
+        check("only valid jobs reach the page", [j["id"] for j in api.state()["jobs"]] == ["ok"])
+    except KeyError:
+        check("only valid jobs reach the page",False)
+with patch.object(app.finder,"roots",side_effect=[OSError("drive gone"),["example"]]), \
+        patch.object(app.finder,"update") as update, patch.object(app,"in_game",return_value=False), \
+        patch.object(app,"log_crash"), patch.object(app,"QUITTING",[False]), patch.object(app.time,"sleep") as sleep:
+    def tick(seconds):
+        app.QUITTING[0] = sleep.call_count >= 3
+    sleep.side_effect = tick
+    try:
+        app.keep_index()
+    except OSError:
+        pass
+    check("indexer survives a drive error",update.call_count == 1)
+
+with patch.object(app,"CLEAN",dict(running=True)), patch.object(app.cleaner,"clean",return_value={}), \
+        patch.object(app.tobin,"keep_list",return_value=[]), patch.object(app.store,"put",side_effect=OSError("disk full")), \
+        patch.object(app,"log_crash"):
+    try:
+        app.clean_worker([])
+    except OSError:
+        pass
+    check("cleanup unlocks after history write failure",not app.CLEAN["running"])
+
+with patch.object(app.tweaks,"admin_old",return_value=False), patch.object(app.tweaks,"admin",return_value=dict(ok=False,t=1,why="busy")), \
+        patch.object(app.time,"sleep",side_effect=AssertionError("unexpected wait")):
+    try:
+        result = app.admin_clean(["test"])
+        check("rejected cleanup does not wait for a worker", bool(result["test"]["why"]))
+    except AssertionError:
+        check("rejected cleanup does not wait for a worker", False)
 mode = next(iter(lanes.profiles()))
 check("an unknown mode is refused", api.mode_look("No such mode", "Gaming") is False)
 lanes.ON_MODE[0] = None

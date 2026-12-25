@@ -1,5 +1,5 @@
 // Screenshots, marking them up, screen recording, and stills from a video.
-const SH = { s: null, r: null, f: null, t: 0, timer: 0, thumbs: {}, want: null };
+const SH = { s: null, r: null, f: null, t: 0, thumbs: {}, want: null };
 const shWhen = t => new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 const shTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}.${String(Math.floor(s % 1 * 100)).padStart(2, "0")}`;
 
@@ -11,18 +11,22 @@ async function shList(box, items, empty) {
   box.innerHTML = items.map(x => `<button class="sh-one" data-name="${esc(x.name)}" data-kind="${x.kind}"><span class="sh-pic"></span><b>${esc(x.name.split(" ")[0])}</b><small>${esc(shWhen(x.t))}</small></button>`).join("")
     || `<p class="muted small">${esc(empty)}</p>`;
   for (const b of $$(".sh-one", box)) {
+    if (!b.isConnected) break;
     const n = b.dataset.name;
     SH.thumbs[n] ??= await call("shots_thumb", n);
     if (SH.thumbs[n] && b.isConnected) $(".sh-pic", b).style.backgroundImage = `url("${SH.thumbs[n]}")`;
   }
 }
 async function loadShots() {
-  const s = SH.s = await call("shots_state");
+  const mine = SH.revision = (SH.revision || 0) + 1;
+  const s = await call("shots_state");
+  if (mine !== SH.revision) return;
+  SH.s = s;
   $("#sh-copy").checked = s.options.copy; $("#sh-open").checked = s.options.open;
   $("#sh-off").hidden = !s.busy;
   $$("#sh-go button, #rec-go button").forEach(b => { b.disabled = s.busy; });
-  shList($("#sh-list"), s.recent.filter(x => x.kind === "picture"), "Nothing yet. Your screenshots will show here.");
-  shList($("#rec-list"), s.recent.filter(x => x.kind === "video"), "Nothing yet. Your recordings will show here.");
+  if (tab === "shots") shList($("#sh-list"), s.recent.filter(x => x.kind === "picture"), "Nothing yet. Your screenshots will show here.");
+  if (tab === "record") shList($("#rec-list"), s.recent.filter(x => x.kind === "video"), "Nothing yet. Your recordings will show here.");
 }
 async function shDo(name, what) {
   if (what === "mark") return shMark(name);
@@ -65,7 +69,7 @@ async function shMark(name) {
     <div class="mk-cols">${COLS.map(c => `<button data-col="${c}" style="--c:${c}" aria-label="Colour ${c}"></button>`).join("")}</div>
     <button class="btn sm ghost" data-do="undo">Undo</button><span class="spacer"></span>
     <button class="btn sm ghost" data-do="close">Close</button><button class="btn sm" data-do="copy">Copy</button><button class="btn sm primary" data-do="save">Save</button></div><div class="mk-stage"><canvas></canvas></div>`;
-  document.body.append(bg); bg.focus();
+  const unmount = mountModal(bg);
   const cv = $("canvas", bg), g = cv.getContext("2d"), W = cv.width = im.naturalWidth, H = cv.height = im.naturalHeight, u = Math.max(3, Math.min(W, H) / 200);
   const ink = c => /^#(ffd60a|ffffff)$/.test(c) ? "#14161b" : "#fff";
   function draw() {
@@ -112,11 +116,11 @@ async function shMark(name) {
   };
   cv.onpointermove = e => { if (!now) return; [now.X, now.Y] = at(e); now.pts.push([now.X, now.Y]); draw(); };
   cv.onpointerup = cv.onpointercancel = () => { if (!now) return; if (Math.hypot(now.X - now.x, now.Y - now.y) > u || now.pts.length > 4) marks.push(now); now = null; draw(); };
-  const close = async () => { if (marks.length > saved && !(await modal({ title: "Close without saving?", body: "What you drew on this picture will be lost. The screenshot itself stays.", ok: "Close", danger: true }))) return bg.focus(); bg.remove(); };
+  const close = async () => { if (marks.length > saved && !(await modal({ title: "Close without saving?", body: "What you drew on this picture will be lost. The screenshot itself stays.", ok: "Close", danger: true }))) return bg.focus(); unmount(); };
   const act = {
     undo: () => { marks.pop(); draw(); }, close,
     copy: async () => { const why = await call("shots_copy_marked", cv.toDataURL("image/png")); toast(why || "Copied"); if (!why) saved = marks.length; },
-    save: async () => { const [, why] = await call("shots_save", name, cv.toDataURL("image/png")); if (why) return toast(why, 6000); toast("Saved as a new picture"); bg.remove(); loadShots(); },
+    save: async () => { const [, why] = await call("shots_save", name, cv.toDataURL("image/png")); if (why) return toast(why, 6000); toast("Saved as a new picture"); unmount(); loadShots(); },
   };
   bg.addEventListener("click", e => { const d = e.target.closest("[data-do]")?.dataset.do, c = e.target.closest("[data-col]")?.dataset.col; if (d) act[d](); if (c) { col = c; cols(); } });
   bg.addEventListener("keydown", e => {
@@ -127,9 +131,9 @@ async function shMark(name) {
 }
 
 // ---------- recording ----------
-async function loadRec() {
-  clearTimeout(SH.timer);
-  const r = SH.r = await call("rec_state"), on = r.state === "recording";
+const loadRec = pagePoll("record", 500, () => Promise.all([call("rec_state"), call("film_state")]), ([r, film]) => {
+  SH.r = r;
+  const on = r.state === "recording";
   $("#rec-need").hidden = r.ready; $("#rec-main").hidden = !r.ready;
   $("#rec-get").disabled = !!r.helper.busy; $("#rec-get").textContent = r.helper.busy ? "Getting it…" : "Get ffmpeg…";
   $("#rec-why").textContent = r.helper.ok === false && r.helper.msg ? r.helper.msg : "";
@@ -141,13 +145,22 @@ async function loadRec() {
   $$("#rec-main .rec-vid").forEach(x => { x.hidden = o.kind === "gif"; }); $("#rec-gif").hidden = o.kind !== "gif";
   if (SH.was && !r.state) { if (r.error) toast(r.error, 8000); else if (r.last) toast("Recording saved"); loadShots(); }
   SH.was = r.state;
-  drawFilm(await call("film_state"));
-  if (tab === "record" && (r.state || r.helper.busy || SH.f.busy)) SH.timer = setTimeout(loadRec, 500);
-}
+  drawFilm(film);
+  return r.state || r.helper.busy || SH.f.busy;
+});
 const recSet = async (k, v) => { const why = await call("rec_option", k, v); if (why) toast(why); loadRec(); };
 $("#rec-sound").onchange = e => recSet("sound", e.target.checked);
 $("#rec-mic").onchange = e => recSet("mic", e.target.checked);
-$("#rec-go").addEventListener("click", async e => { const w = e.target.closest("[data-rec]")?.dataset.rec; if (!w) return; const why = await call("rec_start", w); if (why) toast(why, 6000); loadRec(); });
+$("#rec-go").addEventListener("click", async e => {
+  const w = e.target.closest("[data-rec]")?.dataset.rec;
+  if (!w || SH.starting) return;
+  SH.starting = true;
+  try {
+    const why = await call("rec_start", w);
+    if (why) toast(why, 6000);
+    await loadRec();
+  } finally { SH.starting = false; }
+});
 $("#rec-stop").onclick = async () => { await call("rec_stop"); loadRec(); };
 $("#rec-get").onclick = async () => { const why = await getHelper("ffmpeg"); if (why) toast(why); loadRec(); };
 
@@ -163,11 +176,25 @@ function drawFilm(f) {
 async function filmLook(t) {  // only the newest wish is drawn: a slider asks faster than a video answers
   const f = SH.f; SH.t = Math.max(0, Math.min(t, f.secs - 1 / f.fps));
   $("#film-at").value = SH.t; $("#film-t").textContent = `${shTime(SH.t)} of ${shTime(f.secs)}`;
-  if (SH.want !== null) { SH.want = SH.t; return; }
-  SH.want = SH.t;
-  try { for (let done = null; done !== SH.want;) { done = SH.want; const src = await call("film_look", done); if (src) $("#film-pic").src = src; } } finally { SH.want = null; }
+  const pending = SH.want;
+  SH.want = { time: SH.t };
+  if (pending) return;
+  while (SH.want) {
+    const request = SH.want;
+    try {
+      const src = await call("film_look", request.time);
+      if (src && request === SH.want) $("#film-pic").src = src;
+    } catch { /* call has already shown the error */ }
+    if (request === SH.want) SH.want = null;
+  }
 }
-$("#film-open").onclick = async () => { const f = await call("film_open"); if (!f) return; drawFilm(f); if (!f.name) return; Object.assign($("#film-at"), { min: 0, max: f.secs, step: 1 / f.fps }); filmLook(0); };
+$("#film-open").onclick = e => busy(e.currentTarget, async () => {
+  const f = await call("film_open"); if (!f) return;
+  drawFilm(f); if (!f.name) return;
+  $("#film-pic").removeAttribute("src");
+  Object.assign($("#film-at"), { min: 0, max: f.secs, step: 1 / f.fps });
+  filmLook(0);
+});
 $("#film-at").oninput = e => filmLook(+e.target.value);
 $("#film-view").addEventListener("click", e => { const n = e.target.closest("[data-step]")?.dataset.step; if (n) filmLook(SH.t + (n.endsWith("s") ? parseFloat(n) : n / SH.f.fps)); });
 $("#film-save").onclick = e => busy(e.currentTarget, async () => { const [name, why] = await call("film_save", SH.t); toast(why || `Saved: ${SH.f.w} × ${SH.f.h}`); if (name) loadShots(); });

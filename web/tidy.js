@@ -1,18 +1,17 @@
 /* Tidy your folders (Downloads tab). Uses app.js' helpers. */
-const TD = { s: null, plan: null, skip: new Set(), open: new Set(), log: {}, busy: "", run: false, timer: 0 };
+const TD = { s: null, plan: null, skip: new Set(), open: new Set(), log: {}, busy: "", run: false };
 const num = n => n.toLocaleString(), filesN = n => `${num(n)} file${n === 1 ? "" : "s"}`;
 const TD_MODE = { off: "Lanes leaves new files alone.", suggest: "Lanes counts new files and moves them only when you say so.",
   auto: "Lanes tidies new files once they finish downloading, and waits while you play. Files already there stay until you tidy them." };
-async function loadTidy() { TD.s = await call("tidy_state"); renderTidy(); tidyPoll(); }
-function tidyPoll() {
-  clearTimeout(TD.timer);
-  if (TD.s.job.running) { TD.run = true; TD.timer = setTimeout(loadTidy, 400); return; }
+const loadTidy = pagePoll("downloads", 400, () => call("tidy_state"), s => {
+  TD.s = s; renderTidy();
+  if (s.job.running) { TD.run = true; return true; }
   if (!TD.run) return;
   TD.run = false;
   const r = TD.s.job.result; if (!r) return;
   const left = r.left.reduce((n, x) => n + x[1], 0);
   toast(r.error || `${r.undo ? "Put back" : "Moved"} ${filesN(r.moved)}.${left ? ` ${num(left)} stayed: ${r.left.map(x => x[0].toLowerCase()).join(", ")}.` : ""}${r.stopped ? " Stopped." : ""}`, left || r.error ? 8000 : 4000);
-}
+});
 function ruleSays(r) {
   const what = [r.types.map(t => TD.s.kinds.includes(t) ? t : `.${t}`).join(", ") || "any file", r.words && `named ${r.words}`, r.min_mb && `${r.min_mb} MB or more`, r.older && `here over ${r.older} days`].filter(Boolean).join(", ");
   return r.stay ? `${what}: leave where they are` : `${what} → ${[r.to, r.rename && `renamed ${r.rename}`].filter(Boolean).join(", ")}${r.cloud ? " (OneDrive uploads these)" : ""}`;
@@ -35,12 +34,15 @@ function planHtml() {
     ${stays}<div class="td-acts"><button class="btn ghost" data-td="close">Cancel</button><button class="btn primary" data-td="go" ${tdLeft() ? "" : "disabled"}>Move ${filesN(tdLeft())}</button></div></div>`;
 }
 function renderTidy() {
+  const active = document.activeElement;
+  const focus = ["tdOpen", "tdI", "tdG"].find(k => k in active.dataset);
   const s = TD.s, j = s.job, keep = $(".td-list")?.scrollTop;
   $("#td-roots").innerHTML = s.roots.map((r, k) => `<div class="tn-row"><div class="st-n"><b>${esc(r.name)}</b> <span class="muted small">${r.here ? `${r.loose === 1 ? "1 loose file" : `${num(r.loose)} loose files`}${r.new ? `, ${num(r.new)} new to tidy` : ""}` : "Not here right now"}</span><div class="muted small">${esc(r.path)}</div></div>
       ${r.new && r.here ? `<button class="btn sm ghost" data-td-skip="${k}">Leave the new ones</button><button class="btn sm" data-td-new="${k}">See the new ones</button>` : ""}
       <button class="btn sm" data-td-look="${k}" ${r.here && !j.running && !TD.busy ? "" : "disabled"}>See what would move</button>${k ? `<button class="btn sm ghost" data-td-off="${k}">Remove</button>` : ""}</div>`).join("");
   $("#td-plan").innerHTML = j.running ? `<div class="dl-card"><div class="td-run"><b>${j.undo ? "Putting files back" : "Moving files"}</b> <span class="muted">${num(j.at)} of ${num(j.total)}</span><span class="spacer"></span><button class="btn sm" data-td="stop">Stop</button></div><div class="st-track"><i style="width:${100 * j.at / (j.total || 1)}%"></i></div></div>` : planHtml();
   $$("#td-plan [data-some]").forEach(x => x.indeterminate = true);
+  if (focus) $$("#td-plan button, #td-plan input").find(x => x.dataset[focus] === active.dataset[focus])?.focus({ preventScroll: true });
   if (keep && $(".td-list")) $(".td-list").scrollTop = keep;
   seg($("#td-mode"), s.mode, async v => { const why = await call("tidy_mode", v); if (why) toast(why); loadTidy(); });
   $("#td-says").textContent = TD_MODE[s.mode];
@@ -52,9 +54,11 @@ function renderTidy() {
       ${TD.log[b.id] ? `<div class="td-files">${TD.log[b.id].map(i => `<div class="dl-item"><span class="st-n">${esc(i.new)} <span class="muted">${i.back ? "put back" : `in ${esc(i.to)}`}</span></span>${i.back ? "" : `<button class="btn sm ghost" data-td-undo="${b.id}" data-i="${i.i}" ${j.running ? "disabled" : ""}>Undo</button>`}</div>`).join("")}</div>` : ""}`).join("");
 }
 async function tidyLook(k, fresh) {
+  if (TD.busy) return;
   TD.busy = "look"; TD.plan = null; renderTidy();
-  try { TD.plan = await call("tidy_plan", TD.s.roots[k].path, fresh); } finally { TD.busy = ""; }
-  TD.skip = new Set(); TD.open = new Set(); renderTidy();
+  try { TD.plan = await call("tidy_plan", TD.s.roots[k].path, fresh); } finally {
+    TD.busy = ""; TD.skip.clear(); TD.open.clear(); renderTidy();
+  }
 }
 async function editRule(r) {
   let v = [r.name, (r.types || []).join(", "), r.words, r.min_mb || "", r.older || "", r.to, r.rename, r.stay];
@@ -91,7 +95,10 @@ $("#td-card").addEventListener("click", async e => {
   if (d.tdEdit) return editRule(TD.s.rules.find(r => r.id === d.tdEdit));
   if (b.id === "td-new") return editRule({});
   if (d.tdLog) { TD.log[d.tdLog] ? delete TD.log[d.tdLog] : TD.log[d.tdLog] = await call("tidy_batch", d.tdLog); return renderTidy(); }
-  if (d.td === "go") { const why = await call("tidy_go", TD.plan.id, [...TD.skip]); tell(why); TD.run = !why; TD.plan = null; }
+  if (d.td === "go") {
+    const why = await busy(b, () => call("tidy_go", TD.plan.id, [...TD.skip]));
+    tell(why); TD.run = !why; TD.plan = null;
+  }
   else if (d.td === "stop") await call("tidy_stop");
   else if (d.tdUndo) { const why = await call("tidy_undo", d.tdUndo, d.i == null ? null : +d.i); tell(why); TD.run = !why; TD.log = {}; }
   else if (d.tdSkip != null) await call("tidy_dismiss", TD.s.roots[+d.tdSkip].path);

@@ -51,6 +51,8 @@ def add(p):
 
 def save():
     with _LOCK:
+        if not _STATE["loaded"]:
+            return
         data = json.dumps(_PTS, separators=(",", ":"))
     try:
         FILE.parent.mkdir(parents=True, exist_ok=True)
