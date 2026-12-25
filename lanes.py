@@ -152,6 +152,8 @@ def mode_changed(old, new, wait=False):
     ON_MODE[0] = new
     def run():
         for f in list(MODE_HOOKS):
+            if ON_MODE[0] != new:
+                return
             try:
                 f(old, new)
             except Exception as e:
@@ -491,10 +493,14 @@ def front_name(pid):
     return names.get(pid, "")
 
 
+def _desktop_level(cfg):
+    return 0 if cfg.get("desktop") == "normal" else cfg.get("windows", 0)
+
+
 def vib_target(cfg, name, screen, main, full):
     """What the screens should show for the window in front: (level, screens with that level or None for every
     screen, resolution or None, screen for the resolution). Pure, so the tests can walk every case."""
-    desk = cfg.get("windows", 0) if cfg.get("desktop", "custom") == "custom" else 0  # 0: the driver's normal
+    desk = _desktop_level(cfg)
     game = name and (name in cfg["apps"] or name in cfg["res"]) and (full or not cfg["fullscreen_only"])
     if not game:
         return desk, None, None, None
@@ -537,18 +543,21 @@ def vibrance_loop():
                 screen, _, full = gamescreen.window_screen()
                 main = gamescreen.primary() if cfg["screens"] == "main" else None
                 level, where, res, res_dev = vib_target(cfg, name, screen, main, full)
-                want = (level, where, cfg.get("windows", 0))
+                want = (level, where, _desktop_level(cfg))
             except Exception as e:
                 log(f"vibrance front: {e!r}")
                 continue
         elif last is not None or res_on:
-            want = (cfg.get("windows", 0), None, cfg.get("windows", 0))  # just switched off: back to the desktop
+            want = (_desktop_level(cfg), None, _desktop_level(cfg))
         # resolution: put the old one back first, then the game's
         key = (res_dev, tuple(sorted(res.items()))) if res and res_dev else None
         if res_on and res_on != key:
-            gamescreen.restore(res_on[0])
-            res_on = None
-        if key and key != res_on and key != res_failed:
+            try:
+                if gamescreen.restore(res_on[0]):
+                    res_on = None
+            except OSError as e:
+                log(f"restore resolution: {e}")
+        if key and not res_on and key != res_failed:
             try:
                 gamescreen.apply(res_dev, res)
                 res_on, res_failed = key, None
@@ -567,13 +576,12 @@ def vibrance_loop():
                 last = want if cfg.get("enabled") else None
                 VIB_NOW = {"app": name, "level": level, "desktop": desk} if last is not None and level != desk else None
             except Exception as e:
+                last = ()  # a partial write needs a retry, or a reset if we stop now
                 log(f"vibrance: {e!r}")
-    if res_on:
-        gamescreen.restore(res_on[0])
     gamescreen.restore_all()
     if vib_ok and last is not None:
         try:
-            vibrance.set_all(vib_cfg().get("windows", 0))
+            vibrance.set_all(_desktop_level(vib_cfg()))
         except OSError:
             pass
 
@@ -602,7 +610,7 @@ def _job_ok(j, stem=None):
             and isinstance(j.get("kind"), str) and isinstance(j.get("created"), (int, float))
             and not isinstance(j.get("created"), bool)
             and isinstance(j.get("cmd"), list) and bool(j["cmd"]) and all(isinstance(c, str) and c for c in j["cmd"])
-            and (j.get("mem_gb") is None or (isinstance(j["mem_gb"], (int, float)) and not isinstance(j["mem_gb"], bool)))
+            and (j.get("mem_gb") is None or (type(j["mem_gb"]) in (int, float) and 0 <= j["mem_gb"] <= sys.float_info.max))
             and (j.get("adapter") is None or (isinstance(j.get("adapter"),str)
                  and bool(re.fullmatch("[a-f0-9]{4}:[a-f0-9]{4}:[a-f0-9]{8}",j["adapter"])) and bool(j.get("video_gb"))))
             and (j.get("video_gb") is None or (type(j["video_gb"]) in (int,float) and 0.1<=j["video_gb"]<=1024))
@@ -837,7 +845,7 @@ def _ours(pid, since=None):
         if since and p.create_time() > since + 1:
             return None
         return p
-    except psutil.Error:
+    except psutil.NoSuchProcess:
         return None
 
 
@@ -856,15 +864,17 @@ def raise_priority(pid, saved):
 
 def restore_priority(saved, since=None):
     """Put priorities back. A pid that now belongs to another program is left alone."""
-    for pid, prio in saved.items():
-        p = _ours(pid, since)
+    for pid, prio in list(saved.items()):
         try:
+            p = _ours(pid, since)
             p and p.nice(prio)
-        except psutil.Error:
+        except psutil.NoSuchProcess:
             pass
+        except psutil.Error:
+            continue
+        saved.pop(pid)
         _TOUCHED.pop(pid, None)
         _MODE_PRIO.pop(pid, None)
-    saved.clear()
 
 
 def foreground_pid():
@@ -908,11 +918,12 @@ def pause(pids, skip=()):
             p = psutil.Process(pid)
             if protected(p, skip):
                 continue
+            name = p.name()
             before = p.memory_info().rss / GB
             p.suspend()
             _TOUCHED.setdefault(pid, time.time())
             trim(pid)
-            done[pid] = (p.name(), round(before, 2))
+            done[pid] = (name, round(before, 2))
         except psutil.Error:
             pass
     return done
@@ -950,13 +961,18 @@ def free_ram(keep=()):
 
 def resume(pids, since=None):
     """Resume what Lanes suspended. A pid that now belongs to another program is left alone."""
+    failed = set()
     for pid in pids:
-        p = _ours(pid, since)
         try:
+            p = _ours(pid, since)
             p and p.resume()
-        except psutil.Error:
+        except psutil.NoSuchProcess:
             pass
+        except psutil.Error:
+            failed.add(pid)
+            continue
         _TOUCHED.pop(pid, None)
+    return failed
 
 
 def launch(job):
@@ -989,7 +1005,10 @@ def calm(saved, skip_pids, skip_names):
     fg_name = now.get(fg, ("",))[0].lower()
     # 39. an app calmed earlier that the user has now brought to the front gets its priority back at once
     for pid in [p for p in list(saved) if p == fg or (fg_name and now.get(p, ("",))[0].lower() == fg_name)]:
-        restore_priority({pid: saved.pop(pid)})
+        retry = {pid: saved[pid]}
+        restore_priority(retry)
+        if not retry:
+            saved.pop(pid)
     use, pids = {}, {}
     for pid, (name, cpu, _) in now.items():
         if pid in last and last[pid][0] == name and name:
@@ -1027,62 +1046,82 @@ _MODE_PRIO = {}  # pid -> the priority a process had before a mode raised or low
 PANEL = HOME / "panel.json"  # the three above, on disk: a Lanes that crashes must not leave them frozen or slowed
 
 
+_PANEL_LOCK = threading.RLock()
+
+
 def _panel_save():
-    try:
-        if not (HELD or EASED or JOBS_HELD):
-            PANEL.unlink(missing_ok=True)
-            return
-        now = time.time()
-        HOME.mkdir(parents=True, exist_ok=True)
-        save(PANEL, {"held": {str(p): [n, _TOUCHED.get(p, now)] for p, n in HELD.items()},
-                     "jobs": {str(p): [n, _TOUCHED.get(p, now)] for p, n in JOBS_HELD.items()},
-                     "eased": {str(p): [c, n, _TOUCHED.get(p, now)] for p, (c, n) in EASED.items()}})
-    except OSError:
-        pass
+    with _PANEL_LOCK:
+        try:
+            if not (HELD or EASED or JOBS_HELD):
+                PANEL.unlink(missing_ok=True)
+                return True
+            now = time.time()
+            HOME.mkdir(parents=True, exist_ok=True)
+            save(PANEL, {"held": {str(p): [n, _TOUCHED.get(p, now)] for p, n in HELD.items()},
+                         "jobs": {str(p): [n, _TOUCHED.get(p, now)] for p, n in JOBS_HELD.items()},
+                         "eased": {str(p): [c, n, _TOUCHED.get(p, now), _ECO_BEFORE.get(p)] for p, (c, n) in EASED.items()}})
+            return True
+        except OSError:
+            return False
 
 
 def job_hold(pids, on):
     """Note (or forget) the processes of a queue job the user paused by hand."""
-    for pid in pids:
-        if on:
-            try:
-                JOBS_HELD[pid] = psutil.Process(pid).name()
-            except psutil.Error:
-                pass
-        else:
-            JOBS_HELD.pop(pid, None)
-    _panel_save()
+    with _PANEL_LOCK:
+        added = set()
+        for pid in pids:
+            if not on:
+                JOBS_HELD.pop(pid, None)
+            elif pid not in JOBS_HELD:
+                try:
+                    JOBS_HELD[pid] = psutil.Process(pid).name()
+                    added.add(pid)
+                except psutil.Error:
+                    pass
+        if not _panel_save():
+            for pid in added:
+                JOBS_HELD.pop(pid, None)
+            return set()
+        return added
 
 
 def recover_panel():
     """Put back what an earlier Lanes paused or eased by hand and never got to undo (it crashed or was killed)."""
-    if HELD or EASED or JOBS_HELD:
-        return  # this Lanes made them and is alive: nothing was left behind
-    old = load(PANEL, {})
-    if not isinstance(old, dict):
-        old = {}
-    for group in ("held", "jobs"):
-        for pid, v in (old.get(group) or {}).items():
+    with _PANEL_LOCK:
+        if HELD or EASED or JOBS_HELD:
+            return  # this Lanes made them and is alive: nothing was left behind
+        old = load(PANEL, {})
+        if not isinstance(old, dict):
+            old = {}
+        def entries(group):
+            rows = old.get(group)
+            if isinstance(rows, dict):
+                for pid, values in rows.items():
+                    if isinstance(values, list):
+                        yield pid, values
+
+        for group in ("held", "jobs"):
+            for pid, v in entries(group):
+                try:
+                    pid, since = int(pid), float(v[1])
+                    if resume([pid], since):
+                        HELD[pid] = str(v[0])
+                        _TOUCHED[pid] = since
+                except (ValueError, TypeError, IndexError):
+                    pass
+        for pid, v in entries("eased"):
             try:
-                resume([int(pid)], float(v[1]))
+                pid, cpu, since = int(pid), int(v[0]), float(v[2])
             except (ValueError, TypeError, IndexError):
-                pass
-    for pid, v in (old.get("eased") or {}).items():
-        try:
-            pid, cpu, since = int(pid), int(v[0]), float(v[2])
-        except (ValueError, TypeError, IndexError):
-            continue
-        p = _ours(pid, since)
-        try:
-            if p:
-                p.nice(cpu)
-                _eco(pid, False)
-        except (psutil.Error, OSError, ValueError):
-            pass
-    try:
-        PANEL.unlink(missing_ok=True)
-    except OSError:
-        pass
+                continue
+            EASED[pid] = (cpu, str(v[1]))
+            _TOUCHED[pid] = since
+            if len(v) == 3:  # older records had no masks
+                _ECO_BEFORE[pid] = (0, 0)
+            elif isinstance(v[3], list) and len(v[3]) == 2 and all(type(x) is int for x in v[3]):
+                _ECO_BEFORE[pid] = tuple(v[3])
+        _release_eased(lambda n: True)
+        _panel_save()
 _PROC_ACCESS = 0x0200 | 0x1000  # PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION
 
 
@@ -1102,12 +1141,19 @@ def _eco(pid, on):
         if on:
             if pid not in _ECO_BEFORE:  # some apps (browsers) set efficiency mode on their own helpers themselves
                 was = Throttle(1, 0, 0)
-                if k.GetProcessInformation(h, 4, ctypes.byref(was), ctypes.sizeof(was)):
-                    _ECO_BEFORE[pid] = (was.ControlMask, was.StateMask)
+                if not k.GetProcessInformation(h, 4, ctypes.byref(was), ctypes.sizeof(was)):
+                    return False
+                _ECO_BEFORE[pid] = (was.ControlMask, was.StateMask)
+                if pid in EASED and not _panel_save():
+                    _ECO_BEFORE.pop(pid)
+                    return False
             t = Throttle(1, 1, 1)
         else:  # back to what it had; (0, 0) hands the choice to Windows, the state every app starts in
-            t = Throttle(1, *_ECO_BEFORE.pop(pid, (0, 0)))
-        return bool(k.SetProcessInformation(h, 4, ctypes.byref(t), ctypes.sizeof(t)))
+            t = Throttle(1, *_ECO_BEFORE.get(pid, (0, 0)))
+        ok = bool(k.SetProcessInformation(h, 4, ctypes.byref(t), ctypes.sizeof(t)))
+        if ok and not on:
+            _ECO_BEFORE.pop(pid, None)
+        return ok
     finally:
         k.CloseHandle(h)
 
@@ -1230,66 +1276,96 @@ def _pids(name, strict=False):
 
 def ease(name):
     """Lower a program's CPU priority and put it in efficiency mode. Returns how many processes changed."""
-    if name.lower() in CALM_SKIP:
-        return 0
-    done = 0
-    for p in _pids(name):
-        if p.pid in EASED or p.pid in HELD:
-            continue
-        try:
-            cpu = p.nice()
-            if cpu in (psutil.HIGH_PRIORITY_CLASS, psutil.REALTIME_PRIORITY_CLASS):
-                continue  # someone set it high on purpose
-            p.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if cpu != psutil.IDLE_PRIORITY_CLASS else cpu)
-            _eco(p.pid, True)
-            # "before" is what it had before a running mode touched it, not what the mode set
-            EASED[p.pid] = (_MODE_PRIO.get(p.pid, cpu), p.name())
-            _TOUCHED.setdefault(p.pid, time.time())
-            done += 1
-        except psutil.Error:
-            pass
-    _panel_save()
-    return done
+    with _PANEL_LOCK:
+        if name.lower() in CALM_SKIP:
+            return 0
+        done = 0
+        for p in _pids(name):
+            if p.pid in EASED or p.pid in HELD:
+                continue
+            try:
+                cpu = p.nice()
+                if cpu in (psutil.HIGH_PRIORITY_CLASS, psutil.REALTIME_PRIORITY_CLASS):
+                    continue  # someone set it high on purpose
+                # "before" is what it had before a running mode touched it, not what the mode set
+                EASED[p.pid] = (_MODE_PRIO.get(p.pid, cpu), p.name())
+                _TOUCHED.setdefault(p.pid, time.time())
+                if not _panel_save():
+                    EASED.pop(p.pid)
+                    continue
+                p.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if cpu != psutil.IDLE_PRIORITY_CLASS else cpu)
+                _eco(p.pid, True)
+                done += 1
+            except psutil.Error:
+                EASED.pop(p.pid, None)
+        _panel_save()
+        return done
 
 
 def hold(name):
     """Suspend a program until release(). Returns how many processes were paused."""
-    done = 0
-    for p in _pids(name, strict=True):
-        if p.pid in HELD:
-            continue
-        try:
-            HELD[p.pid] = p.name()
-            _TOUCHED.setdefault(p.pid, time.time())
-            _panel_save()  # on record before it is frozen: a crash right after still gets it resumed
-            p.suspend()
-            done += 1
-        except psutil.Error:
-            HELD.pop(p.pid, None)
-    _panel_save()
-    return done
+    with _PANEL_LOCK:
+        done = 0
+        for p in _pids(name, strict=True):
+            if p.pid in HELD:
+                continue
+            try:
+                HELD[p.pid] = p.name()
+                _TOUCHED.setdefault(p.pid, time.time())
+                if not _panel_save():  # never freeze without a recovery record
+                    HELD.pop(p.pid)
+                    continue
+                p.suspend()
+                done += 1
+            except psutil.Error:
+                HELD.pop(p.pid, None)
+        _panel_save()
+        return done
 
 
 def release(name=None):
     """Put back what ease() and hold() changed, for one program or (name None) for all of them."""
-    want = lambda n: name is None or n.lower() == name.lower()
-    for pid, n in list(HELD.items()):
-        if want(n):
-            resume([pid])
-            HELD.pop(pid, None)
+    with _PANEL_LOCK:
+        want = lambda n: name is None or n.lower() == name.lower()
+        for pid, n in list(HELD.items()):
+            if want(n) and not resume([pid]):
+                HELD.pop(pid, None)
+        _release_eased(want)
+        _panel_save()
+
+
+def _release_eased(want):
     for pid, (cpu, n) in list(EASED.items()):
         if not want(n):
             continue
-        p = _ours(pid)
         try:
+            p = _ours(pid)
             if p:
                 p.nice(cpu)
-                _eco(pid, False)
-        except psutil.Error:
+                if pid in _ECO_BEFORE and not _eco(pid, False):
+                    continue
+        except psutil.NoSuchProcess:
             pass
+        except (psutil.Error, OSError, ValueError):
+            continue
         EASED.pop(pid, None)
+        _ECO_BEFORE.pop(pid, None)
         _TOUCHED.pop(pid, None)
-    _panel_save()
+
+
+def _wake_held(p):
+    with _PANEL_LOCK:
+        if p.pid in HELD:
+            p.resume()
+            HELD.pop(p.pid)
+
+
+def _end_tracked(p):
+    with _PANEL_LOCK:
+        p.terminate()
+        HELD.pop(p.pid, None)
+        EASED.pop(p.pid, None)
+        _ECO_BEFORE.pop(p.pid, None)
 
 
 def close(name):
@@ -1300,7 +1376,7 @@ def close(name):
     hwnds = [h for p in procs for h in wins.get(p.pid, [])]
     for p in procs:
         try:
-            HELD.pop(p.pid, None) and p.resume()  # a paused app can't answer the request
+            _wake_held(p)  # a paused app can't answer the request
         except psutil.Error:
             pass
     done = 0
@@ -1309,8 +1385,7 @@ def close(name):
     else:
         for p in procs:
             try:
-                EASED.pop(p.pid, None)
-                p.terminate()
+                _end_tracked(p)
                 done += 1
             except psutil.Error:
                 pass
@@ -1881,9 +1956,7 @@ def end_tree(key, pids):
     ended, left = 0, {n for _, n, _ in kept}
     for p in live:
         try:
-            HELD.pop(p.pid, None)
-            EASED.pop(p.pid, None)
-            p.terminate()
+            _end_tracked(p)
             ended += 1
         except psutil.Error:
             left.add(p.name())
@@ -1893,9 +1966,7 @@ def end_tree(key, pids):
             # still the process the table showed: same name, same start time (the table counts from 1601)
             if p.name() != name or abs(p.create_time() - (born / 1e7 - 11644473600)) > 2:
                 continue
-            HELD.pop(pid, None)
-            EASED.pop(pid, None)
-            p.terminate()
+            _end_tracked(p)
             ended += 1
         except psutil.NoSuchProcess:
             pass  # went with its parent
@@ -1941,7 +2012,7 @@ def close_app(key, pids, force=False):
         if hwnds:
             for p in live:
                 try:
-                    HELD.pop(p.pid, None) and p.resume()  # a paused app can't answer
+                    _wake_held(p)  # a paused app can't answer
                 except psutil.Error:
                     pass
             _panel_save()
@@ -1956,9 +2027,8 @@ def close_app(key, pids, force=False):
     ended = 0
     for p in live:
         try:
-            HELD.pop(p.pid, None) and p.resume()
-            EASED.pop(p.pid, None)
-            p.terminate()
+            _wake_held(p)
+            _end_tracked(p)
             ended += 1
         except psutil.Error:
             pass
@@ -2011,19 +2081,31 @@ def recover(old):
     if not isinstance(old, dict):
         old = {}
     since = old.get("t") or (STATE.stat().st_mtime if STATE.exists() else None)
-    try:
-        resume([int(p) for p in old.get("paused") or []], since)
-    except (ValueError, TypeError):
-        pass
+    pending = {"paused": [], "boosted": {}, "calmed": {}}
+    paused = old.get("paused")
+    if isinstance(paused, list):
+        for pid in paused:
+            try:
+                pending["paused"].extend(resume([int(pid)], since))
+            except (ValueError, TypeError, OverflowError):
+                continue
     for key in ("calmed", "boosted"):
-        try:
-            restore_priority({int(k): int(v) for k, v in (old.get(key) or {}).items()}, since)
-        except (ValueError, TypeError, AttributeError):
-            pass
+        if isinstance(old.get(key), dict):
+            for pid, priority in old[key].items():
+                try:
+                    retry = {int(pid): int(priority)}
+                    restore_priority(retry, since)
+                    if retry:
+                        pending[key][str(pid)] = int(priority)
+                except (ValueError, TypeError, OverflowError):
+                    continue
     recover_panel()
     try:
-        tweaks.undo(old.get("tweaks"))
+        pending["tweaks"] = {}
+        tweaks.undo(old.get("tweaks"), pending["tweaks"])
+        pending["tweaks"] = pending["tweaks"] or None
     except Exception as e:  # recovery must finish the rest even if one tweak can't be undone
+        pending["tweaks"] = old.get("tweaks")
         log(f"recover: {e!r}")
     sess = old.get("session")
     if isinstance(sess, dict) and sess.get("measuring"):
@@ -2031,6 +2113,7 @@ def recover(old):
             tweaks.fps_stop(wait=2)  # the frame-rate helper of the mode that never ended
         except Exception as e:
             log(f"recover fps: {e!r}")
+    return pending
 
 
 def _lanes_alive(pid, state):
@@ -2095,10 +2178,19 @@ def watch(pid):
             log(f"watch playback EQ: {e!r}")
         try:
             import mode_devices
-            if (mode_devices.store.get("desktop_mouse_restore") or {}).get("activity"):
-                mode_devices.switch(None,None)
+            mode_devices.switch(None, None)
         except Exception as e:
-            log(f"watch desktop mouse: {e!r}")
+            log(f"watch mouse: {e!r}")
+        try:
+            import sound_modes
+            sound_modes.switch(None, None)
+        except Exception as e:
+            log(f"watch sound: {e!r}")
+        try:
+            import modelook
+            modelook.switch(None, None)
+        except Exception as e:
+            log(f"watch look: {e!r}")
         try:
             import mouse_prog
             if store.get("rgb_mode_profiles"):
@@ -2111,7 +2203,7 @@ def watch(pid):
                 hardware_controls.desktop_gpu_fan(undo=True)
         except Exception as e:
             log(f"watch GPU fan: {e!r}")
-        recover(old)
+        pending = recover(old)
         sess = old.get("session") if isinstance(old.get("session"), dict) else {}
         if sess.get("mouse"):  # the mode's mouse curve: back to the everyday one, or off
             if (MOUSE / "everyday.json").exists():
@@ -2121,7 +2213,7 @@ def watch(pid):
         if old.get("vibrance"):  # a game's vibrance level was on the screen
             try:
                 import vibrance
-                vibrance.set_all(vib_cfg().get("windows", 0))
+                vibrance.set_all(_desktop_level(vib_cfg()))
             except Exception as e:
                 log(f"watch vibrance: {e!r}")
         try:  # a game's resolution was on a screen
@@ -2129,7 +2221,7 @@ def watch(pid):
             gamescreen.restore_all()
         except Exception as e:
             log(f"watch resolution: {e!r}")
-        save(STATE, {**old, "paused": [], "calmed": {}, "boosted": {}, "tweaks": None, "profile": None,
+        save(STATE, {**old, **pending, "profile": None,
                      "session": None, "daemon_pid": None})
 
 
@@ -2141,9 +2233,11 @@ def spawn_watcher():
         cmd = [str(Path(sys.executable).with_name("pythonw.exe")), str(Path(__file__).resolve()), "watch",
                str(os.getpid())]
     shell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
+    # through "start", so the watcher isn't Lanes' child: ending Lanes with everything under it must not end the watcher too.
+    # Every part in quotes, as a folder's name may hold & or ^
+    line = f'"{shell}" /c start "" /b ' + " ".join(f'"{c}"' for c in cmd)
     try:
-        subprocess.Popen([str(shell), "/c", "start", "", "/b", *cmd], creationflags=subprocess.CREATE_NO_WINDOW,
-                         close_fds=True)
+        subprocess.Popen(line, creationflags=subprocess.CREATE_NO_WINDOW, close_fds=True)
     except OSError as e:
         log(f"watcher: {e}")
 
@@ -2156,12 +2250,11 @@ def daemon():
         old = {}
     if old.get("daemon_pid") and old["daemon_pid"] != os.getpid() and _lanes_alive(old["daemon_pid"], old):
         sys.exit(f"Lanes daemon already running (pid {old['daemon_pid']}).")
-    recover(old)  # a crash or kill mid-game must not leave apps frozen or Windows tweaked
-    save(STATE, {**old, "t": time.time(), "paused": [], "calmed": {}, "boosted": {}, "tweaks": None,
+    pending = recover(old)
+    save(STATE, {**old, **pending, "t": time.time(),
                  "daemon_pid": os.getpid()})
     spawn_watcher()  # and if this Lanes is force-killed, the watcher does the same
     # shortcut: jobs running before a daemon restart are forgotten, not re-adopted
-    # shortcut: priorities raised before a crash stay raised until that app restarts; harmless
     # mouse curve files lost (a cleaned ~/.lanes)? lanes.db remembers them: write them back
     with store.one():
         with_curves = [k[6:] for k in ("mouse:everyday", *(f"mouse:{n}" for n in profiles())) if store.get(k)]
@@ -2175,7 +2268,11 @@ def daemon():
         mouse(ra, "apply", MOUSE / "everyday.json")
     else:
         mouse(mouse_off)
-    paused, boosted, focus = set(), {}, {}
+    paused = set(pending["paused"])
+    boosted = {int(k): v for k, v in {**pending["calmed"], **pending["boosted"]}.items()}
+    focus = {}
+    for pid in paused | boosted.keys():
+        _TOUCHED.setdefault(pid, old.get("t"))
     mode_changed(None, None)  # a look left on by a crash goes back
     print("Lanes running. Ctrl+C to stop (running jobs keep going).")
     STOP.clear()
@@ -2186,13 +2283,14 @@ def daemon():
     finally:
         STOP.set()
         vib.join(timeout=3)  # puts the desktop vibrance back
-        resume(paused)
+        paused.intersection_update(resume(paused))
         restore_priority(boosted)
         restore_priority(focus)
         mouse(mouse_off)
         if ON_MODE[0]:
             mode_changed(ON_MODE[0], None, wait=True)
-        save(STATE, {**load(STATE, {}), "paused": [], "profile": None, "daemon_pid": None})
+        save(STATE, {**load(STATE, {}), "paused": sorted(paused), "profile": None, "daemon_pid": None,
+                     "boosted": {str(k): v for k, v in {**boosted, **focus}.items()}})
 
 
 def loop(running, paused, boosted, focus):
@@ -2200,16 +2298,21 @@ def loop(running, paused, boosted, focus):
     STOP.clear()
     applied_rule=None
     cur = None  # name of the profile currently in effect
-    sess, last = None, load(STATE, {}).get("last")  # before/after record of the current and the last profile run
+    state = load(STATE, {})
+    pending_tweaks = state.get("tweaks") or {}
+    sess, last = None, state.get("last")  # before/after record of the current and the last profile run
     calmed = {}  # pid -> priority class before calm_cpu lowered it
     purged = [0.0]  # when standby memory was last cleared
 
     def close_session():
         """Undo the profile's Windows tweaks and calmed priorities; return the finished record (also logged).
         Each part is tried on its own: one that fails must not stop the others or make the undo run again."""
+        nonlocal pending_tweaks
+        pending_tweaks = {}
         try:
-            left = list(tweaks.undo(sess.get("tweaks")) or [])
+            left = list(tweaks.undo(sess.get("tweaks"), pending_tweaks) or [])
         except Exception as e:
+            pending_tweaks = sess.get("tweaks") or {}
             left = ["Windows settings"]
             log(f"undo: {e!r}")
         if left:
@@ -2230,15 +2333,15 @@ def loop(running, paused, boosted, focus):
             log(f"session not saved: {e!r}")
         return done
 
-    fails, noted = 0, set()
+    fails = 0
 
     while not STOP.is_set():
         try:
             keep_watched()
             stats = load(STATS, {})
             profs = profiles()
-            names = by_name()
             prof = profs.get(ACTIVE) if ACTIVE else None
+            names = by_name() if prof else {}
             trig = [t.lower() for t in prof.get("trigger", [])] if prof else []
             rule=None
             if prof and ACTIVE=="Gaming":
@@ -2266,12 +2369,18 @@ def loop(running, paused, boosted, focus):
                 alive.append(job)
             running = alive
 
+            if not cur:
+                if paused:
+                    paused.intersection_update(resume(paused))
+                if boosted:
+                    restore_priority(boosted)
+                if calmed:
+                    restore_priority(calmed)
             if want != cur or rule!=applied_rule:
                 applied_rule=rule
                 if cur:
                     print(f"{cur} OFF: resuming")
-                    resume(paused)
-                    paused.clear()
+                    paused.intersection_update(resume(paused))
                     restore_priority(boosted)
                     mouse(mouse_off)
                     last, sess = close_session(), None
@@ -2294,7 +2403,12 @@ def loop(running, paused, boosted, focus):
                     def keep(s=sess):  # each Windows change is on disk before it is made
                         save(STATE, {**load(STATE, {}), "t": time.time(), "tweaks": s["tweaks"]})
                     try:
-                        tweaks.apply(profs[cur], sess["tweaks"], keep)
+                        if pending_tweaks:  # what the last mode couldn't put back: try once more
+                            sess["tweaks"] = dict(pending_tweaks)
+                            still = {}
+                            tweaks.undo(pending_tweaks, still)
+                            sess["tweaks"] = pending_tweaks = still
+                        tweaks.apply(tweaks.without(profs[cur], sess["tweaks"]), sess["tweaks"], keep)
                     except Exception as e:  # what was changed so far is on record and will be undone
                         log(f"tweaks: {e!r}")
                     if profs[cur].get("measure") and sess["game"]:
@@ -2325,8 +2439,7 @@ def loop(running, paused, boosted, focus):
                 if on.get("pause_heavy_jobs"):
                     targets |= {p.pid for j in running if j["heavy"] for p in tree(j["pid"])}
                 todo = targets - paused
-                if todo - noted:  # on record before they are frozen: a kill right after still gets them resumed
-                    noted |= todo
+                if todo:  # retry only after the recovery record is on disk
                     save(STATE, {**load(STATE, {}), "t": time.time(), "paused": sorted(paused | todo)})
                 newly = pause(todo, skip=trig)
                 paused.update(newly)
@@ -2385,7 +2498,12 @@ def loop(running, paused, boosted, focus):
             job = pick(queued, avail, bool(cur), stats, float(on.get("reserve_gb", 0)), bool(on.get("pause_heavy_jobs")),pending_video)
             game = bool(on.get("pause_heavy_jobs"))
             if job:
-                (QUEUE / f"{job['id']}.json").unlink(missing_ok=True)
+                try:
+                    (QUEUE / f"{job['id']}.json").unlink()
+                except FileNotFoundError:  # cancelled after queue_read
+                    queued.remove(job)
+                    job = None
+            if job:
                 try:
                     job["pid"] = launch(job)
                 except (OSError, ValueError) as e:  # not found, not allowed: kept in queue\failed, with why
@@ -2407,27 +2525,22 @@ def loop(running, paused, boosted, focus):
             save(STATE, {"daemon_pid": os.getpid(), "t": time.time(), "profile": cur, "avail_gb": round(avail, 1), "paused": sorted(paused),
                          "running": running, "queued": sorted(queued, key=lambda j: j["created"]),
                          "session": sess, "last": last, "vibrance": VIB_NOW,
-                         "tweaks": sess and sess.get("tweaks"), "calmed": {str(k): v for k, v in calmed.items()},
+                         "tweaks": sess.get("tweaks") if sess else pending_tweaks or None, "calmed": {str(k): v for k, v in calmed.items()},
                          "boosted": {str(k): v for k, v in {**boosted, **focus}.items()}})
             fails = 0
-            if not cur:
-                noted.clear()
         except Exception as e:  # one bad tick (a typo in profiles.json, an odd process) must not stop Lanes
             fails += 1
             log(f"tick error: {e!r}")
             if fails == 5:  # ten seconds of nothing working: a broken engine must not sit on frozen apps
                 log("the engine keeps failing: paused apps resumed and priorities put back")
-                resume(paused)
-                paused.clear()
-                noted.clear()
+                paused.intersection_update(resume(paused))
                 for d in (boosted, calmed, focus):
                     restore_priority(d)
         STOP.wait(TICK)
     if sess:  # Quit or Stop mid-profile. Apps first: undoing the Windows tweaks can wait on the admin helper
-        resume(paused)
-        paused.clear()
+        paused.intersection_update(resume(paused))
         restore_priority(boosted)
-        save(STATE, {**load(STATE, {}), "session": None, "last": close_session(), "tweaks": None, "calmed": {}})
+        save(STATE, {**load(STATE, {}), "session": None, "last": close_session(), "tweaks": pending_tweaks or None, "calmed": {str(k): v for k, v in calmed.items()}})
 
 
 def submit(cmd, cwd=None, kind=None, heavy=False, mem_gb=None, video_gb=None, adapter=None):
@@ -2457,8 +2570,7 @@ def status():
           f"   usable free RAM: {s.get('avail_gb', '?')} GB   paused processes: {len(s.get('paused', []))}")
     for j in s.get("running", []):
         print(f"  run   {j['id']}  {j['kind']:<10} {j['rss_gb']:.1f} GB  pid {j['pid']}{'  heavy' if j['heavy'] else ''}")
-    queued = [load(f, None) for f in QUEUE.glob("*.json")] if QUEUE.exists() else []
-    for j in sorted(filter(None, queued), key=lambda j: j["created"]):
+    for j in sorted(queue_read(), key=lambda j: j["created"]):
         print(f"  wait  {j['id']}  {j['kind']:<10} {' '.join(j['cmd'])}")
 
 

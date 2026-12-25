@@ -24,6 +24,15 @@ class Mouse:
 
 
 class Tests(unittest.TestCase):
+    def test_macro_media(self):
+        import mouse_prog
+        api=controls.Controls()
+        player=dict(available=True,playing=True,source="sample",actions=["pause"])
+        with patch.object(api,"playback",side_effect=[player,{"accepted":True}]) as play:
+            mouse_prog.macros("pause",[dict(kind="action",action="media")])
+            api.run_lanes_macro("pause")
+            play.assert_called_with("pause","sample")
+
     def test_polling(self):
         mouse=Mouse()
         with patch.object(polling.hid,"_mouse",return_value=mouse):

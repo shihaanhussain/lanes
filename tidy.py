@@ -499,7 +499,7 @@ def _run(p, items, auto):
                 why = "Open in a program"
             else:
                 d, new = Path(i["folder"]), []
-                while not d.exists():
+                while d != d.parent and not d.exists():
                     new.append(str(d))
                     d = d.parent
                 why = _folder_ok(i["folder"], root, {tobin.norm(r) for r in roots()} - {tobin.norm(root)})
@@ -587,9 +587,10 @@ def go(plan_id, skip=()):
         return "Nothing is ticked."
     if not _begin(len(items), False):
         return "Lanes is still moving files."
-    _PLAN.clear()
-    threading.Thread(target=_work, args=(_run, p, items, False), daemon=True).start()
-    return ""
+    why = _launch(_run, p, items, False)
+    if not why:
+        _PLAN.clear()
+    return why
 
 
 def undo(batch, item=None):
@@ -601,7 +602,15 @@ def undo(batch, item=None):
         return "Those files are already back."
     if not _begin(len(picked), True):
         return "Lanes is still moving files."
-    threading.Thread(target=_work, args=(_back, b, picked), daemon=True).start()
+    return _launch(_back, b, picked)
+
+
+def _launch(*args):
+    try:
+        threading.Thread(target=_work, args=args, daemon=True).start()
+    except (RuntimeError, OSError):
+        _JOB["running"] = False
+        return "Tidying couldn't start. Try again."
     return ""
 
 

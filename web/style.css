@@ -861,10 +861,10 @@ main > header { flex: none; height: 68px; min-height: 0; padding: 0 28px; displa
 #v-overview.on { display: block; position: relative; height: 100%; overflow: hidden; }
 
 #dock { flex: none; align-self: center; display: flex; gap: 0; padding: 12px 0 14px; transform: translateX(calc(var(--side) / -2)); transition: transform .45s var(--glide); }
-#dock button { display: grid; justify-items: center; align-content: center; gap: 4px; width: min(104px, calc((100vw - 40px - var(--side)) / var(--n))); height: 58px; padding: 0 2px; border: 0; border-radius: 17px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; transition: color .2s, background .2s; }
+#dock button { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; justify-items: center; align-content: center; gap: 4px; width: min(104px, calc((100vw - 40px - var(--side)) / var(--n))); height: 58px; padding: 0 2px; border: 0; border-radius: 17px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; transition: color .2s, background .2s; }
 #dock .i { width: 20px; height: 20px; transition: transform .35s var(--glide); } #dock span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #dock button:hover { color: var(--ink); } #dock button:hover .i { transform: translateY(-2px) scale(1.12); } #dock button.s { color: var(--ink); background: var(--tl); }
-.no-names #dock { gap: 4px; } .no-names #dock button { width: 52px; height: 52px; position: relative; }
+.no-names #dock { gap: 4px; } .no-names #dock button { width: min(52px, calc((100vw - 36px - var(--side)) / var(--n) - 4px)); height: 52px; position: relative; }
 .no-names #dock span { position: absolute; bottom: 58px; max-width: none; font-size: 13px; font-weight: 500; opacity: 0; transition: opacity .2s; pointer-events: none; } .no-names #dock button:is(:hover, :focus-visible) span { opacity: 1; }
 .app.no-dock[data-view="overview"] #dock { display: none; }
 :is(#dock, #tools, #look, #h, #h-note, main > header) button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -935,6 +935,13 @@ main > header { flex: none; height: 68px; min-height: 0; padding: 0 28px; displa
 #look .set.th [aria-pressed="true"] { background: none; color: var(--ink); font-weight: 600; } .set.th [aria-pressed="true"] i, .set.th :focus-visible + i { box-shadow: 0 0 0 3px var(--card), 0 0 0 5px var(--ink); } #own i { background: conic-gradient(#d33, #d93, #3a4, #2ad, #55d, #c3a, #d33); } #own { position: relative; } #own input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
 .sws { margin-top: 12px; } #look .sw { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 40px; padding: 0; font-size: 15px; text-align: left; } .sw i { flex: none; width: 44px; height: 26px; border-radius: 13px; background: var(--soft-2); padding: 3px; transition: background .2s; } .sw i::after { content: ""; display: block; width: 20px; height: 20px; border-radius: 10px; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .25); transition: transform .25s; }
 .sw[aria-checked="true"] i { background: var(--a); } .sw[aria-checked="true"] i::after { transform: translateX(18px); } .lnote { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); } #look .lnote .link { color: var(--accent); } #look #look-dock { margin-top: 14px; background: var(--soft); }
+.toast, .modal h3, .modal p, .cv-st.bad { overflow-wrap: anywhere; }
+@media (max-width: 1100px) {
+  .head-r .kpis { min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
+  .head-r .kpi:not(.mode) { flex: none; padding-block: 3px; }
+  #upd-pill { min-width: 0; max-width: 100px; }
+  #upd-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 @media (max-width: 1100px) { .kpi:not(.mode) { padding: 7px 6px; } .app.clock #header-version { display: none; } }
 @media (prefers-reduced-motion: reduce) { .app, .app *:not(.spin) { transition-duration: .01ms !important; } }
 

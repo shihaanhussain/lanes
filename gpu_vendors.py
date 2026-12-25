@@ -162,7 +162,7 @@ def verify_driver_update(before, after=None):
     before_map = {(r.get("pnp") or r["name"]).casefold(): r for r in before}
     results = []
     updated_any = False
-    healthy_all = True
+    healthy_all = before_map.keys() <= {(r.get("pnp") or r["name"]).casefold() for r in current}
     for row in current:
         key = (row.get("pnp") or row["name"]).casefold()
         prev = before_map.get(key)

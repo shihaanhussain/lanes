@@ -85,7 +85,10 @@ def _known(guid, fallback):
     out = ctypes.c_wchar_p()
     try:
         if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(raw), 0, None, ctypes.byref(out)) == 0 and out.value:
-            return out.value
+            try:
+                return out.value
+            finally:
+                ctypes.windll.ole32.CoTaskMemFree(out)
     except (OSError, AttributeError):
         pass
     return str(Path.home() / fallback)
@@ -137,9 +140,11 @@ def _strip(xml):
     return html.unescape(re.sub(r"<[^>]*>", " ", xml))
 
 
-def _plain(path):
+def _plain(path, limit=TEXT_MAX * 3):
     with open(path, "rb") as f:
-        b = f.read(TEXT_MAX * 3)
+        b = f.read(limit if limit is not None else 100_000_001)
+        if limit is None and len(b) > 100_000_000:
+            raise ValueError("That document is too big to read.")
     if b[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return b.decode("utf-16", "replace")
     if b"\0" in b[:4096]:
@@ -353,7 +358,7 @@ def build(folders, kept=(), pictures=True, go=lambda: True, tell=lambda **k: Non
             seen.add(path)
             n += 1
             old = have.get(path)
-            if old and old[1] == size and abs(old[2] - mtime) < 1 and not (here and old[3] == "cloud"):
+            if old and old[1] == size and old[2] == mtime and not (here and old[3] == "cloud"):
                 pass
             else:
                 how = "name" if not (_has_text(ext) or ext in PICTURES) else "new" if here else "cloud"  # cloud: read once it is on this PC

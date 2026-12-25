@@ -18,7 +18,6 @@ KIND = {e: k for k, v in finder.TYPES.items() for e in v}
 COLOURS = ("amber", "green", "blue", "red", "purple", "grey")
 TAGS = [{"name": "To do", "colour": "amber"}, {"name": "Important", "colour": "red"}, {"name": "Done", "colour": "green"}]
 BAD = set('<>:"/\\|?*') | {chr(i) for i in range(32)}
-RESERVED = {"con", "prn", "aux", "nul"} | {f"{a}{i}" for a in ("com", "lpt") for i in range(1, 10)}
 _LOCK = threading.Lock()
 _JOB = {"running": False, "what": "", "done": 0, "total": 0, "files": 0, "name": "", "stop": False, "error": "", "said": "", "id": 0}
 _UNDO = []           # [(now at, was at)] of the last move or rename
@@ -100,7 +99,7 @@ def look(path):
 
 
 def _order(r):
-    return not r["dir"], [int(t) if t.isdecimal() else t for t in _split(r["name"].casefold())]
+    return not r["dir"], [int(t) if t.isascii() and t.isdecimal() else t for t in _split(r["name"].casefold())]
 
 
 def _split(s):
@@ -396,7 +395,7 @@ def _name_ok(name):
         return 'A name can\'t have any of these: \\ / : * ? " < > |'
     if name[-1] in ". ":
         return "A name can't end with a dot or a space."
-    if name.partition(".")[0].rstrip().lower() in RESERVED:
+    if os.path.isreserved(name):
         return "Windows keeps that name for itself."
     return ""
 
@@ -516,7 +515,11 @@ def put(paths, folder, move, taken="both"):
         if _JOB["running"]:
             return "Lanes is still copying. Wait until that's done."
         _JOB.update(running=True, what="Moving" if move else "Copying", done=0, total=0, files=0, name="", stop=False, error="", said="", id=_JOB["id"] + 1)
-    threading.Thread(target=_work, args=(todo, folder, bool(move), taken), daemon=True, name="files").start()
+    try:
+        threading.Thread(target=_work, args=(todo, folder, bool(move), taken), daemon=True, name="files").start()
+    except (RuntimeError, OSError):
+        _JOB["running"] = False
+        return "The file job couldn't start. Try again."
     return ""
 
 

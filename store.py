@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY, start REAL, end REA
 CREATE INDEX IF NOT EXISTS sessions_game ON sessions (game, profile);
 """
 _ready = False
+_init_lock = threading.Lock()
 
 
 from contextlib import contextmanager, closing
@@ -89,13 +90,14 @@ def _db():
             yield _mine.con
         return
     DB.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(DB, timeout=15)
-    if not _ready:
-        con.execute("PRAGMA journal_mode=WAL")
-        con.executescript(SCHEMA)
-        _ready = True
-        _import_old_files(con)
-    with closing(con), con:
+    with closing(sqlite3.connect(DB, timeout=15)) as con, con:
+        if not _ready:
+            with _init_lock:
+                if not _ready:
+                    con.execute("PRAGMA journal_mode=WAL")
+                    con.executescript(SCHEMA)
+                    _import_old_files(con)
+                    _ready = True
         yield con
 
 
@@ -164,7 +166,9 @@ def _import_old_files(con):
                 rec = json.loads(line)
             except ValueError:
                 continue  # a half-written line from a crash
-            fps = rec.get("fps") or {}
+            if not isinstance(rec, dict):
+                continue
+            fps = rec.get("fps") if isinstance(rec.get("fps"), dict) else {}
             con.execute("INSERT INTO sessions (start, end, profile, game, data) VALUES (?,?,?,?,?)",
                         (rec.get("start"), rec.get("end"), rec.get("profile"), fps.get("game") or rec.get("game"),
                          json.dumps(rec)))
@@ -177,7 +181,9 @@ def checkpoint():
         con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
-KEEP_ON_RESTORE = ("rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo","tidy","tidy_seen","tidy_log","cli")  # which folder's DLL Lanes loads is never taken from a backup file
+KEEP_ON_RESTORE = ("rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo",
+                   "slot_restore","desktop_mouse_restore","res_on","mon_before","mon_ramp_before","mon_look_on","mode_look_prev","mon_layer",
+                   "tidy","tidy_seen","tidy_log","cli")  # which folder's DLL Lanes loads is never taken from a backup file
 
 
 def backup(dest):

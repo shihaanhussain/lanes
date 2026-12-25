@@ -258,8 +258,15 @@ def _run(scan):
     n = min(8, max(2, (os.cpu_count() or 4) // 2))  # leaves cores for whatever else is open
     bigs, typess = [[] for _ in range(n)], [{} for _ in range(n)]
     ts = [threading.Thread(target=_feed, args=(q, scan, bigs[i], typess[i]), daemon=True) for i in range(n)]
-    for t in ts:
-        t.start()
+    for i, t in enumerate(ts):
+        try:
+            t.start()
+        except (RuntimeError, OSError):
+            if not i:
+                scan.update(running=False, done=True, error="The scan couldn't start. Try again.")
+                return
+            ts = ts[:i]  # finish with the workers already running
+            break
     q.join()  # every folder listed (or skipped after a cancel)
     for _ in ts:
         q.put(None)
@@ -291,7 +298,10 @@ def start(root):
                 "current": root, "error": None, "tree": None, "elapsed": 0, "cancelled": False,
                 "_big": [], "_types": {}, "_cancel": threading.Event(), "_t0": time.monotonic()}
         _SCANS[root] = scan
-    threading.Thread(target=_run, args=(scan,), daemon=True).start()
+    try:
+        threading.Thread(target=_run, args=(scan,), daemon=True).start()
+    except (RuntimeError, OSError):
+        scan.update(running=False, done=True, error="The scan couldn't start. Try again.")
     return status(root)
 
 

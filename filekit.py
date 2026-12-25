@@ -37,7 +37,11 @@ def _start(what, work):
         except Exception:
             error = "One of those files is damaged, or not a kind Lanes can read."
         filer._JOB.update(said=said, error=error, running=False)
-    threading.Thread(target=go, daemon=True, name="files").start()
+    try:
+        threading.Thread(target=go, daemon=True, name="files").start()
+    except (RuntimeError, OSError):
+        filer._JOB["running"] = False
+        return "The file job couldn't start. Try again."
     return ""
 
 
@@ -67,6 +71,16 @@ def _clear(part):
 
 def _part(folder, end=""):
     return os.path.join(folder, f".lanes-part {os.getpid()}-{time.monotonic_ns()}{end}")
+
+
+def _reserve(folder, end=""):
+    path = _part(folder, end)
+    if end:
+        with open(filer._long(path), "xb"):
+            pass
+    else:
+        os.mkdir(filer._long(path))
+    return path
 
 
 def _checked(paths):
@@ -148,16 +162,22 @@ def zip_up(paths):
         return why
 
     def work():
-        part, links, seen = _part(folder, ".zip"), 0, set()
+        part, links, seen = None, 0, set()
         try:
             plan = []
             for p in paths:
                 dirs, files, n = filer._tree(p)
                 links += n
-                top = filer.free_name(folder, os.path.basename(p), os.path.isdir(p)) if tobin.norm(os.path.basename(p)) in seen else os.path.basename(p)
-                seen.add(tobin.norm(os.path.basename(p)))
+                top = os.path.basename(p)
+                stem, ext = (top, "") if os.path.isdir(p) else os.path.splitext(top)
+                n = 1
+                while os.path.normcase(top) in seen:
+                    n += 1
+                    top = f"{stem} ({n}){ext}"
+                seen.add(os.path.normcase(top))
                 plan += [(d, top + d[len(p):], -1) for d in dirs] + [(f, top + f[len(p):], s) for f, s in files]
             filer._JOB["total"] = sum(max(0, s) for *_, s in plan)
+            part = _reserve(folder, ".zip")
             with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True, compresslevel=6, strict_timestamps=False) as z:
                 for p, name, size in plan:
                     _go_on()
@@ -175,7 +195,8 @@ def zip_up(paths):
             to = _place(part, folder, (os.path.basename(paths[0]) if os.path.isdir(paths[0]) else Path(paths[0]).stem if len(paths) == 1 else os.path.basename(folder.rstrip("\\")) or "Files") + ".zip")
             return f"{os.path.basename(to)} is ready." + (f" {links} link{'s' * (links != 1)} left out." if links else "")
         finally:
-            _clear(part)
+            if part:
+                _clear(part)
     return _start("Zipping", work)
 
 
@@ -207,7 +228,7 @@ def unzip(path):
         return why
 
     def work():
-        part, left = _part(folder), 0
+        part, left = _reserve(folder), 0
         try:
             with _open_zip(path) as z:
                 rows = z.infolist()
@@ -223,7 +244,6 @@ def unzip(path):
                         mark = f.read(4000)
                 except OSError:
                     mark = b""
-                os.mkdir(filer._long(part))
                 for i in rows:
                     _go_on()
                     bits = [b for b in re.split(r"[\\/]", i.filename) if b]
@@ -276,13 +296,14 @@ def join(paths):
 
     def work():
         import pypdf
-        part, mids, out = _part(folder, ".pdf"), [], pypdf.PdfWriter()
+        out = pypdf.PdfWriter()
+        part, mids = _reserve(folder, ".pdf"), []
         try:
             for p in paths:
                 _go_on()
                 filer._JOB["name"] = os.path.basename(p)
                 if convert.kind_of(p) == "image":
-                    mids.append(_part(folder, ".pdf"))
+                    mids.append(_reserve(folder, ".pdf"))
                     convert._picture(Path(p), Path(mids[-1]), "PDF", "high")
                     out.append(mids[-1])
                 else:
@@ -331,10 +352,9 @@ def take(path, pages, each=False):
         return why
 
     def work():
-        part = _part(folder, "" if each else ".pdf")
+        part = _reserve(folder, "" if each else ".pdf")
         try:
             if each:
-                os.mkdir(part)
                 wide = max(2, len(str(len(r.pages))))
                 for n in dict.fromkeys(want):
                     _go_on()
@@ -425,6 +445,8 @@ def same(a, b):
                     return ""
                 if block != g.read(1 << 20):
                     return "They are different, though the size is the same."
+            if g.read(1):
+                return "They are different: one is bigger."
         return "They are exactly the same."
     except ValueError as e:
         return str(e)

@@ -11,7 +11,7 @@ const ControlsV2 = (() => {
   };
 
   let driverBase = null;
-  let lastOnboard = null;
+  let writingSlot = false;
 
   // --- 1.41 Hardware controls -----------------------------------------------
   async function loadHardware() {
@@ -164,6 +164,7 @@ const ControlsV2 = (() => {
         if (b.remappable) {
           const sel = document.createElement("select");
           sel.className = "field";
+          sel.setAttribute("aria-label", b.label);
           for (const [cid, name] of [[b.cid, b.label + " (default)"], [0x0052, "Middle Click"], [0x0053, "Back"], [0x0056, "Forward"], [0x00D7, "DPI Switch"], [0x00FD, "DPI Cycle"]]) {
             const opt = document.createElement("option");
             opt.value = String(cid); opt.textContent = name;
@@ -189,9 +190,11 @@ const ControlsV2 = (() => {
   }
 
   async function writeOnboardSlot(restore = false) {
+    if (writingSlot) return;
+    writingSlot = true;
     try {
       const info = await call("onboard_profiles");
-      lastOnboard = info && info.profile ? info.profile : lastOnboard;
+      const lastOnboard = info?.profile;
       if (!lastOnboard) throw new Error("Read onboard profiles first.");
       if (restore) {
         const r = await call("mouse_restore_slot", lastOnboard);
@@ -205,7 +208,7 @@ const ControlsV2 = (() => {
       msg("backup-result", `Wrote slot ${r.slot} (${dpi} DPI, ${hz} Hz). Backup saved: ${r.backup}`);
     } catch (e) {
       msg("backup-result", errText(e));
-    }
+    } finally { writingSlot = false; }
   }
 
   async function refreshMacros() {
@@ -369,12 +372,15 @@ const ControlsV2 = (() => {
   }
 
   // --- 1.45 Native Windows tray controls & orphan service cleanup -----------
+  let trayRevision = 0;
   async function loadNativeTray() {
+    const mine = ++trayRevision;
     try {
       const st = await call("native_tray_state");
+      if (mine !== trayRevision) return;
       const pm = st.power_mode || {};
       const pmSel = byId("q-power-mode");
-      if (pmSel && pm.current) { pmSel.value = pm.current; pmSel.disabled = !pm.supported; }
+      if (pmSel) { if (pm.current) pmSel.value = pm.current; pmSel.disabled = !pm.supported; }
       const pmApply = byId("q-power-apply"); if (pmApply) pmApply.disabled = !pm.supported;
       const pmUndo = byId("q-power-undo"); if (pmUndo) pmUndo.hidden = !pm.undo;
 
@@ -411,7 +417,7 @@ const ControlsV2 = (() => {
       }
       msg("q-native-status", `Power: ${pm.current || "—"} · Theme: ${th.current || "—"} · Display: ${rr.current || "—"} Hz`);
     } catch (e) {
-      msg("q-native-status", errText(e));
+      if (mine === trayRevision) msg("q-native-status", errText(e));
     }
   }
 
@@ -591,9 +597,6 @@ const ControlsV2 = (() => {
     on("ai-provider-check", loadAIProviders);
     on("ai-vram-refresh", loadAIVRAM);
     on("ai-rec-run", recommendGGUF);
-
-    const qBtn = byId("quick-button");
-    if (qBtn) qBtn.addEventListener("click", () => setTimeout(loadNativeTray, 150));
   }
 
   document.addEventListener("DOMContentLoaded", wire);

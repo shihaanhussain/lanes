@@ -34,12 +34,9 @@ function openReport(id, name) {
     <div class="muted small">Lanes only looks: the app isn't started and its code isn't read. Licence and updates come from winget, which asks Microsoft's catalogue about this app.</div>
     <div class="acts"><button class="btn" data-x>Close</button></div></div>`;
   let timer, last = "";
-  const close = () => { clearTimeout(timer); timer = -1; bg.remove(); document.removeEventListener("keydown", key); };
-  const key = e => { if (e.key === "Escape") close(); };
-  document.addEventListener("keydown", key);
+  const close = () => { clearTimeout(timer); timer = -1; unmount(); };
   bg.addEventListener("click", e => { if (e.target === bg || e.target.closest("[data-x]")) close(); });
-  document.body.append(bg);
-  $("[data-x]", bg).focus();
+  const unmount = mountModal(bg, close);
   const tick = async () => {
     const r = await call("app_report", id);
     if (timer === -1) return;

@@ -207,10 +207,10 @@ def words(src, ext, box, tell=lambda pct: None):
     """All the words of a document. Pages that are only pictures are read by Windows' text recognition."""
     if ext != "pdf":
         if ext in finder.PLAIN:
-            t = finder._plain(src)
+            t = finder._plain(src, None)
             return _lines(t) if ext == "html" else t
         if ext == "htm":
-            return _lines(finder._plain(src))
+            return _lines(finder._plain(src, None))
         if ext in oldoffice.EXTS:
             return oldoffice.read(src, 5_000_000).replace("\r\n", "\n")
         if ext == "rtf":
@@ -391,9 +391,9 @@ def convert(src, part, kind, to, quality, box, tell):
         with tempfile.TemporaryDirectory(prefix="lanes-doc-", ignore_cleanup_errors=True) as tmp:
             page = Path(tmp, "page.html")
             if ext in ("html", "htm"):  # a copy that may not run scripts, and still finds its pictures
-                page.write_text(f"<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"script-src 'none'; object-src 'none'; frame-src 'none'\"><base href=\"{html.escape(src.parent.as_uri())}/\">" + finder._plain(src), encoding="utf-8")
+                page.write_text(f"<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"script-src 'none'; object-src 'none'; frame-src 'none'\"><base href=\"{html.escape(src.parent.as_uri())}/\">" + finder._plain(src, None), encoding="utf-8")
             else:
-                page.write_text(f"<!doctype html><meta charset=utf-8><title>{html.escape(src.stem)}</title><style>@page{{margin:20mm}}pre{{font:11pt/1.5 'Segoe UI',sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}}</style><pre>{html.escape(finder._plain(src))}</pre>", encoding="utf-8")
+                page.write_text(f"<!doctype html><meta charset=utf-8><title>{html.escape(src.stem)}</title><style>@page{{margin:20mm}}pre{{font:11pt/1.5 'Segoe UI',sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}}</style><pre>{html.escape(finder._plain(src, None))}</pre>", encoding="utf-8")
             _by_edge(page, part, box)
     elif h[APPS[kind]]:
         code = "PDF" if kind == "sheet" and to == "PDF" else {"doc": WORD, "sheet": EXCEL, "slides": POINT}[kind][to]

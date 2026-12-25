@@ -90,6 +90,7 @@ function dockDraw() {
   dock.style.setProperty("--n", rows.length + 1);
   setVal(dock, rows.map(t => `<button data-tool="${esc(t[0])}" aria-label="${esc(t[0])}">${icon(t[1])}<span>${esc(t[4] || t[0])}</span></button>`).join("") + `<button data-all aria-label="All tools" aria-expanded="false">${icon("plus")}<span>All tools</span></button>`);
   $$(".pin", tools).forEach(b => { const on = mine.includes(b.dataset.pin); b.setAttribute("aria-pressed", on); b.textContent = on ? "In dock" : "Add"; b.setAttribute("aria-label", on ? `Take ${b.dataset.pin} out of the dock` : `Put ${b.dataset.pin} in the dock`); });
+  $("[data-all]", dock).setAttribute("aria-expanded", frame.classList.contains("tools-on"));
   dockMark();
 }
 function dockMark() {  // the tool you're in; a section's own tool wins over its page's
@@ -105,10 +106,12 @@ function runTool(name) {
   shellGo(t[2]); if (t[3]) openSection(t[3]);
 }
 function toolsOpen(on = !frame.classList.contains("tools-on"), choose = false) {
+  const was = frame.classList.contains("tools-on");
   if (on) Look.open(false);
   frame.classList.toggle("tools-on", on); frame.classList.toggle("choosing", on && choose); tools.inert = !on; $("#sheet").inert = on;
   $("[data-all]", dock)?.setAttribute("aria-expanded", on);
   $("#tools-pins").textContent = on && choose ? "Done" : "Choose the dock's tools"; dockMark(); Look.play();
+  if (was && !on) (Look.L.dock ? $("[data-all]", dock) : $("#tools-open"))?.focus({ preventScroll: true });
   if (on) { renderNow(); $("#srch-all").focus({ preventScroll: true, focusVisible: false }); }
 }
 window.toolsOpen = toolsOpen;
@@ -131,7 +134,11 @@ $("#tools-open").onclick = () => toolsOpen();
 $("#logo").onclick = () => runTool("Home");
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape" || $("dialog[open], .modal-bg, .pop")) return;
-  if (frame.classList.contains("tools-on")) toolsOpen(false); else if (frame.classList.contains("look-on")) Look.open(false); else Home.pick(false);
+  if (frame.classList.contains("tools-on")) toolsOpen(false);
+  else if (frame.classList.contains("look-on")) Look.open(false);
+  else if (Home.picking) Home.pick(false);
+  else return;
+  e.preventDefault();
 });
 
 function shellDraw() {

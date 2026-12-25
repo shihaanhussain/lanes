@@ -323,6 +323,8 @@ class Take:
         long = info(self.tool, pic).get("secs", 0)
         heard = [s for s in self.sounds if s.stop(when)]
         if not long:
+            if Path(pic).is_file() and Path(pic).stat().st_size:
+                return self._keep_picture(pic)
             return "Nothing was recorded."
         if self.ask["kind"] == "gif":
             look = "fps=15,scale='min(960,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle"
@@ -339,13 +341,29 @@ class Take:
                 cmd += ["-map", "0:v", "-map", "1:a"]
             cmd += ["-c:v", "copy", *(["-c:a", "aac", "-b:a", "192k"] if heard else []), "-t", f"{long:.3f}", "-movflags", "+faststart"]
         part = self.work / ("done" + self.out.suffix)
-        r = subprocess.run([self.tool, "-v", "error", "-nostdin", "-y", *cmd, str(part)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace", creationflags=NOWIN)
+        try:
+            r = subprocess.run([self.tool, "-v", "error", "-nostdin", "-y", *cmd, str(part)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace", creationflags=NOWIN)
+        except OSError:
+            return self._keep_picture(pic)
         if r.returncode or not part.is_file():
-            kept = self.out.with_suffix(".mkv")  # the picture is worth keeping even when the last step fails
-            shutil.move(pic, kept)
-            return f"The last step didn't work, so Lanes kept the picture without sound: {kept.name}"
-        os.replace(part, self.out)
+            return self._keep_picture(pic)
+        self.out = self._publish(part, self.out)
         return ""
+
+    def _keep_picture(self, pic):
+        kept = self._publish(pic, self.out.with_suffix(".mkv"))
+        return f"Lanes couldn't finish the recording. It kept the raw video file: {kept.name}"
+
+    @staticmethod
+    def _publish(part, dest):
+        for n in range(1, 1000):
+            path = dest if n == 1 else dest.with_stem(f"{dest.stem} ({n})")
+            try:
+                os.rename(part, path)  # Windows refuses to replace an existing file
+                return path
+            except FileExistsError:
+                continue
+        raise OSError("There are too many recordings with this name.")
 
     def clean(self):
         for f in ("picture.mkv", "sound.mka", "mic.mka", "done.mp4", "done.gif"):
@@ -505,8 +523,7 @@ def save_still(t):
     if not data:
         return "", "There is no picture at that moment."
     p = shots.fresh("Still", ".png")
-    p.write_bytes(data)
-    return p.name, ""
+    return Path(shots.save_png(p, data, "Still")).name, ""
 
 
 def scenes(rows, jump=12.0):

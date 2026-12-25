@@ -29,6 +29,7 @@ class SpectrumTest(unittest.TestCase):
             self.assertEqual(sp.brightness(), dict(supported=True, level=4, max_level=9, undo=False))
             self.assertEqual(sp.brightness(7)["level"], 7)
             self.assertTrue(sp.brightness()["undo"])
+            sp.brightness(7)
             self.assertEqual(sp.brightness(undo=True)["level"], 4)
             self.assertEqual(kb["sets"], [7, 4])
             for bad in (10, -1, "5", True):

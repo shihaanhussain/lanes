@@ -43,7 +43,26 @@ def fresh(kind, ext):
     d = folder()
     d.mkdir(parents=True, exist_ok=True)
     base = f"{kind} {time.strftime('%Y-%m-%d %H.%M.%S')}"
-    return next(p for n in range(1, 1000) for p in [d / f"{base}{f' ({n})' if n > 1 else ''}{ext}"] if not p.exists())
+    return next(p for n in range(1, 1000) for p in [d / f"{base}{f' ({n})' if n > 1 else ''}{ext}"] if not os.path.lexists(p))
+
+
+def save_png(path, image, kind="Screenshot"):
+    while True:
+        try:
+            f = open(path, "xb")
+            break
+        except FileExistsError:
+            path = fresh(kind, ".png")
+    try:
+        with f:
+            if isinstance(image, bytes):
+                f.write(image)
+            else:
+                image.save(f, "PNG", compress_level=3)
+    except Exception:
+        Path(path).unlink(missing_ok=True)
+        raise
+    return str(path)
 
 
 def path_of(name):
@@ -124,8 +143,7 @@ def save_marked(name, data):
     try:
         raw = _marked(data)
         p = fresh("Screenshot", ".png")
-        p.write_bytes(raw)
-        return p.name, ""
+        return Path(save_png(p, raw)).name, ""
     except (OSError, ValueError, SyntaxError) as e:
         return "", f"The picture wasn't saved: {e}"
 
@@ -568,9 +586,9 @@ class Picker:
             time.sleep(.25)
             pressed = lambda: not ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8000
             im, parts = long_page(real, h, go=pressed)
-            im.save(self.out, "PNG", compress_level=3)
+            self.out = save_png(self.out, im)
             return self.end({"path": self.out, "w": im.width, "h": im.height, "parts": parts})
-        self.shot.crop((l, t, r, b)).save(self.out, "PNG", compress_level=3)
+        self.out = save_png(self.out, self.shot.crop((l, t, r, b)))
         self.end({"path": self.out, "w": r - l, "h": b - t})
 
     def end(self, answer):
@@ -630,7 +648,7 @@ def worker_main():
     if ask["do"] == "screen":
         l, t, r, b, _ = monitor(*pointer())
         im = grab((l, t, r, b)).convert("RGB")
-        im.save(ask["out"], "PNG", compress_level=3)
+        ask["out"] = save_png(ask["out"], im)
         print(json.dumps({"path": ask["out"], "w": im.width, "h": im.height}), flush=True)
         return
     p = Picker(ask["do"], ask["out"])

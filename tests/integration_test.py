@@ -151,7 +151,7 @@ class Tests(unittest.TestCase):
         with ExitStack() as st:
             def replace(obj,name,**values):
                 return st.enter_context(patch.object(obj,name,**values))
-            for name,value in [("mode_changed",None),("pause",{}),("mouse",None),("resume",None),
+            for name,value in [("mode_changed",None),("pause",{}),("mouse",None),("resume",set()),
                     ("game_mouse",None),("named_pids",set()),("restore_priority",None),("queue_read",[]),
                     ("profiles",{"Gaming":gaming}),("save",None),("load",{}),("auto_games",[])]:
                 replace(lanes,name,return_value=value)

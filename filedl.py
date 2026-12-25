@@ -219,7 +219,7 @@ def run(url, work, say, pace):
     def one(k):
         a = k * piece + got[k]
         with _open(i["url"], (a, k * piece + want[k] - 1), i["same"]) as r, open(part, "r+b", buffering=0) as f:
-            if r.status != 206 or not (r.headers.get("Content-Range") or "").strip().startswith(f"bytes {a}-"):
+            if r.status != 206 or (r.headers.get("Content-Range") or "").strip() not in [f"bytes {a}-{k * piece + want[k] - 1}/{t}" for t in (total, "*")]:
                 raise Changed()
             f.seek(a)
             while got[k] < want[k] and not halt.is_set():

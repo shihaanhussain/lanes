@@ -914,8 +914,7 @@ class App:
     # --- list -----------------------------------------------------------
     def jobs(self):
         state = lanes.load(lanes.STATE, {}) if self.running() else {}
-        queued = [lanes.load(f, None) for f in lanes.QUEUE.glob("*.json")] if lanes.QUEUE.exists() else []
-        return state, state.get("running", []), sorted(filter(None, queued), key=lambda j: j["created"])
+        return state, state.get("running", []), sorted(lanes.queue_read(), key=lambda j: j["created"])
 
     def refresh(self):
         state, running, queued = self.jobs()

@@ -39,7 +39,7 @@ const Top = (() => {  // the space beside the clock: what's playing on the left,
   });
   img.onerror = () => { img.hidden = true; };
   $("#top-r").addEventListener("click", e => { const b = e.target.closest("[data-top]"); if (b) runTool(b.dataset.top); });
-  addEventListener("focus", read); document.addEventListener("visibilitychange", read); addEventListener("pywebviewready", read);
+  addEventListener("focus", read); document.addEventListener("visibilitychange", read);
   return { place, numbers, read };
 })();
 const Home = (() => {
@@ -77,6 +77,7 @@ const Home = (() => {
   function draw() {
     const modes = list(), n = modes.length, at = modes.findIndex(m => m.name === cur), m0 = modes[at];
     if (!m0) return;
+    const onCard = stage.contains(document.activeElement);
     modes.forEach((m, i) => {
       const t = stage.children[i]; let d = ((i - at) % n + n) % n; if (d > n / 2) d -= n;
       const a = Math.abs(d), inner = a * 600 - 269, outer = Math.min(a * 600 + 269, half), seen = !a || outer - inner > 60;
@@ -88,9 +89,10 @@ const Home = (() => {
       say($("p", t), line(m)); const b = $(".go", t); say(b, word(m)); b.tabIndex = a ? -1 : 0; b.disabled = !a && !!turning;
       const s = alt.lastChild.children[i]; s.classList.toggle("s", !a); s.classList.toggle("o", isOn(m)); s.setAttribute("aria-current", !a);
     });
+    if (onCard && !$(".ht.c .go", stage).matches(":focus")) $(".ht.c .go", stage).focus({ preventScroll: true });
     say($("h2", alt), m0.name); say($("p", alt), line(m0)); say($(".go", alt), word(m0)); $(".go", alt).disabled = !!turning; alt.classList.toggle("on", isOn(m0));
     if (draw.seen !== cur + app.className) { draw.seen = cur + app.className;
-      const centre = how => { const s = $(".s", alt), box = alt.lastChild; if (s && s.offsetParent) box.scrollTo({ left: s.offsetLeft - box.clientWidth / 2 + s.offsetWidth / 2, top: s.offsetTop - box.clientHeight / 2 + s.offsetHeight / 2, behavior: how }); more(); };
+      const centre = how => { const s = $(".s", alt), box = alt.lastChild; if (s && s.offsetParent) box.scrollTo({ left: s.offsetLeft - box.clientWidth / 2 + s.offsetWidth / 2, top: s.offsetTop - box.clientHeight / 2 + s.offsetHeight / 2, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : how }); more(); };
       centre(draw.ready ? "smooth" : "instant"); draw.ready = true; clearTimeout(draw.t); draw.t = setTimeout(centre, 420, "smooth"); }  // once more when the sizes have settled
   }
   function layout() {
@@ -105,7 +107,7 @@ const Home = (() => {
   function pick(on) {  // the big card, one mode at a time, opened from the row and closed once a mode is on
     if (picking === on) return;
     picking = on; window.Look.apply();
-    if (on) $(".ht.c .go", stage)?.focus({ preventScroll: true, focusVisible: false });
+    (on ? $(".ht.c .go", stage) : $(".more", alt))?.focus({ preventScroll: true, focusVisible: false });
   }
   const more = () => { const b = alt.lastChild; if (!b) return; b.classList.toggle("more-l", b.scrollLeft > 4); b.classList.toggle("more-r", b.scrollLeft + b.clientWidth < b.scrollWidth - 4); };
   const go = d => { const m = list(), n = m.length; if (n) { cur = m[((m.findIndex(x => x.name === cur) + d) % n + n) % n].name; draw(); window.Look.play(); } };
@@ -125,17 +127,18 @@ const Home = (() => {
     + [["sound", "Sound"], ["vib", "Vibrance"]].map(([id, n]) => `<div class="hs"><span><button id="${id === "sound" ? "dash-audio" : "h-vib-open"}" ${id === "sound" ? 'aria-haspopup="dialog" aria-controls="quick"' : ""}>${n}</button><small></small></span><input type="range" id="h-${id}" min="${id === "vib" ? 50 : 0}" max="100" aria-label="${n}" disabled></div>`).join("");
   const put = (id, v, text) => { const e = $("#h-" + id), min = +e.min; e.value = v; e.style.setProperty("--v", (e.value - min) / (100 - min)); say(e.parentNode.querySelector("small"), text); };
   const vibText = v => v <= 50 ? "Normal" : `${v}%`;
-  let busyUntil = 0;
+  let busyUntil = 0, controlsRevision = 0;
   async function readControls() {
     if (document.hidden || tab !== "overview" || performance.now() < busyUntil) return;
+    const mine = ++controlsRevision;
     let c; try { c = await api.home_controls(); } catch { c = {}; }
-    if (performance.now() < busyUntil) return;
+    if (mine !== controlsRevision || performance.now() < busyUntil) return;
     const d = $("#h-dnd"); d.disabled = !c.dnd?.supported; d.classList.toggle("y", !!c.dnd?.enabled); d.setAttribute("aria-pressed", !!c.dnd?.enabled); say($("small", d), !c.dnd?.supported ? "Not available" : c.dnd.enabled ? "On" : "Off");
     $("#h-sound").disabled = c.volume == null; put("sound", c.volume ?? 0, c.volume == null ? "No sound device" : c.mute ? "Muted" : `${c.volume}%`);
     const v = c.vib; $("#h-vib").disabled = v == null; $("#h-vib").parentNode.hidden = c.vib === null; ctl.classList.toggle("one", c.vib === null); put("vib", v ?? 50, v == null ? "" : vibText(v));
   }
   const send = (id, fn) => { const e = $("#h-" + id); let t = 0;
-    e.addEventListener("input", () => { busyUntil = performance.now() + 2500; put(id, +e.value, id === "vib" ? vibText(+e.value) : `${e.value}%`); clearTimeout(t); t = setTimeout(async () => { try { await call(fn, +e.value); } catch { busyUntil = 0; readControls(); } }, 180); }); };
+    e.addEventListener("input", () => { ++controlsRevision; busyUntil = performance.now() + 2500; put(id, +e.value, id === "vib" ? vibText(+e.value) : `${e.value}%`); clearTimeout(t); t = setTimeout(async () => { try { await call(fn, +e.value); } catch { busyUntil = 0; readControls(); } }, 180); }); };
   send("sound", "home_volume"); send("vib", "home_vibrance");
   $("#h-vib-open").onclick = () => shellGo("vibrance");
   $("#h-dnd").onclick = e => busy(e.currentTarget, async () => { const on = e.currentTarget?.getAttribute("aria-pressed") !== "true"; try { await call("native_dnd", on); } catch { /* said */ } busyUntil = 0; readControls(); });
@@ -194,7 +197,7 @@ const Home = (() => {
   }
   const ledges = () => [...(app.classList.contains("row") ? alt.lastChild.children : app.classList.contains("names") ? [] : $$(".ht.c", stage)), ...(app.classList.contains("no-ctl") ? [] : ctl.children)];
   addEventListener("focus", readControls); setInterval(readControls, 10000);
-  addEventListener("pywebviewready", async () => { readControls(); try { uses = await api.mode_uses(); render(); } catch { /* the usual order */ } });
+  addEventListener("pywebviewready", async () => { try { uses = await api.mode_uses(); render(); } catch { /* the usual order */ } });
   return { render, layout, paint, ledges, readControls, go, turn, pick, get picking() { return picking; }, set picking(v) { picking = v; }, get current() { return cur; } };
 })();
 window.Home = Home;

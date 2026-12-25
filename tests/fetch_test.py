@@ -121,6 +121,7 @@ check("three run at once, the fourth waits", [job(B + n)["state"] for n in ("slo
 for n in ("slow4", "slow1", "slow2", "slow3"):
     fetch.cancel(job(B + n)["id"])
 check("each is cancelled on its own", wait(idle) and wait(lambda: not fetch._RUN["procs"]))
+wait(lambda: not fetch._RUN["manager"])  # a round that is already going has asked about games
 fetch.busy[0] = lambda: True
 fetch.add(B + "held", "best"); time.sleep(0.6)
 check("a new download waits for the game to end", fetch.state()["held"] and job(B + "held")["state"] == "waiting")

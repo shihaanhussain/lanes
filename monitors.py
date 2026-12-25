@@ -638,12 +638,15 @@ def _layer_apply(m, p):
     if is_neutral(p):  # back to plain: the curve the screen had before Lanes
         if m.id not in before and m.id not in layers:
             return 1.0  # Lanes never touched this screen's colours: nothing to undo, a calibration stays
+        old = before.get(m.id)
+        if not m.ramp_set(old if isinstance(old, list) and len(old) == 768 else IDENTITY):
+            return None
         layers.pop(m.id, None)
         store.put("mon_layer", layers)
         _STRENGTH.pop(m.id, None)
-        old = before.pop(m.id, None)
+        before.pop(m.id, None)
         store.put("mon_ramp_before", before)
-        return 1.0 if m.ramp_set(old if isinstance(old, list) and len(old) == 768 else IDENTITY) else None
+        return 1.0
     if m.id not in before:
         cur = m.ramp_get()
         if cur is None:
@@ -848,6 +851,8 @@ def restore(mid):
                         left.append(key)
                     if key in CHOICES:
                         time.sleep(0.25)
+                        info = _info(m)
+                        now = {**info["controls"], **info["choices"]}
         if not [k for k in left if k != "picture"]:
             rec.pop(mid, None)
             store.put("mon_before", rec)

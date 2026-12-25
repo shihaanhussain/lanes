@@ -94,20 +94,26 @@ def restore(record):
         except (ValueError,TypeError):
             return False
         ok=True
-        changed=False
+        changed=record.get("refresh",False)
         for key,pair in record.get("changes",{}).items():
             if key not in _KEYS or not isinstance(pair,list) or len(pair)!=2:
                 ok=False
                 continue
             old,target=pair
-            current=read(plan,key)
-            if current is None:
+            try:
+                current=read(plan,key)
+                if current is None:
+                    ok=False
+                elif current==target:
+                    changed=True
+                    ok=write(plan,key,old) and ok
+            except (OSError,ValueError,TypeError):
                 ok=False
-            elif current==target:
-                changed=True
-                ok=write(plan,key,old) and ok
         if changed:
-            ok=refresh(plan) and ok
+            record["refresh"]=True
+            if not refresh(plan):
+                return False
+            record.pop("refresh")
         return ok
 
 def apply(settings,rec,keep):

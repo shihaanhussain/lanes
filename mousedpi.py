@@ -93,6 +93,8 @@ def _hid_paths():
             i += 1
             need = W.DWORD()
             _setup.SetupDiGetDeviceInterfaceDetailW(info, ctypes.byref(d), None, 0, ctypes.byref(need), None)
+            if need.value < 6:
+                continue
             buf = ctypes.create_string_buffer(need.value)
             struct.pack_into("I", buf, 0, 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6)  # cbSize of the detail
             if _setup.SetupDiGetDeviceInterfaceDetailW(info, ctypes.byref(d), buf, need, None, None):
@@ -215,7 +217,9 @@ class Mouse:
         i = self.index(F_XDPI)
         if i:
             cur = self.ch.request(self.dev, i, 5, b"\0")
-            lod = cur[9] if cur else 0
+            if not cur or len(cur) < 10:
+                return False
+            lod = cur[9]
             return self.ch.request(self.dev, i, 6, struct.pack(">BHHB", 0, x, y, lod)) is not None
         i = self.index(F_DPI)
         if i:
@@ -253,9 +257,8 @@ def _mouse(fresh=False):
         if _FOUND[1]:
             _FOUND[1].ch.close()
         ms = mice()
-        for extra in ms[1:]:
-            if extra.ch is not ms[0].ch:
-                extra.ch.close()
+        for channel in {extra.ch for extra in ms[1:] if extra.ch is not ms[0].ch}:
+            channel.close()
         _FOUND[:] = [time.monotonic(), ms[0] if ms else None]
     return _FOUND[1]
 

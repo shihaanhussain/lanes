@@ -522,7 +522,11 @@ def _round():
         for j in new:
             j.update(state="running", error=None, speed=None, eta=None)
             _RUN["threads"][j["id"]] = t = threading.Thread(target=_guard, args=(j,), daemon=True)
-            t.start()
+            try:
+                t.start()
+            except (RuntimeError, OSError):
+                _RUN["threads"].pop(j["id"])
+                j.update(state="failed", error="The download couldn't start. Try again.")
         for i, p in _RUN["procs"].items():
             if _RUN["sent"].get(i) != share:
                 _RUN["sent"][i] = share

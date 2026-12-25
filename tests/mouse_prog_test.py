@@ -91,6 +91,23 @@ class FakeHIDMouse:
 
 
 class MouseProgTest(unittest.TestCase):
+    def test_two_backups(self):
+        m = FakeHIDMouse()
+        with patch.object(mp.hid,"_mouse",return_value=m), patch("time.time",return_value=100):
+            prof = mp.panel.inspect(m)
+            original = m.sectors[1]
+            first = mp.write_onboard_slot(1,prof,hz=500)
+            mp.write_onboard_slot(1,prof,hz=250)
+            self.assertEqual(Path(first["backup"]).read_bytes(),original)
+
+    def test_failed_readback(self):
+        m = FakeHIDMouse()
+        with patch.object(mp.hid,"_mouse",return_value=m), patch.object(mp,"read_slot_sector",side_effect=[m.sectors[1],RuntimeError("no answer")]):
+            with self.assertRaises(RuntimeError):
+                mp.write_onboard_slot(1,mp.panel.inspect(m),hz=500)
+            self.assertEqual(m.live,[1600,1600])
+            self.assertEqual(Path(store.get("onboard_last_backup")["path"]).read_bytes()[:2],b"\x03\x03")
+
     def setUp(self):
         for k in ("onboard_last_backup", "button_remap_undo", "lanes_macros", "rgb_mode_profiles"):
             store.delete(k)

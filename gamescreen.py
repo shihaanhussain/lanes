@@ -153,8 +153,11 @@ def apply(device, m):
 def restore(device):
     """Give a screen its saved resolution back (Windows' own settings)."""
     r = _u().ChangeDisplaySettingsExW(device, None, None, 0, None)
-    store.put("res_on", [d for d in _changed() if d != device])
-    return r == 0
+    # a screen that was unplugged can't answer and has nothing left to undo: it comes back with its saved resolution
+    done = r == 0 or device not in {s["device"] for s in screens()}
+    if done:
+        store.put("res_on", [d for d in _changed() if d != device])
+    return done
 
 
 def restore_all():
@@ -162,8 +165,8 @@ def restore_all():
     done = []
     for d in _changed():
         try:
-            restore(d)
-            done.append(d)
+            if restore(d):
+                done.append(d)
         except OSError:
             pass
     return done

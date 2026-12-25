@@ -3,7 +3,7 @@
 Never fakes system-wide processing when Equalizer APO / Windows APO endpoints are absent.
 All config.txt edits create a verified backup first and support clean 1-click detach/undo.
 """
-import hashlib, os, tempfile, threading, time
+import hashlib, os, tempfile, threading, uuid
 from pathlib import Path
 import lanes, mode_devices, store
 
@@ -94,7 +94,7 @@ def status():
 
 
 def _atomic_write(path, text):
-    data = text.encode("utf-8")
+    data = text if isinstance(text, bytes) else text.encode("utf-8")
     tmp = None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
@@ -118,8 +118,11 @@ def attach_include(kind="playback", enable=True):
         if not cfg_dir or not (cfg_dir / "config.txt").is_file():
             raise ValueError("Equalizer APO is not installed. Install Equalizer APO to enable system-wide DSP.")
         cfg = cfg_dir / "config.txt"
-        before = cfg.read_text(encoding="utf-8", errors="replace")
-        lines = before.splitlines()
+        before = cfg.read_bytes()
+        if b"\0" in before:
+            raise ValueError("This config file uses an unsupported encoding.")
+        directive = directive.encode("ascii")
+        lines = before.splitlines(keepends=True)
         present = any(ln.strip() == directive for ln in lines)
         if enable and present:
             return status()
@@ -128,15 +131,19 @@ def attach_include(kind="playback", enable=True):
         # Back up original config.txt with SHA-256 verification before modifying
         bdir = lanes.HOME / "audio_backups"
         bdir.mkdir(parents=True, exist_ok=True)
-        backup = bdir / f"config-{int(time.time())}.txt"
-        backup.write_bytes(before.encode("utf-8"))
-        if hashlib.sha256(backup.read_bytes()).hexdigest() != hashlib.sha256(before.encode("utf-8")).hexdigest():
+        backup = bdir / f"config-{uuid.uuid4().hex}.txt"
+        with backup.open("xb") as f:
+            f.write(before)
+        if hashlib.sha256(backup.read_bytes()).digest() != hashlib.sha256(before).digest():
             raise RuntimeError("Backup verification failed; config.txt left unchanged.")
         if enable:
-            new_lines = lines + [directive]
+            nl = b"\r\n" if b"\r\n" in before else b"\n"
+            if before and not before.endswith((b"\r", b"\n")):
+                lines.append(nl)
+            new_lines = lines + [directive + nl]
         else:
             new_lines = [ln for ln in lines if ln.strip() != directive]
-        _atomic_write(cfg, "\n".join(new_lines) + "\n")
+        _atomic_write(cfg, b"".join(new_lines))
         store.put("apo_config_backup", str(backup))
         return status()
 

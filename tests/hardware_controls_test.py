@@ -6,6 +6,30 @@ import hardware_controls as hc, store
 
 
 class HardwareControlsTest(unittest.TestCase):
+    def test_partial_fan_target(self):
+        nv = Mock()
+        nv.nvmlDeviceGetNumFans.side_effect = lambda d,p: setattr(p._obj,"value",2) or 0
+        nv.nvmlDeviceGetFanSpeed.return_value = 3
+        nv.nvmlDeviceSetDefaultFanSpeed_v2.return_value = 0
+        nv.nvmlDeviceSetFanSpeed_v2.side_effect = [0,3]
+        with patch.object(hc.gpu,"_init",return_value=(nv,1)):
+            with self.assertRaises(RuntimeError):
+                hc.desktop_gpu_fan(60)
+            self.assertIn(0,[c.args[1].value for c in nv.nvmlDeviceSetDefaultFanSpeed_v2.call_args_list])
+            self.assertFalse(store.get("nv_fan_override"))
+
+    def test_partial_fan_restore(self):
+        nv = Mock()
+        nv.nvmlDeviceGetNumFans.side_effect = lambda d,p: setattr(p._obj,"value",2) or 0
+        nv.nvmlDeviceGetFanSpeed.return_value = 3
+        nv.nvmlDeviceSetDefaultFanSpeed_v2.side_effect = [3,0]
+        store.put("nv_fan_override",dict(fans=2,target=60))
+        with patch.object(hc.gpu,"_init",return_value=(nv,1)):
+            with self.assertRaises(RuntimeError):
+                hc.desktop_gpu_fan(undo=True)
+            self.assertEqual(nv.nvmlDeviceSetDefaultFanSpeed_v2.call_count,2)
+            self.assertTrue(store.get("nv_fan_override"))
+
     def setUp(self):
         for k in ("charge_mode_undo", "gpu_switch_undo", "kbd_light_undo",
                   "legion_fan_undo", "legion_mode_undo", "nv_fan_override", "spectrum_undo",

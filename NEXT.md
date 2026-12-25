@@ -2,6 +2,14 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.64.2
+
+- Faults only. `tests/faults_test.py` holds the tests for the ones that had no suite of their own.
+- Undo: choosing the same value twice must not replace the first saved value. A restore that fails stays on record and doesn't stop the others.
+- The page: a late answer never replaces a newer one. Reads and timers stop while the window is hidden and start again when it's back.
+- Known: a game that starts in the same instant a waiting download is picked lets that one start; it is paused or slowed about 1.5 s later.
+- Not tried on real hardware: graphics card fans, several screens and calibration, profiles kept in the mouse, keyboard brightness, a real restore through the admin helper, recording with ffmpeg.
+
 # Lanes 1.64.1
 
 - `store.one()`: every read and write inside shares one connection. Use it around anything that reads many settings. `state()` went from 18 to 1.7 ms, `now()` from 40 to 9 ms. The page asks every 10 s while hidden.
