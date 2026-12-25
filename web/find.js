@@ -227,6 +227,7 @@ async function dlRequest(method, u) {
   }
 }
 async function dlLook() {
+  if (/^magnet:\?/i.test($("#dl-url").value.trim())) { const link = $("#dl-url").value.trim(); $("#dl-url").value = ""; goTab("torrents"); await loadTorrents(); return trAdd(link); }
   const u = $("#dl-url").value.trim(), all = [...new Set(u.split(/[\s,]+(?=https?:\/\/)|\s+/i).filter(x => /^https?:\/\//i.test(x)).flatMap(dlSeries))], many = all.slice(0, DL_MAX);
   if (!u || DL.busy) return;
   if (many.length > 1) {

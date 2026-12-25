@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, weather, shots, recorder, apphub, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink, filekit, filer, papers, convert, nextup
+import lanes, store, weather, shots, recorder, apphub, torrents, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink, filekit, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.65.0"
+VERSION = "1.66.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -452,6 +452,7 @@ class Api(controls.Controls):
         if store.get("browser_link"):
             threading.Thread(target=browser_switch, daemon=True, name="browser button").start()
         fetch.start()
+        torrents.start()
         temps.start()  # a temperature reading every minute while Lanes runs, for the PC tab's history
         if store.get("mouse_dpi") and not store.get("desktop_mouse_restore"):
             # Finish the baseline write before an activity can capture it.
@@ -1067,6 +1068,59 @@ class Api(controls.Controls):
         import webview
         r = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=("List of apps (*.json)", "All files (*.*)"))
         return apphub.read_list(r[0]) if r else None
+
+    # -- torrents -------------------------------------------------------------------------
+    def torrents_state(self):
+        game = fetch.prefs()["game"]
+        return {"ready": torrents.ready(), "items": torrents.list(), "limits": torrents.limits(), "game": game, "held": game == "pause" and bool(in_game())}
+
+    def torrents_get(self):
+        return torrents.get()
+
+    def torrents_agree(self):
+        torrents.agree()
+
+    def torrents_add(self, source):
+        return torrents.add(source, fetch.folder())
+
+    def torrents_pick(self):
+        import webview
+        r = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=("Torrent files (*.torrent)",))
+        return r[0] if r else None
+
+    def torrents_files(self, i):
+        return torrents.files(i)
+
+    def torrents_room(self, folder):
+        return torrents.room(folder)
+
+    def torrents_choose(self, i, files, folder):
+        return torrents.choose(i, files, folder)
+
+    def torrents_pause(self, i):
+        return torrents.pause(i)
+
+    def torrents_resume(self, i):
+        return torrents.resume(i)
+
+    def torrents_finish(self, i):
+        return torrents.finish(i)
+
+    def torrents_remove(self, i, with_files):
+        return torrents.remove(i, with_files is True)
+
+    def torrents_show(self, i):
+        path = torrents.where(i)
+        if not path:
+            return "Those files aren't there any more."
+        subprocess.Popen(f'explorer.exe /select,"{path}"')
+        return ""
+
+    def torrents_limit(self, name, value):
+        return torrents.set_limits(**{str(name): value})
+
+    def torrents_game(self, value):
+        return fetch.set_prefs(fetch.prefs()["limit"], value)
 
     # -- screenshots and recording --------------------------------------------------------
     def shots_state(self):
@@ -2597,6 +2651,7 @@ def quit_all():
         attempt("files", filer.stop)
         attempt("convert", convert.stop)
         attempt("apps", apphub.stop)
+        attempt("torrents", torrents.stop)
         attempt("recording", recorder.stop)
         attempt("stills", recorder.stop_scenes)
         attempt("commands", COMMANDS.stop)
@@ -3043,6 +3098,8 @@ def selftest():
             check("Files shows folders side by side", js("!!document.querySelector('#fx-cols .fx-col') && document.querySelectorAll('#fx-places .fx-r').length>3"))
             js("showTab('apps')")
             check("Apps lists what's installed", until(lambda: js("!!document.querySelector('#ap-list [data-app], #ap-list .ap-say') && !AP.loading"), 45) and js("document.querySelectorAll('#ap-side button').length===10"), js("document.querySelector('#ap-list').textContent.length"))
+            js("showTab('torrents')")
+            check("Torrents says what to know first", until(lambda: js("!!TR.s && !document.getElementById('tr-work').hidden && document.querySelectorAll('.tr-first li').length===3 && !!document.querySelector('#tr-work [data-do=start]')"), 10))
             js("showTab('convert')")
             time.sleep(.5)
             check("Convert is ready for files", js("!!CV.s && !!document.getElementById('cv-drop').onclick && typeof filesDropped==='function'"))

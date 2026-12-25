@@ -127,6 +127,24 @@ def build_exe(bundle, version):
     return target
 
 
+def torrent_engine(dest):
+    """libtorrent and the small Python 3.13 it needs, from their makers, checked against the hashes in torrents.py."""
+    sys.path.insert(0, str(SRC))
+    import torrents
+    kept = Path(tempfile.gettempdir()) / "lanes-torrent-engine"
+    kept.mkdir(exist_ok=True)
+    blobs = []
+    for url, digest, _ in torrents.PARTS:
+        f = kept / digest
+        if not f.is_file() or hashlib.sha256(f.read_bytes()).hexdigest() != digest:
+            f.write_bytes(torrents.dltools._get(url, 40 << 20))
+        blobs.append(f.read_bytes())
+    torrents.unpack(blobs, dest)
+    shutil.copy2(HERE / "libtorrent-license.txt", dest)
+    if not torrents.runs(str(dest / "python.exe")):
+        raise RuntimeError("The torrent engine did not start.")
+
+
 def build(out):
     version = rt.read_version(SRC / "lanes_app.pyw")
     name = f"Lanes-{version}-win64"
@@ -134,6 +152,7 @@ def build(out):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / name
         copy_python(root / "py")
+        torrent_engine(root / "py" / "torrents")
         rt.copy_app(SRC, root / "app")
         build_cli(root / "app" / "tools" / "lanes.exe", version)
         (root / "app" / "build").mkdir()

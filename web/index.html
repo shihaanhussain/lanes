@@ -54,6 +54,7 @@
   <symbol id="palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C21.97 6.01 17.46 2 12 2z"/></symbol>
   <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
   <symbol id="apps" viewBox="0 0 24 24"><rect x="4" y="4" width="6.500" height="6.500" rx="1.800"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.800"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.800"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.800"/></symbol>
+  <symbol id="magnet" viewBox="0 0 24 24"><path d="M5.500 4v8.500a6.500 6.500 0 0 0 13 0V4h-4v8.500a2.500 2.500 0 0 1-5 0V4zM5.500 8h4M14.500 8h4"/></symbol>
   <symbol id="layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol>
   <symbol id="ext" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
   <symbol id="swap" viewBox="0 0 24 24"><path d="M4 9h15M15 4.5 19.5 9 15 13.5M20 15.5H5M9 11.5 4.5 15.5 9 20"/></symbol>
@@ -104,6 +105,7 @@
       <button data-v="downloads"><svg class="i"><use href="#download"/></svg>Downloads</button>
       <button data-v="files"><svg class="i"><use href="#folder"/></svg>Files</button>
       <button data-v="apps"><svg class="i"><use href="#apps"/></svg>Apps</button>
+      <button data-v="torrents"><svg class="i"><use href="#magnet"/></svg>Torrents</button>
       <button data-v="convert"><svg class="i"><use href="#swap"/></svg>Convert</button>
       <button data-v="shots"><svg class="i"><use href="#crop"/></svg>Screenshots</button>
       <button data-v="record"><svg class="i"><use href="#rec"/></svg>Screen recorder</button>
@@ -428,6 +430,13 @@
           <div id="ap-list" role="group" aria-label="Apps"></div></div>
         <aside id="ap-view" aria-label="About this app"></aside></div>
       <div id="ap-work" hidden></div>
+    </div></div>
+    <div class="view" id="v-torrents"><div class="stack">
+      <div id="tr-body" hidden><div id="tr-side" role="group" aria-label="Groups and limits"></div>
+        <div id="tr-mid"><div class="fx-find"><svg class="i"><use href="#magnet"/></svg><input id="tr-add" placeholder="Paste a magnet link" spellcheck="false" autocomplete="off" aria-label="Magnet link"><button class="btn sm ghost" id="tr-file">Choose a file</button></div>
+          <div id="tr-list" role="group" aria-label="Torrents"></div></div>
+        <aside id="tr-view" aria-label="About this torrent"></aside></div>
+      <div id="tr-work" hidden></div>
     </div></div>
     <div class="view" id="v-convert"><div class="stack">
       <button class="cv-drop" id="cv-drop"><b>Drop files here</b><span>or choose them: pictures, video, sound and documents. Nothing is uploaded, and your originals stay.</span></button>
@@ -1010,6 +1019,7 @@
 <script src="files.js"></script>
 <script src="convert.js"></script>
 <script src="apps.js"></script>
+<script src="torrents.js"></script>
 <script src="shots.js"></script>
 <script src="browser.js"></script>
 <script src="look.js"></script>
