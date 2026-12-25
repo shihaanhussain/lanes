@@ -1,5 +1,5 @@
 """Quick actions using Windows radios, paired endpoints and the active DC power plan."""
-import asyncio, ctypes, hashlib, threading, os, subprocess, uuid, time
+import ctypes, hashlib, threading, os, subprocess, uuid, time
 import battery, machine, store, tweaks, system_tools
 
 _guard = threading.Lock()
@@ -70,6 +70,7 @@ def token(s):
 
 
 async def radios(kind=None,enable=None):
+    import asyncio
     from winrt.windows.devices.radios import Radio,RadioAccessStatus,RadioKind,RadioState
     data={}
     for r in await Radio.get_radios_async():
@@ -125,6 +126,7 @@ async def paired(remove=None):
 
 
 def _radio_worker(coro):
+    import asyncio
     from winrt.runtime import init_apartment,uninit_apartment,ApartmentType
     init_apartment(ApartmentType.MULTI_THREADED)
     try:
@@ -134,6 +136,7 @@ def _radio_worker(coro):
 
 
 def run(coro):
+    import asyncio
     from winrt.runtime import init_apartment,uninit_apartment
     from winrt.runtime import ApartmentType
     try:
@@ -258,6 +261,34 @@ async def media(action=None, expected=None):
     from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
     manager = await Manager.request_async()
     return await media_session(manager.get_current_session(), action, expected)
+
+
+async def media_art(expected):
+    """The picture of what's playing, as a data address, or None. Read from Windows; nothing is kept or sent."""
+    from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
+    session = (await Manager.request_async()).get_current_session()
+    if session is None or token(session.source_app_user_model_id) != expected:
+        return None
+    props = await session.try_get_media_properties_async()
+    if not props or not props.thumbnail:
+        return None
+    from winrt.windows.storage.streams import DataReader
+    stream = await props.thumbnail.open_read_async()
+    if not 0 < stream.size <= 4_000_000:
+        return None
+    reader = DataReader(stream.get_input_stream_at(0))
+    await reader.load_async(stream.size)
+    data = bytearray(stream.size)
+    reader.read_bytes(data)
+    return picture_url(bytes(data))
+
+
+def picture_url(data):
+    """Only real pictures, told by their first bytes: the player says what it likes about the type."""
+    import base64
+    kind = "png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "jpeg" if data[:3] == b"\xff\xd8\xff" else \
+        "webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None
+    return f"data:image/{kind};base64," + base64.b64encode(data).decode() if kind else None
 
 
 async def media_session(session, action=None, expected=None):

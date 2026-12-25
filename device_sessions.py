@@ -1,5 +1,5 @@
 """Windows lighting and BLE leases. The worker owns all WinRT objects until release."""
-import asyncio, re, threading
+import re, threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 import quick
@@ -10,6 +10,7 @@ _lights={}
 _guard=threading.Lock()
 
 def worker(fn,args):
+    import asyncio
     from winrt.runtime import init_apartment,ApartmentType
     if not getattr(threading.current_thread(),"lanes_ready",False):
         init_apartment(ApartmentType.MULTI_THREADED)

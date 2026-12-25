@@ -25,7 +25,7 @@ import lanes, store, weather, shots, recorder, tweaks, gpu, hw, startup, vibranc
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.64.0"
+VERSION = "1.64.1"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -480,6 +480,7 @@ class Api(controls.Controls):
             msgbox("Lanes is already open. Look for its icon by the clock.")
             os._exit(0)
 
+    @store.one()
     def state(self):
         on = self.running()
         st = lanes.load(lanes.STATE, {})
@@ -628,6 +629,9 @@ class Api(controls.Controls):
             threading.Thread(target=read, daemon=True).start()
         return val
 
+    _faceit_seen = -99.0, False
+
+    @store.one()
     def now(self):
         """What Lanes is doing right now, for the chips by the tabs. Cheap: read every few seconds."""
         cfg = lanes.vib_cfg()
@@ -639,11 +643,14 @@ class Api(controls.Controls):
         vn = lanes.VIB_NOW if isinstance(getattr(lanes, "VIB_NOW", None), dict) else None
         on = store.get("mon_look_on") or {}
         looks = sorted(set(on.values()))
+        ra = bool(lanes.ra_dir())
+        if time.monotonic() - self._faceit_seen[0] > 15:  # for the label only: every apply looks for itself
+            self._faceit_seen = time.monotonic(), lanes.faceit_running()
         return {
             "game": front if front in games else None,
-            "mouse": self._mouse_label() if lanes.ra_dir() else None, "mouse_set": bool(lanes.ra_dir()),
+            "mouse": self._mouse_label() if ra else None, "mouse_set": ra,
             "curves": sorted(mousecurve.saved()),
-            "faceit": lanes.faceit_running(),
+            "faceit": self._faceit_seen[1],
             "vib": {"on": bool(cfg.get("enabled")), "pct": vibrance.percent(vn["level"] if vn else cfg.get("windows", 0)),
                     "game": bool(vn)},
             "look": looks[0] if len(looks) == 1 else ("Mixed" if looks else None),

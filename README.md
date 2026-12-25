@@ -142,7 +142,7 @@ Still stuck? [Open an issue](https://github.com/shihaanhussain/lanes/issues) wit
 - **Snapdragon and other ARM PCs:** not tested. Hardware controls may be missing.
 - **AMD and Intel graphics:** Lanes has support for them, but it's been tried on NVIDIA PCs only.
 
-## Highlights (`v1.64.0` development source)
+## Highlights (`v1.64.1` development source)
 
 - **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.
 - **Anti-Cheat Safe by Design**: Zero game injection, zero custom kernel drivers, never modifies Vanguard, FACEIT, EAC, or BattlEye. Crash watcher restores every paused process, power setting, mouse/audio profile, and desktop GPU fan target automatically.
@@ -156,7 +156,7 @@ Still stuck? [Open an issue](https://github.com/shihaanhussain/lanes/issues) wit
 - **Command line**: `lanes status`, `mode`, `find`, `download`, `tidy` and `ram`, for you, scripts and AI apps. Off until you switch it on in Settings. Moving files asks in Lanes first, and it can't delete, uninstall or change settings.
 - **Search & Downloads**: Find files by name or by the words inside PDFs, Office files, notes, code and screenshots, with the index kept on your PC. Download files, videos or their sound from a link, with pause and resume, a speed limit and later starts. Pick from every file a web page links to, take a numbered series, check a file against its checksum, carry on from a new link when the old one runs out, and sleep or shut down when all is finished. Tidy your Downloads and other folders into folders by rules you can change, with a list to approve first and Undo.
 - **From your browser**: Ctrl+Alt+D downloads from the page in front, Ctrl+Alt+V the link you copied, and an add-on for Chrome, Edge and Brave puts Download with Lanes in the right-click menu. No open port; it can add a download and nothing else.
-- **Home & Look and feel**: every mode in one row, quick controls for Wi-Fi, Bluetooth, Do Not Disturb, sound and vibrance, and a dock with the tools you choose. Pick the theme, your own colour, mood, finish and backdrop.
+- **Home & Look and feel**: every mode in one row, quick controls for Wi-Fi, Bluetooth, Do Not Disturb, sound and vibrance, a dock with the tools you choose, and what's playing, internet speed and disk space beside the clock. Pick the theme, your own colour, mood, finish and backdrop.
 - **Files**: your folders side by side, with tabs, colour tags, a preview and search. Copy, move and rename with undo, rename many at once, zip and unzip, join PDFs and pictures, take pages out of a PDF, and see what a file really is, with its checksum. Never writes over a file.
 - **Convert**: pictures, video, sound and documents into another kind, many at once, on your PC with no upload. Video to sound, PDF to Word and Word to PDF, HEIC to JPG, a PDF's pages to pictures. Word, Excel and PowerPoint files use Microsoft Office or the free LibreOffice; sound and video use ffmpeg.
 - **Screenshots & Screen recorder**: an area, a window, the screen or a long page, with arrows, text, boxes, numbers and hiding, words copied out of a picture, pins, a colour picker and a ruler. Record video with PC sound and microphone, or a GIF, and save full-size stills from a video. Recording uses ffmpeg. Everything stays on your PC, and it's off while a game's mode is on.
