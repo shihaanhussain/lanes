@@ -2902,6 +2902,7 @@ function showTab(v) {
   if (v === "speed") loadSpeed();
   if (v === "files") loadFiles();
   if (v === "convert") loadConvert();
+  if (v === "apps") loadApps();
   if (v === "shots") loadShots();
   if (v === "record") { loadShots(); loadRec(); }
   if (v === "downloads") { loadDl(); loadTidy(); }
@@ -3058,7 +3059,7 @@ async function nowClick(k, el) {
     run: async () => { const r = await call("now_look", l); toast(r.ok ? `${l} on ${r.ok} of ${r.of} screen${r.of === 1 ? "" : "s"}.` : "No screen took the look. Open Monitors to see why."); loadNow(); } })),
     "-", { label: "Open Monitors", run: () => goTab("monitors") }]);
 }
-const TAB_NAMES = { overview: "Home", files: "Files", convert: "Convert", shots: "Screenshots", record: "Screen recorder", speed: "Internet speed", modes: "Modes", optimize: "Optimizer", mouse: "Mouse", vibrance: "Vibrance", monitors: "Monitors", smooth: "Smoothness", focus: "Focus", clean: "Clean", search: "Search", downloads: "Downloads", pc: "PC", settings: "Settings" };
+const TAB_NAMES = { overview: "Home", files: "Files", apps: "Apps", convert: "Convert", shots: "Screenshots", record: "Screen recorder", speed: "Internet speed", modes: "Modes", optimize: "Optimizer", mouse: "Mouse", vibrance: "Vibrance", monitors: "Monitors", smooth: "Smoothness", focus: "Focus", clean: "Clean", search: "Search", downloads: "Downloads", pc: "PC", settings: "Settings" };
 function searchItems() {
   const out = [];
   for (const [v, name] of Object.entries(TAB_NAMES)) {

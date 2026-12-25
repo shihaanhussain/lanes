@@ -2,6 +2,16 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.65.0
+
+- Apps page, design B (three columns), picked by the owner on 25 December 2026. `apphub.py` is the engine, `web/apps.js` the page.
+- Nothing changes before its review is confirmed: `apps_plan` makes it, `apps_run` takes the same one back once. No terms are accepted for the user: such an app says to install it from its maker.
+- winget questions take turns; the list took under 5 s with 74 apps. Details are asked 350 ms after a choice settles.
+- An app winget doesn't know is uninstalled by its own uninstaller. Riot, drivers and anti-cheat are never listed.
+- Tried for real on one PC: SumatraPDF installed and removed through the page, nothing left behind. Updating a real app is not tried.
+- Uninstallers often hand over to a second program and return at once, so a removal is looked at again for up to 20 seconds.
+- Moved to later: Windows settings and compressing game folders. Each needs its design picked first.
+
 # Lanes 1.64.2
 
 - Faults only. `tests/faults_test.py` holds the tests for the ones that had no suite of their own.

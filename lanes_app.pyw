@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, weather, shots, recorder, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink, filekit, filer, papers, convert, nextup
+import lanes, store, weather, shots, recorder, apphub, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink, filekit, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.64.2"
+VERSION = "1.65.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -1021,6 +1021,52 @@ class Api(controls.Controls):
     def convert_open(self, i, show=False):
         p = convert.result(i)
         return "That file isn't there any more." if not p else ("" if filer.show(p) else "It isn't there any more.") if show else filer.open_path(p)
+
+    # -- apps -----------------------------------------------------------------------------
+    def apps_list(self, fresh=False):
+        """Installed apps and their updates. Not fresh: the last list if there is one, at once."""
+        return apphub.installed(bool(fresh))
+
+    def apps_good(self):
+        return apphub.GOOD_FREE
+
+    def apps_search(self, text):
+        return apphub.search(text)
+
+    def apps_details(self, i):
+        return apphub.details(i)
+
+    def apps_plan(self, action, ids):
+        """What would happen, for the user to read first. Nothing changes until apps_run gets this same plan back."""
+        return apphub.plan(action, ids)
+
+    def apps_run(self, plan):
+        if in_game():
+            return {"ok": False, "error": "Wait until your game ends."}
+        return apphub.run(plan)
+
+    def apps_job(self):
+        return apphub.job()
+
+    def apps_stop(self):
+        return apphub.stop()
+
+    def apps_hold(self, i, on):
+        return apphub.hold(i, on)
+
+    def apps_skip(self, i, version):
+        return apphub.skip(i, version)
+
+    def apps_save(self):
+        import webview
+        r = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename="My apps.json", file_types=("List of apps (*.json)",))
+        path = r if isinstance(r, str) else (r[0] if r else None)
+        return apphub.save_list(path) if path else None
+
+    def apps_open(self):
+        import webview
+        r = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=("List of apps (*.json)", "All files (*.*)"))
+        return apphub.read_list(r[0]) if r else None
 
     # -- screenshots and recording --------------------------------------------------------
     def shots_state(self):
@@ -2550,6 +2596,7 @@ def quit_all():
         attempt("screenshots", shots.stop)
         attempt("files", filer.stop)
         attempt("convert", convert.stop)
+        attempt("apps", apphub.stop)
         attempt("recording", recorder.stop)
         attempt("stills", recorder.stop_scenes)
         attempt("commands", COMMANDS.stop)
@@ -2981,19 +3028,6 @@ def selftest():
             js("document.getElementById('eq-space').click()")
             check("equalizer components",js("document.querySelectorAll('#eq-bands input').length===10 && !!document.getElementById('eq-file').onchange"))
             check("Windows input controls",len(API.input_options()["values"])==4)
-            js("showTab('files')")
-            for _ in range(40):
-                if js("!!document.querySelector('#fx-cols .fx-col') && !!document.querySelector('#fx-places .fx-r')"):
-                    break
-                time.sleep(.1)
-            check("Files shows folders side by side", js("!!document.querySelector('#fx-cols .fx-col') && document.querySelectorAll('#fx-places .fx-r').length>3"))
-            js("showTab('convert')")
-            time.sleep(.5)
-            check("Convert is ready for files", js("!!CV.s && !!document.getElementById('cv-drop').onclick && typeof filesDropped==='function'"))
-            check("device control buttons",js("['input-read','onboard-read','thermal-open'].every(k=>!!document.getElementById(k).onclick)"))
-            check("video memory field",js("document.getElementById('ai-video').type==='number'"))
-            check("network comparison and recovery controls",js("['path-test','path-watch','path-stop'].every(id=>typeof document.getElementById(id).onclick==='function') && document.getElementById('path-stop').hidden"))
-            check("fan curve controls",js("!!document.getElementById('curve-sample').onclick && document.querySelectorAll('#fan-values input').length===10"))
             def until(cond, secs=15):
                 end = time.time() + secs
                 while time.time() < end:
@@ -3001,6 +3035,21 @@ def selftest():
                         return True
                     time.sleep(0.3)
                 return False
+            js("showTab('files')")
+            for _ in range(40):
+                if js("!!document.querySelector('#fx-cols .fx-col') && !!document.querySelector('#fx-places .fx-r')"):
+                    break
+                time.sleep(.1)
+            check("Files shows folders side by side", js("!!document.querySelector('#fx-cols .fx-col') && document.querySelectorAll('#fx-places .fx-r').length>3"))
+            js("showTab('apps')")
+            check("Apps lists what's installed", until(lambda: js("!!document.querySelector('#ap-list [data-app], #ap-list .ap-say') && !AP.loading"), 45) and js("document.querySelectorAll('#ap-side button').length===10"), js("document.querySelector('#ap-list').textContent.length"))
+            js("showTab('convert')")
+            time.sleep(.5)
+            check("Convert is ready for files", js("!!CV.s && !!document.getElementById('cv-drop').onclick && typeof filesDropped==='function'"))
+            check("device control buttons",js("['input-read','onboard-read','thermal-open'].every(k=>!!document.getElementById(k).onclick)"))
+            check("video memory field",js("document.getElementById('ai-video').type==='number'"))
+            check("network comparison and recovery controls",js("['path-test','path-watch','path-stop'].every(id=>typeof document.getElementById(id).onclick==='function') && document.getElementById('path-stop').hidden"))
+            check("fan curve controls",js("!!document.getElementById('curve-sample').onclick && document.querySelectorAll('#fan-values input').length===10"))
             check("dashboard controls",js("['dash-audio','dash-wifi','dash-bluetooth','pin-mode','review-mode','h-dnd'].every(id=>!!document.getElementById(id).onclick)"))
             check("home shows every mode", js("document.querySelectorAll('#h-alt .row-tile').length") == len(profs) == js("document.querySelectorAll('#h-stage .ht').length"))
             js("Home.pick(true)")
