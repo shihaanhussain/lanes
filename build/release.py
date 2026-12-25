@@ -14,7 +14,7 @@ version = re.search(r'^VERSION = "([\d.]+)"', SRC.read_text(encoding="utf-8"), r
 
 if not exe.exists():
     sys.exit("No dist/Lanes.exe: build first.")
-source = [f for f in [*ROOT.glob("*.py"), *ROOT.glob("*.pyw"), *ROOT.glob("*.ps1"), *(ROOT / "web").rglob("*")] if f.is_file()]
+source = [f for f in [*ROOT.glob("*.py"), *ROOT.glob("*.pyw"), *ROOT.glob("*.ps1"), *(ROOT / "web").rglob("*"), *(ROOT / "browser").rglob("*")] if f.is_file()]
 newer = [f.name for f in source if f.stat().st_mtime > exe.stat().st_mtime]
 if newer:
     sys.exit("dist/Lanes.exe is older than: " + ", ".join(newer[:8]) + ". Build again, then release.")

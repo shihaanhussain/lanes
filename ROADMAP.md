@@ -155,30 +155,34 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - The README opens with an install guide for each kind of PC.
 - Not done, for later: the present state on each row, and a few lines to paste that open the Setup window from a published release.
 
-## 1.62: Send to Lanes from the browser
+## 1.62: Send to Lanes from the browser (built 24 December 2026)
 
-- A small extension for Edge, Chrome and Firefox: a right-click "Download with Lanes" first, taking over all downloads
-  as a choice. It reaches Lanes through the browser's own native messaging, with no open port.
-- Needs the owner: store accounts, and Google's one-time fee for the Chrome store. Edge and Firefox come first.
-- Moved up by the owner on 24 December 2026: right-click a page, link, picture or video and choose Download with Lanes, with no pasting.
-- Hotkeys that work in any app and can be changed: download the page in front, download the copied link, take a screenshot. Not Ctrl+S or Ctrl+D alone, which would take Save and Bookmark away from every other program.
-- Keys approved by the owner on 24 December 2026: Ctrl+Alt+D downloads from the page in front, Ctrl+Alt+V the copied link, Ctrl+Alt+S takes a screenshot (from 1.63).
-- Without the extension, the hotkey reads the address bar of the browser in front through Windows' accessibility interface. To check: Edge, Chrome, Firefox, and that nothing is read except when the hotkey is pressed.
+- Ctrl+Alt+D downloads from the page in front in Chrome, Edge, Brave or Firefox, Ctrl+Alt+V the copied link. Both can also be put on keys of your own.
+- Right-click a page, link, picture or video and choose Download with Lanes: a small add-on that reaches Lanes through the browser's own native messaging, with no open port. Added by hand for now.
+- Every tool has its own line in the sidebar. A tool that isn't built yet gets its line when it is: Screenshots, Apps, Torrents, Browser, AI, VPN, Proxies.
+- Overview's banner moves: the grooves take a shape for each mode, and the heartbeat sits in it.
+- Internet speed. Disk space with a folder tree that opens in place.
+- Later: the browser stores (Edge and Firefox are free but need the owner's account; Chrome's has a one-time fee), and taking over all downloads.
 
-## 1.63: Screenshots
+## 1.63: Screenshots and screen recording
 
-- An area, a window, the whole screen or a long page; arrows, text, boxes, blur, numbers; copy, save, pin on top; text from a picture.
+- An area, a window, the whole screen or a long page; arrows, text, boxes, blur, numbers; copy, save, pin on top; text from a picture. Ctrl+Alt+S, approved by the owner.
+- Record the screen, a window or an area, with the PC's sound and the microphone, as a video or a GIF. Uses the graphics card's own encoder. No streaming and no scenes.
+- After a capture, choose what happens by itself: copy it, save it, open it for marking up. A colour picker, a ruler, and a history of captures.
 - Stills from a video: open a file or a downloaded trailer, step frame by frame, save the exact frame as a full-size PNG, or let Lanes pick one sharp still per scene. Taken from the file with ffmpeg, so a 4K video gives 3840-wide stills. HDR is turned into normal colours. Copy-protected films can't be captured.
-- Prompted by Greenshot, ShareX and Flameshot (all GPL): ideas only, no code. Off while an anti-cheat game runs.
+- Prompted by ShareX, Greenshot, Flameshot and OBS Studio (all GPL): ideas only, no code. ShareX's automatic uploads are left out: a capture stays on the PC. Off while an anti-cheat game runs.
 
 ## 1.64: Files
 
 - A Files tab: folder tabs, tags, preview, copy, move, rename, recycle, with Search inside it. File Explorer stays.
 - Search reads scanned PDFs and old Office files. One "do this next" line on Overview.
 
-## 1.65: Windows settings
+## 1.65: Apps and Windows settings
 
-- Privacy, taskbar, Start and Explorer settings, each showing its present state and with Undo; app installs with winget.
+- **Apps**, a place of its own: find, install, update and remove programs from winget, one at a time or all together, with the maker, the source and any admin prompt shown before anything starts. Scoop and Chocolatey too when they're already on the PC. Prompted by UniGetUI (MIT).
+- Hold an app at its version, skip an update, and save the list of installed apps to put them on a new PC.
+- **Good free apps**: a short list of open-source programs for Windows with one line on each, such as 7-Zip, VLC, Joplin, KeePassXC, LocalSend, Krita, LibreOffice and qBittorrent. Installed through winget from their makers; Lanes bundles none.
+- Privacy, taskbar, Start and Explorer settings, each showing its present state and with Undo.
 - Compress game folders with Windows' own compression.
 - Left out: lowering UAC, turning off updates or virus protection, custom Windows installers.
 - Written from Microsoft's documentation. Winhance's licence doesn't allow its code or settings list here.
@@ -194,6 +198,7 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 ## 1.67: Lanes on your phone
 
 - A page on the home network, opened by scanning a code: see the PC, change mode, add and pause downloads.
+- Send files between phone and PC over the home network, using LocalSend's open protocol (Apache-2.0), so its free phone app works with Lanes. Play, pause and volume from the phone, as KDE Connect does.
 - Off by default. Each phone is approved on the PC and can be removed. No file browsing, no admin actions, nothing
   reachable from outside the home. Needs a security review before release.
 
@@ -214,6 +219,7 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - WireGuard (open source) through its own signed Windows program, which the user chooses to install. Lanes imports a provider's or the user's own server file, then connects, disconnects and switches place.
 - Destinations need servers in those countries. Lanes has none and doesn't pretend to: they come from the user's VPN provider or own server. No bundled free servers and no public proxy lists, as whoever runs them can watch the traffic.
 - Proxies: one for downloads only or for the whole PC, HTTP or SOCKS5, with a test and an off switch that puts back what was there.
+- Fewer adverts in every app: a choice of encrypted DNS services that block advert and tracker addresses, with one switch back. It can't remove adverts inside YouTube.
 - To check first: anti-cheat rules (off by default during protected games), what a dropped connection leaks, and how passwords are kept.
 
 ## Alongside: an installer Windows trusts
@@ -226,6 +232,8 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 
 ## Not dated
 
+- **Lanes Browser**, asked for by the owner on 24 December 2026: a simple window on Windows' own WebView2 with the download button built in. Not a full browser: extensions, sync and saved passwords stay with the user's own.
+- Looked at on 24 December 2026 (a list of open-source Android apps, and namrrac/Open-Source-Everything): launchers, keyboards, news and comic readers, mail, expenses and password managers aren't for Lanes; good free ones are suggested in 1.65 instead. The repository unicodeveloper/awesome-opensource-apps answered with a page of Python scripts, so nothing came from it.
 - eD2K: few people still use it and there is no maintained library that suits Lanes. Look again after 1.66.
 - Window layouts and virtual desktops per mode.
 - The Android version of the app remover, over USB.

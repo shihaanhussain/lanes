@@ -100,7 +100,12 @@ function renderKpis() {
   m.classList.toggle("live", S.live);
   const mv = $(".val", m);
   mv.classList.toggle("off", !S.armed);
-  setVal(mv, esc(S.armed || "No mode on"));
+  const title = esc(S.armed || "No mode on");
+  if (mv.dataset.v !== undefined && mv.dataset.v !== title) for (const el of [mv, $(".sub", m)])  // a new mode's name slides in, once
+    el.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 420, easing: "cubic-bezier(.16,1,.3,1)" });
+  setVal(mv, title);
+  Grooves.set(S);
+  window.shellModes?.();
   setVal($(".sub", m), esc(S.armed ? { on: "on now", waiting: "waits for a game", stopped: "Lanes stopped" }[S.status] : "Pick one below. Everything goes back when you stop."));
   const kpi = (id, v, sub, hot, data, max) => {
     const el = $(id);
@@ -1945,6 +1950,34 @@ async function stReview() {
   toast(why ? `${n} of ${list.length} moved. ${why}` : `${n} moved to the Recycle Bin.`, why ? 6000 : 2600);
   stLoadView();
 }
+const ST_OPEN = new Map();  // folders opened inside the list: their path below the folder shown -> what they hold
+const stTick = (path, size, can) => `<input type="checkbox" class="st-tick" data-st-tick="${esc(path)}" data-size="${size}" ${can ? "" : "disabled"} ${ST_MARK.has(path) ? "checked" : ""} aria-label="Mark ${esc(path)}" ${can ? "" : `title="Lanes leaves this one alone"`}>`;
+function stRow(it, above = []) {
+  const v = ST.view, rel = [...above, it.name], key = rel.join("\\"), into = it.dir && it.flag !== "riot", open = ST_OPEN.get(key);
+  return `<div class="st-row tree${into ? " in" : ""}" style="--in:${above.length}"${into ? ` data-st-in="${esc(key)}"` : ""}>
+      ${into && it.size ? `<button class="st-fold" data-st-fold="${esc(key)}" aria-expanded="${!!open}" aria-label="${open ? "Close" : "Open"} ${esc(it.name)}"><svg class="i"><use href="#chev"/></svg></button>` : `<i class="st-fold"></i>`}
+      ${stTick(stPath([...v.parts, ...rel]), it.size, !it.flag && !it.stays)}<i class="st-dot k-${it.kind || "other"}"></i><span class="st-n" title="${esc(it.name)}">${esc(it.name)}${it.again ? ` <small class="muted">can be built again</small>` : ""}</span>
+      <span class="st-s">${it.flag === "riot" ? `<span class="muted">not read</span>` : fmtB(it.size)}</span>
+      <i class="st-bar" style="width:${v.size ? it.size / v.size * 100 : 0}%"></i>
+      ${it.flag === "riot" ? "" : `<button class="btn sm ghost st-show" data-st-show="${esc(key)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button>`}</div>${open ? stRows(open, rel) : ""}`;
+}
+function stRows(v, above = []) {
+  const n = above.length ? 20 : 40, more = v.items.slice(n), rest = v.rest.n + more.length, size = v.rest.size + more.reduce((a, x) => a + x.size, 0);
+  return v.items.slice(0, n).map(x => stRow(x, above)).join("") + (rest ? `<div class="muted small st-more" style="--in:${above.length}">${rest.toLocaleString()} more · ${fmtB(size)}</div>` : "");
+}
+async function stFold(key) {
+  if (!ST_OPEN.delete(key)) {
+    const root = ST.root, at = ST.parts.join("\\"), v = await call("storage_view", root, [...ST.parts, ...key.split("\\")]);
+    if (!v || root !== ST.root || at !== ST.parts.join("\\")) return;  // moved on while it was read
+    ST_OPEN.set(key, v);
+  }
+  const list = $("#st-body .st-list");
+  if (!list) return;
+  const top = list.scrollTop;
+  list.innerHTML = stRows(ST.view);
+  list.scrollTop = top;
+  $$("[data-st-fold]", list).find(b => b.dataset.stFold === key)?.focus({ preventScroll: true });
+}
 function renderStorage() {
   const body = $("#st-body"), d = ST.drives.find(x => x.root === ST.root), sc = ST.scans[ST.root], v = ST.view;
   if (!d) { body.innerHTML = `<div class="muted small">No drives found.</div>`; return; }
@@ -1962,26 +1995,21 @@ function renderStorage() {
     return;
   }
   const crumbs = [stName(d), ...v.parts].map((p, i) => i === v.parts.length ? `<b>${esc(p)}</b>` : `<button class="link" data-st-up="${i}">${esc(p)}</button>`).join(`<span class="muted">›</span>`);
-  const tick = (path, size, can) => `<input type="checkbox" class="st-tick" data-st-tick="${esc(path)}" data-size="${size}" ${can ? "" : "disabled"} ${ST_MARK.has(path) ? "checked" : ""} aria-label="Mark ${esc(path)}" ${can ? "" : `title="Lanes leaves this one alone"`}>`;
-  const row = (it, i) => `<div class="st-row${it.dir && it.flag !== "riot" ? " in" : ""}"${it.dir && it.flag !== "riot" ? ` data-st-in="${i}"` : ""}>
-      ${tick(stPath([...v.parts, it.name]), it.size, !it.flag && !it.stays)}<i class="st-dot k-${it.kind || "other"}"></i><span class="st-n">${esc(it.name)}${it.again ? ` <small class="muted">can be built again</small>` : ""}</span>
-      <span class="st-s">${it.flag === "riot" ? `<span class="muted">not read</span>` : fmtB(it.size)}</span>
-      <i class="st-bar" style="width:${v.size ? it.size / v.size * 100 : 0}%"></i>
-      ${it.flag === "riot" ? "" : `<button class="btn sm ghost st-show" data-st-show="${esc(it.name)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button>`}</div>`;
   body.innerHTML = `<div class="st-crumbs">${crumbs}<span class="spacer"></span><span class="muted small">${fmtB(v.size)} · ${v.files.toLocaleString()} files${v.scan?.denied ? ` · ${v.scan.denied} folders on this drive Windows didn't let Lanes read` : ""}</span></div>
     <div class="st-main"><div class="st-map"></div>
-      <div class="st-list">${v.items.slice(0, 40).map(row).join("")}${v.rest.n ? `<div class="muted small st-more">${v.rest.n} more · ${fmtB(v.rest.size)}</div>` : ""}</div></div>
+      <div class="st-list">${stRows(v)}</div></div>
     <div class="st-legend">${Object.entries(ST_KINDS).map(([k, t]) => `<span><i class="st-dot k-${k}"></i>${t}</span>`).join("")}<span><i class="st-dot again"></i>Can be built again</span></div>
     <div class="st-basket" id="st-basket" hidden></div>
     <div class="st-extra">
-      <div><h3>Biggest files${v.parts.length ? " here" : ""}</h3>${v.big.slice(0, 12).map(b => `<div class="st-row">${tick(b.path, b.size, !b.stays)}<span class="st-n" title="${esc(b.path)}">${esc(b.path.split("\\").pop())}<small class="muted"> ${esc(b.path.split("\\").slice(0, -1).join("\\"))}</small></span><span class="st-s">${fmtB(b.size)}</span><button class="btn sm ghost st-show" data-st-path="${esc(b.path)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button></div>`).join("") || `<div class="muted small">None</div>`}</div>
+      <div><h3>Biggest files${v.parts.length ? " here" : ""}</h3>${v.big.slice(0, 12).map(b => `<div class="st-row">${stTick(b.path, b.size, !b.stays)}<span class="st-n" title="${esc(b.path)}">${esc(b.path.split("\\").pop())}<small class="muted"> ${esc(b.path.split("\\").slice(0, -1).join("\\"))}</small></span><span class="st-s">${fmtB(b.size)}</span><button class="btn sm ghost st-show" data-st-path="${esc(b.path)}" data-tip="Show in File Explorer"><svg class="i"><use href="#external"/></svg></button></div>`).join("") || `<div class="muted small">None</div>`}</div>
       ${v.types.length ? `<div><h3>By file type</h3>${v.types.map(t => `<div class="st-row"><span class="st-n">${esc(t.ext)}</span><span class="st-s">${fmtB(t.size)}</span><i class="st-bar" style="width:${t.size / v.types[0].size * 100}%"></i></div>`).join("")}</div>` : ""}
     </div>
-    <div class="muted small">Tick files and folders anywhere on the map, then review them together. Windows, installed apps and your keep list are left alone. Sizes are file sizes as Windows lists them.${v.scan?.elapsed ? ` Scanned in ${v.scan.elapsed} s.` : ""}</div>`;
+    <div class="muted small">Press an arrow to open a folder in the list, or a name to go into it. Tick what you don't need, then review them together. Windows, installed apps and your keep list are left alone. Sizes are file sizes as Windows lists them.${v.scan?.elapsed ? ` Scanned in ${v.scan.elapsed} s.` : ""}</div>`;
   stDraw(); stBasket();
 }
 async function stLoadView() {
   ST.view = await call("storage_view", ST.root, ST.parts);
+  ST_OPEN.clear();
   renderStorage();
 }
 async function stPoll() {
@@ -2016,6 +2044,8 @@ function wireStorage() {
       return;
     }
     if (e.target.closest("[data-st-tick]")) return;
+    const fold = e.target.closest("[data-st-fold]");
+    if (fold) return stFold(fold.dataset.stFold);
     if (e.target.closest("[data-st-none]")) { ST_MARK.clear(); return renderStorage(); }
     if (e.target.closest("[data-st-review]")) return stReview();
     const go = e.target.closest("[data-st-go]");
@@ -2023,7 +2053,7 @@ function wireStorage() {
     const up = e.target.closest("[data-st-up]");
     if (up) { ST.parts = ST.parts.slice(0, +up.dataset.stUp); return stLoadView(); }
     const into = e.target.closest("[data-st-in]");
-    if (into && ST.view) { const it = ST.view.items[+into.dataset.stIn]; if (it?.dir && it.flag !== "riot") { ST.parts = [...ST.parts, it.name]; stLoadView(); } }
+    if (into && ST.view) { ST.parts = [...ST.view.parts, ...into.dataset.stIn.split("\\")]; stLoadView(); }
   });
 }
 function wireStorageKeys() {
@@ -2719,12 +2749,13 @@ function showTab(v) {
   if (v === "mouse") { loadMouse(); loadDpi(); call("vib").then(v => { V = v; loadGames(); }); }
   if (v === "vibrance") loadVib();
   if (v === "smooth") { loadSmooth(); loadHistory(); }
-  if (v === "settings") { loadCli(); loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver(); }
+  if (v === "settings") { loadCli(); loadBrowser(); loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver(); }
   if (v === "focus") renderPomo();
   if (v === "clean" && !CL.scan) loadClean();
   if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); loadBattery(); loadJunk(); }
   if (v === "monitors") { loadMonitors(); loadBoxes(); }
   if (v === "search") loadFind();
+  if (v === "speed") loadSpeed();
   if (v === "downloads") { loadDl(); loadTidy(); }
   if (v === "pc") loadPC();
   clearInterval(clockTimer);
@@ -2854,7 +2885,7 @@ function searchItems() {
   const acts = [
     ["Free RAM on its own when it runs low", "Settings", () => goTab("settings")],
     ["Free RAM now", "Action", () => $("#free-ram").click()],
-    ["Storage map", "Clean", () => goTab("clean", "#st-card")],
+    ["Disk space", "Clean up", () => goTab("clean", "#st-card")],
     ["Drive health", "Clean", () => goTab("clean", "#dh-card")],
     ["Project junk, node_modules and build folders", "Clean", () => goTab("clean", "#pj-card")],
     ["Desktop boxes: folders, notes, to-dos, clock", "Monitors", () => goTab("monitors", "#bx-card")],
@@ -2870,7 +2901,7 @@ function searchItems() {
     ["Optimize a drive, TRIM, defragment", "Clean", () => goTab("clean", "#dh-card")],
     ...(NOW?.battery ? [["Battery health", "Clean", () => goTab("clean", "#bat-card")], ["Battery report", "Battery", () => goTab("clean", "#bat-card")]] : []),
     ["SSD wear and disk temperature", "Drive health", () => goTab("clean", "#dh-card")],
-    ["What fills my drive", "Storage map", () => goTab("clean", "#st-card")],
+    ["What fills my drive", "Disk space", () => goTab("clean", "#st-card")],
     ["Quick controls, Wi-Fi, Bluetooth, devices, audio, battery saver", "Action", () => window.openQuick()],
     ["Device controls, audio and power", "PC", () => goTab("pc", "#tools-card")],
     ["Connection test, ping, jitter and DNS", "PC", () => goTab("pc", "#link-card")],
@@ -3536,5 +3567,5 @@ window.addEventListener("pywebviewready", () => {
   // any script error ends up in ~/.lanes/crash.log, so a broken button is found rather than silently ignored
   addEventListener("error", e => api.log_error(`${e.message} @ ${e.filename}:${e.lineno}`));
   addEventListener("unhandledrejection", e => api.log_error(`promise: ${e.reason?.stack || e.reason}`));
-  Dashboard.init(); wire(); wireClean(); wireMonitors(); wireMouse(); wireHelp(); tick();
+  Dashboard.init(); Grooves.init(); wire(); wireClean(); wireMonitors(); wireMouse(); wireHelp(); tick();
 });

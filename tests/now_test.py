@@ -25,6 +25,24 @@ spec = importlib.util.spec_from_loader("lanes_app", importlib.machinery.SourceFi
 app = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(app)
 
+# the processor reading: the page asks from a new thread every time, and psutil keeps its last sample per thread
+import collections, threading
+import hw
+clock, ticks = [100.0], [0.0, 0.0]  # idle, busy
+real = hw.psutil.cpu_times, hw.time.monotonic
+hw.psutil.cpu_times = lambda: collections.namedtuple("T", "idle user")(*ticks)
+hw.time.monotonic = lambda: clock[0]
+hw._cpu.update(t=0.0, times=None, pct=0.0)
+seen = []
+for idle, load in ((0, 0), (7, 3), (2, 8), (0, 10)):
+    clock[0] += 1; ticks[0] += idle; ticks[1] += load
+    t = threading.Thread(target=lambda: seen.append(hw.cpu())); t.start(); t.join()
+check("the processor's load is right from a new thread each time", seen[1:] == [30.0, 80.0, 100.0], seen)
+clock[0] += 0.05
+check("asked again at once, it gives the last reading and not 0", hw.cpu() == 100.0)
+hw.psutil.cpu_times, hw.time.monotonic = real
+hw._cpu.update(t=0.0, times=None, pct=0.0)
+
 # stand-ins
 CFG = {"profiles": [{"name": "Natural", "Whole or horizontal accel parameters": {"mode": "natural", "acceleration": 0.005,
        "decayRate": 0.1, "limit": 4.0, "Gain": True}, "Sensitivity multiplier": 0.6}]}

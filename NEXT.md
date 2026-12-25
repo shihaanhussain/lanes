@@ -2,6 +2,17 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.62.0
+
+- `browserlink.py`: the address of the browser in front, read through UI Automation when Ctrl+Alt+D is pressed (only the address box is asked for, by name), the copied link for Ctrl+Alt+V, and the browser button. The button's channel is a second named pipe with its own key that can add a download and nothing else, so it works with the command line off. `browser/` is the add-on (Manifest V3; menu, native messaging, the tab you click on). Its id comes from the public key in the manifest; the private key wasn't kept, so a store will give it another id, to add in `hook()`.
+- Read for real in Chrome, Edge, Brave and Firefox. The browsers hide `http://`, so a plain address is taken as https. The add-on was loaded for real in Chrome, Edge and Brave.
+- Not tested for real: a browser starting `link.cmd` itself, as that needs Lanes' entry in the user's registry. The test starts the same program the same way under a stand-in key.
+- `web/shell.js`: `SIDE` is the sidebar. Modes and Optimizer are new lists over things Lanes already had.
+- `web/grooves.js`: fifteen lines on one canvas, about 30 times a second. Still when the window isn't in front, with less motion asked for in Windows, with Heartbeat off, and while a game's mode is on.
+- `speed.py`: Cloudflare's public speed test, six connections, about 15 seconds, stops early when steady. Refused while a game runs.
+- `hw.cpu()`: psutil keeps its last CPU reading per thread and each call from the window comes on a new one, so Overview's CPU could stick at 0%.
+- Disk space (was Storage map): folders open in place.
+
 # Lanes 1.61.0
 
 - `web/shell.js`: the frame. Five places over the old tabs, which stay in the page hidden (`#tabs`), so links, search and tests keep working. Mouse, Clean, This PC and Settings open as a list, one section at a time. A card missing from `SECTIONS` still gets a row under its own heading. The self-test opens every section.

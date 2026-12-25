@@ -1,17 +1,31 @@
-/* The frame: five places in the sidebar. A place opens a short list, and one thing is open at a time.
+/* The frame: three places and every tool in the sidebar. A place opens a short list, and one thing is open at a time.
    The old tabs are still there underneath (#tabs, hidden), so links, search and tests keep working. */
 const PLACES = {
   overview: ["Overview", ["overview"]], play: ["Play", ["mouse", "vibrance", "monitors", "smooth", "focus"]],
-  pc: ["This PC", ["pc"]], files: ["Files", ["clean", "search", "downloads"]], settings: ["Settings", ["settings"]] };
+  pc: ["This PC", ["pc"]], modes: ["Modes", []], optimize: ["Optimizer", []], settings: ["Settings", ["settings"]] };
 const AREAS = {
   mouse: ["Mouse", "Speed, feel and buttons, for every game or just one."],
   vibrance: ["Vibrance", "Stronger colours while a game is in front."],
-  monitors: ["Monitors", "Brightness, contrast and boxes for your desktop icons."],
+  monitors: ["Display", "Brightness, contrast and boxes for your desktop icons."],
   smooth: ["Smoothness", "See your frame rate, and whether Gaming mode helps."],
   focus: ["Focus", "Silence everything and work against a timer."],
-  clean: ["Clean", "Free up space, safely."],
+  clean: ["Clean up", "Free up space, safely."],
   search: ["Search", "Find any file, by its name or by what it says."],
-  downloads: ["Downloads", "Save videos, music and files, and keep the folder tidy."] };
+  downloads: ["Downloads", "Save videos, music and files, and keep the folder tidy."],
+  speed: ["Internet speed", "How fast your internet is, right now."] };
+// the sidebar: [name, icon, page, section on it, or what to run]. A tool is listed once it exists.
+const SIDE = [[["Overview", "layers", "overview"], ["Play", "gamepad", "play"], ["This PC", "cpu", "pc"]],
+  [["Downloads", "download", "downloads"], ["Search", "search", "search"], ["Internet speed", "net", "speed"], ["Disk space", "hdd", "clean", "Disk space"],
+    ["Memory manager", "ram", "", () => showHogs("all")], ["Clean up", "broom", "clean"]],
+  [["Modes", "zap", "modes"], ["Optimizer", "gauge", "optimize"], ["Mouse", "mouse", "mouse"], ["Vibrance", "palette", "vibrance"], ["Display", "monitor", "monitors"]],
+  [["Settings", "sliders", "settings"]]];
+// Optimizer gathers what makes the PC faster, wherever it lives: [name, what for, page, section]
+const OPTIMIZE = [["Performance check", "What holds your frame rate back, and the fix.", "pc", "Performance check"],
+  ["Smoothness", "See your frame rate, and whether Gaming mode helps.", "smooth"],
+  ["Startup apps", "Choose what opens when the PC starts.", "settings", "Startup apps"],
+  ["Keep memory free", "Free memory on its own when it runs low.", "settings", "Keep memory free"],
+  ["Network during games", "Hold back downloads while you play.", "settings", "Network during games"],
+  ["Apps that came with Windows", "What each one is for, and which are safe to remove.", "pc", "Apps that came with Windows"]];
 // a section's id, or its heading, or "main" for one with neither -> [name, what it is for]
 const SECTIONS = {
   mouse: { "Curve": ["Curve", "How far the pointer moves when your hand moves fast or slow."],
@@ -27,7 +41,7 @@ const SECTIONS = {
   clean: { "main": ["Free up space", "Temporary files and leftovers that are safe to clear."], "cl-groups": ["Free up space", ""],
     "bat-card": ["Battery", "How worn it is and how long it lasts."],
     "dh-card": ["Drive health", "Whether your drives are in good shape."],
-    "st-card": ["Storage map", "What fills each drive, biggest first."],
+    "st-card": ["Disk space", "What fills each drive, biggest first."],
     "pj-card": ["Project leftovers", "Folders that coding tools can make again."],
     "oi-card": ["Old installers", "Setup files you've already used."],
     "kl-card": ["Never clean these", "Folders Lanes must always leave alone."],
@@ -51,6 +65,7 @@ const SECTIONS = {
     "Backup": ["Backup", "Save all your Lanes settings to one file."],
     "Updates": ["Lanes updates", "Get the newest version of Lanes."],
     "Help": ["Help", "Report a problem or check that Lanes works."],
+    "bl-card": ["Browser button", "Right-click anything online and download it with Lanes."],
     "cli-card": ["Command line", "For scripts and AI apps."],
     "Hotkeys": ["Hotkeys", "Keys that work anywhere, even in a game."],
     "Custom shortcuts": ["Custom shortcuts", "Run several actions with one key."] } };
@@ -73,13 +88,14 @@ function shellList(v) {  // one row for each section, in the page's order; two p
 }
 function shellDraw() {
   const v = shellAt, listed = v in SECTIONS, place = placeOf(v);
+  const rows = SIDE.flat(), here = rows.findIndex(r => r[2] === v && r[3] && r[3] === shellSec), at = here >= 0 ? here : rows.findIndex(r => r[2] === v && !r[3]), on1 = at >= 0 ? at : rows.findIndex(r => r[2] === place);
   $(".app").dataset.view = v;
-  $$("#side button").forEach(b => { const on = b.dataset.p === place; b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); });
+  $$("#side button").forEach(b => { const on = +b.dataset.i === on1; b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); });
   if (listed) {
     shellList(v).hidden = !!shellSec;
     units(v).forEach(u => { const on = shellSec && secOf(v, u)[0] === shellSec; u.classList.toggle("sec-off", !on); u.classList.toggle("sec-on", !!on); });
   }
-  const area = AREAS[v]?.[0] || PLACES[place][0], back = shellSec ? area : v in AREAS ? PLACES[place][0] : "";
+  const area = AREAS[v]?.[0] || PLACES[place][0], back = shellSec ? area : PLACES[place][1].includes(v) && v in AREAS ? PLACES[place][0] : "";
   $("#place-title").textContent = shellSec || area;
   $("#place-back").hidden = !back;
   $("#place-back span").textContent = back;
@@ -88,6 +104,7 @@ function shellTab(v) {
   shellAt = v; shellSec = "";
   shellDraw();
   $(".scroll").scrollTop = 0;
+  if (v === "modes") shellModes();
 }
 function openSection(name) {
   shellSec = name;
@@ -101,19 +118,27 @@ function revealSection(el) {  // a link to something inside a closed section ope
   if (u) openSection(secOf(shellAt, u)[0]);
 }
 function shellGo(v) { seg($("#tabs"), v, showTab); showTab(v); }
-function shellBack() { if (shellSec) { const was = shellSec; openSection(""); $$(".sec-row").find(b => b.dataset.sec === was)?.focus(); } else if (shellAt in AREAS) shellGo(placeOf(shellAt)); }
+function shellBack() { if (shellSec) { const was = shellSec; openSection(""); $$(".sec-row").find(b => b.dataset.sec === was)?.focus(); } else if (!$("#place-back").hidden) shellGo(placeOf(shellAt)); }
 
-for (const p of ["play", "files"]) {
-  const el = Object.assign(document.createElement("div"), { className: "view", id: "v-" + p });
-  el.innerHTML = `<div class="sec-list">${PLACES[p][1].map(v => listRow(...AREAS[v], `data-area="${v}"`)).join("")}</div>`;
-  $(".scroll").append(el);
+const dynamic = (id, html) => $(".scroll").append(Object.assign(document.createElement("div"), { className: "view", id: "v-" + id, innerHTML: html }));
+dynamic("play", `<div class="sec-list">${PLACES.play[1].map(v => listRow(...AREAS[v], `data-area="${v}"`)).join("")}</div>`);
+dynamic("optimize", `<div class="sec-list">${OPTIMIZE.map(([n, w, v, sec]) => listRow(n, w, `data-area="${v}" data-to="${esc(sec || "")}"`)).join("")}</div>`);
+dynamic("modes", `<div class="sec-list" id="mode-rows"></div>`);
+function shellModes() {  // every mode with what it does, and Focus's timer
+  if (shellAt !== "modes" || !S?.modes) return;
+  setVal($("#mode-rows"), S.modes.map(m => `<div class="mode-row${m.name === S.armed ? " on" : ""}">${icon(m.icon)}<span><b>${esc(m.name)}</b><small>${esc(m.desc)}</small></span>
+    <button class="btn sm${m.name === S.armed ? " primary" : ""}" data-turn="${esc(m.name)}" aria-label="${m.name === S.armed ? "Turn off" : "Turn on"} ${esc(m.name)}">${m.name === S.armed ? "Turn off" : "Turn on"}</button></div>`).join("")
+    + listRow("Focus timer and clocks", AREAS.focus[1], 'data-area="focus"'));
 }
-$("#side").addEventListener("click", e => { const b = e.target.closest("button"); if (b) shellGo(b.dataset.p); });
+$("#side").innerHTML = SIDE.map((g, n) => `<div role="group">${g.map(r => `<button data-i="${SIDE.slice(0, n).flat().length + g.indexOf(r)}">${icon(r[1])}${esc(r[0])}</button>`).join("")}</div>`).join("");
+$("#side").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; const [, , v, sec] = SIDE.flat()[+b.dataset.i]; if (typeof sec === "function") return sec(); shellGo(v); if (sec) openSection(sec); });
 $("#place-back").onclick = shellBack;
 $(".scroll").addEventListener("click", e => {
+  const turn = e.target.closest("[data-turn]");
+  if (turn) { busy(turn, async () => { S.armed = await call("activate", S.armed === turn.dataset.turn ? null : turn.dataset.turn); await tick(); shellModes(); }); return; }
   const b = e.target.closest(".sec-row");
   if (!b) return;
-  if (b.dataset.area) shellGo(b.dataset.area);
+  if (b.dataset.area) { shellGo(b.dataset.area); if (b.dataset.to) openSection(b.dataset.to); }
   else if (b.dataset.first) FIRST[shellAt][+b.dataset.first][2]();
   else { openSection(b.dataset.sec); $("#place-back").focus({ focusVisible: false }); }
 });

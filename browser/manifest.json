@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Download with Lanes",
+  "description": "Right-click a page, link, picture or video and send it to Lanes on this PC.",
+  "version": "1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoDMma659UbL0QY2RYbVBk5nw5tvcUKj5Hu+o8dafcgCRmiABjemOCT28f8AntjlnGYYJBlLXurN7Bb8xs++1FplP6V8X0+D5L3vJdnQvll34dd8XZWLP9x1eID0T3OvMec2d9Y6ufdMQV1aroKt0UearjdQdeGigVhjzQZyqoMVw+HPaSIy0dF7fAkocrHF1Fcry+jGqFJ++2YPMHfzLOzv5hT1AZz3aXY4J4IxOgn0QnAFsnJaq4N7BuIm2L6TGjc6TJtzb18vjtI0I+3CxChniEsw/nJFaFqN8GtLjWl3dojru2er60sJJ7biby9xEHxzdVko7Nw4tcjw8Rmj57wIDAQAB",
+  "permissions": ["contextMenus", "nativeMessaging", "activeTab"],
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "action": { "default_title": "Download this page with Lanes", "default_icon": "lanes.png" },
+  "icons": { "128": "lanes.png" },
+  "browser_specific_settings": { "gecko": { "id": "{6b2d5a4e-3c1f-4e0a-9a53-1f0c7e6d2b48}", "strict_min_version": "121.0" } }
+}
