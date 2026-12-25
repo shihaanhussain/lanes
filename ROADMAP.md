@@ -197,6 +197,11 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - From the list of tools on jellykit.site, ideas only: rename many, zip and unzip, join PDFs, take pages out, what a file really is, checksums, comparing two files, size limits and removing hidden photo details. Left out: calculators, photo effects, and removing watermarks or PDF passwords.
 - For a later version: trim and crop video, rotate pages, number pages, sign and black out PDFs.
 
+## 1.64.1: Lighter, and a fuller Home (built 25 December 2026)
+
+- Lanes must cost next to nothing itself: settings are read over one connection, the page hardly asks while it's hidden, and nothing is redrawn when nothing moves.
+- The dock runs from edge to edge with as many tools as fit. Beside the clock: what's playing, internet speed and free disk space.
+
 ## 1.65: Apps and Windows settings
 
 - **Apps**, a place of its own: find, install, update and remove programs from winget, one at a time or all together, with the maker, the source and any admin prompt shown before anything starts. Scoop and Chocolatey too when they're already on the PC. Prompted by UniGetUI (MIT).

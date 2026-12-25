@@ -176,6 +176,10 @@ ConvertTo-Json -InputObject $d -Compress
         import quick
         return quick.run(quick.media(action,expected))
 
+    def playback_art(self, source):
+        import quick
+        return quick.run(quick.media_art(source))
+
     def mix_apps(self):
         return sound_modes.session_levels()
 

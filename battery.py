@@ -4,7 +4,6 @@ and how long a full charge lasts. A PC with no battery (a desktop) gets has=Fals
 
 The report also holds the PC's name and the battery's serial number: Lanes never reads those out of it."""
 import os, re, subprocess, tempfile, time
-import xml.etree.ElementTree as ET
 
 import psutil
 
@@ -39,6 +38,7 @@ def _kids(el):
 
 def parse(xml_text):
     """The parts of the report Lanes shows. Never the PC's name or a serial number."""
+    import xml.etree.ElementTree as ET
     root = ET.fromstring(xml_text)
     find = lambda name: next((e for e in root.iter() if _local(e.tag) == name), None)
     bats = []

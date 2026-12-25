@@ -42,6 +42,8 @@
 <symbol id="disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/></symbol>
 <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
   <symbol id="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol><symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="prev" viewBox="0 0 24 24"><path d="M19 4 8 12l11 8zM5 4v16"/></symbol>
+  <symbol id="skip" viewBox="0 0 24 24"><path d="m5 4 11 8-11 8zM19 4v16"/></symbol>
   <symbol id="pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></symbol>
   <symbol id="play" viewBox="0 0 24 24"><path d="M6 3l14 9-14 9z"/></symbol>
   <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
@@ -65,9 +67,11 @@
   <canvas id="back" aria-hidden="true"></canvas>
   <main>
   <header>
-    <button id="logo" aria-label="Home"><img src="lanes.png" alt="">Lanes<small id="header-version" title="Running version"></small></button>
+    <div class="head-l"><button id="logo" aria-label="Home"><img src="lanes.png" alt="">Lanes<small id="header-version" title="Running version"></small></button>
+      <div id="top-l"><div id="np" hidden><span class="np-art"><svg class="i"><use href="#music"/></svg><img alt="" hidden></span><span class="np-t"><b></b><small></small></span><span class="np-b"></span></div></div></div>
     <div id="h-clock"></div>
     <div class="head-r">
+      <div id="top-r"><div class="top-n"><button data-top="Internet speed" class="t-down">Down <b>–</b></button><button data-top="Internet speed" class="t-up">Up <b>–</b></button><button data-top="Disk space" class="t-disk"><span></span> <b></b></button></div></div>
       <section class="kpis" aria-label="Your PC now">
     <div class="kpi" id="k-cpu"><div class="top"><span>CPU</span><span class="ico"><svg class="i"><use href="#cpu"/></svg></span></div>
       <div class="val">—</div><div class="sub"></div><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>

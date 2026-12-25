@@ -12,7 +12,6 @@ keep list. Key files are left out, and files named like passwords are listed by 
 The idea and the query words (type:, ext:, in:, modified:, size:) follow Kensaku (MIT, github.com/yjid/kensaku);
 the code is Lanes' own."""
 import ctypes, difflib, email, html, json, os, re, sqlite3, stat, subprocess, sys, threading, time, zipfile
-from email import policy
 from pathlib import Path
 
 import cleaner, oldoffice, store, tobin
@@ -196,6 +195,7 @@ class Scan(Exception):
 
 
 def _mail(path):
+    from email import policy
     with open(path, "rb") as f:
         m = email.message_from_bytes(f.read(8 << 20), policy=policy.default)
     part = m.get_body(("plain", "html"))

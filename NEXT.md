@@ -2,6 +2,16 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.64.1
+
+- `store.one()`: every read and write inside shares one connection. Use it around anything that reads many settings. `state()` went from 18 to 1.7 ms, `now()` from 40 to 9 ms. The page asks every 10 s while hidden.
+- `lanes._same_file` compares in full once, then by size and times. `now()` looks for FACEIT every 15 s for its label only; every apply still looks for itself.
+- `web/look.js`: drawing stops when no mood moves, about 30 pictures a second on any screen, and the mood's canvas has a pixel limit.
+- `web/home.js` `Top`: the space beside the clock. Read every 4 s while something plays, 10 s otherwise, only on Home and only while the window is visible. `Top.place()` moves Home's line there when nothing plays.
+- `quick.media_art`: the cover, as a data address, only if its first bytes are a PNG, JPEG or WebP.
+- `web/shell.js`: `dockMost()` is how many tools fit; chosen tools are kept even when they don't all show.
+- Tried with a real player in Edge. Not tried: Spotify and other music apps.
+
 # Lanes 1.64.0
 
 - `filer.py`: Files. Never writes over a file; one background job at a time (`_JOB`), which `filekit.py` shares. `web/files.js`: one column for each open folder.

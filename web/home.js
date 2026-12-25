@@ -1,5 +1,47 @@
 /* Home: one mode at a time with its neighbours at the sides, and the quick controls under it.
    Drawn on a 1200-wide board and scaled to the window, so it looks the same on a laptop and on a 4K screen. */
+const Top = (() => {  // the space beside the clock: what's playing on the left, internet and disk on the right
+  const box = $("#top-l"), np = $("#np"), view = $("#v-overview"), note = $("#h-note"), app = $(".app"), img = $("img", np), keys = $(".np-b", np);
+  let timer = 0, rev = 0, track = "";
+  const say = (e, v) => { if (e.textContent !== v) e.textContent = v; };
+  const seen = () => !document.hidden && window.Look?.L.top && app.dataset.view === "overview";
+  function place() {  // nothing playing: Home's one line takes the spot. True when that line needs room under the cards.
+    const up = np.hidden && window.Look?.L.top && box.clientWidth > 400;
+    if (note.parentNode !== (up ? box : view)) (up ? box : view).append(note);
+    if (!timer && seen() && window.pywebview?.api) read();  // back on Home, or just switched on
+    return !up && note.childElementCount > 0;
+  }
+  function numbers() {
+    if (NET_RATE) { say($(".t-down b"), rate(NET_RATE[0])); say($(".t-up b"), rate(NET_RATE[1])); }
+    const d = NOW?.disk; $(".t-disk").hidden = !d;
+    if (d) { say($(".t-disk span"), d.root); say($(".t-disk b"), `${d.free >= 1024 ** 3 ? Math.floor(d.free / 1024 ** 3) + " GB" : fmtB(d.free)} free`); }
+  }
+  async function read() {
+    clearTimeout(timer); timer = 0; if (!seen()) return;
+    timer = -1; const mine = ++rev; let m; try { m = await api.playback(); } catch { m = null; }
+    if (mine !== rev) return;
+    const on = !!m?.available, was = np.hidden; np.hidden = !on;
+    if (on) {
+      say($("b", np), m.title); say($("small", np), m.artist || ""); np.title = [m.title, m.artist].filter(Boolean).join(" · ");
+      setVal(keys, [["previous", "prev", "Previous"], m.playing ? ["pause", "pause", "Pause"] : ["play", "play", "Play"], ["next", "skip", "Next"]].map(([k, i, n]) => `<button data-play="${k}" aria-label="${n}" ${m.actions.includes(k) ? "" : "disabled"}>${icon(i)}</button>`).join(""));
+      keys.dataset.source = m.source;
+      const now = [m.source, m.title, m.artist].join("|");
+      if (now !== track) { track = now; img.hidden = true; api.playback_art(m.source).then(u => { if (u && track === now) { img.src = u; img.hidden = false; } }).catch(() => {}); }
+    } else { track = ""; img.hidden = true; img.removeAttribute("src"); }
+    if (was !== np.hidden) Home.layout();
+    timer = setTimeout(read, on ? 4000 : 10000);
+  }
+  keys.addEventListener("click", async e => {
+    const b = e.target.closest("button"); if (!b) return;
+    ++rev; clearTimeout(timer);
+    try { await call("playback", b.dataset.play, keys.dataset.source); } catch { /* call() has said what went wrong */ }
+    timer = setTimeout(read, 350);
+  });
+  img.onerror = () => { img.hidden = true; };
+  $("#top-r").addEventListener("click", e => { const b = e.target.closest("[data-top]"); if (b) runTool(b.dataset.top); });
+  addEventListener("focus", read); document.addEventListener("visibilitychange", read); addEventListener("pywebviewready", read);
+  return { place, numbers, read };
+})();
 const Home = (() => {
   // one short line each; a mode without one here uses its own description
   const SHORT = { Gaming: "Turns on when a game starts, off when it closes", Baseline: "Measures your frame rate and changes nothing", Code: "Your tools stay fast, the rest stays quiet",
@@ -53,7 +95,7 @@ const Home = (() => {
   }
   function layout() {
     if (app.dataset.view !== "overview" || !board.parentElement.clientWidth) return;
-    const L = window.Look.L, box = board.parentElement, side = app.classList.contains("look-on") ? 414 : 0, W = box.clientWidth, H = box.clientHeight;
+    const L = window.Look.L, box = board.parentElement, side = app.classList.contains("look-on") ? 414 : 0, W = box.clientWidth, H = box.clientHeight - (Top.place() ? 34 : 0);  // the line under the cards has its own room
     const tall = L.ctl ? 516 : 372, fit = Math.min(W / 1200, (H - 26) / tall, 1.7) * { Compact: .84, Normal: 1, Large: 1.12 }[L.size];
     const k = Math.max(.6, Math.min(fit, (H - 14) / tall)), wide = Math.min(1200, (W - side) / k);  // beside the look panel the board gets narrower, not smaller
     half = (W - side) / 2 / k;

@@ -32,5 +32,12 @@ class Playback(unittest.IsolatedAsyncioTestCase):
                 await quick.media_session(self.s,key,source)
         self.s.try_pause_async.assert_not_awaited()
 
+    async def test_picture(self):  # only real pictures reach the page, whatever the player calls them
+        self.assertTrue(quick.picture_url(b"\x89PNG\r\n\x1a\n1").startswith("data:image/png;base64,"))
+        self.assertTrue(quick.picture_url(b"\xff\xd8\xff1").startswith("data:image/jpeg;base64,"))
+        self.assertTrue(quick.picture_url(b"RIFF1234WEBP").startswith("data:image/webp;base64,"))
+        for data in (b"", b"<svg onload=alert(1)>", b"RIFF1234WAVE"):
+            self.assertIsNone(quick.picture_url(data))
+
 if __name__=="__main__":
     unittest.main(argv=sys.argv[:1])

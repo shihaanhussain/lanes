@@ -7,7 +7,7 @@ const Look = (() => {
   const MOODS = ["Road lights", "Live weather", "Snow", "Christmas", "Storm", "Cosy", "Cinema night", "Autumn", "Off"];
   const BACKS = ["Plain", "Colour", "Night sky", "Northern lights", "Paper hills"];
   const L = { theme: "Lanes", own: "", finish: "Frost", mood: "Road lights", back: "Plain", move: true, days: false,
-    layout: "One row", size: "Normal", used: false, read: true, clock: true, ctl: true, dock: true, dnames: true, pins: null };
+    layout: "One row", size: "Normal", used: false, read: true, clock: true, ctl: true, dock: true, top: true, dnames: true, pins: null };
   const reduced = matchMedia("(prefers-reduced-motion: reduce)"), root = document.documentElement, app = $(".app"), panel = $("#look");
   let photo = null, weather = null, bits = null, cap = 0, flash = 0, nextFlash = 5, bulbs = 0, raf = 0, last = 0, arrived = 0;
   try { Object.assign(L, JSON.parse(localStorage.getItem("lanes-ui-look")) || {}); } catch { /* first run, or storage is off */ }
@@ -44,15 +44,15 @@ const Look = (() => {
     root.style.setProperty("--go-ink", ink ? "#fff" : css(readable(c, [255, 255, 255])));
     for (const f of ["Frost", "Crystal", "Basalt"]) app.classList.toggle(f.toLowerCase(), f === L.finish);
     for (const [k, v] of Object.entries({ pic: L.back !== "Plain", photo: L.back === "Yours", row: L.layout === "One row" && !window.Home?.picking, names: L.layout === "Just names" && !window.Home?.picking, picking: !!window.Home?.picking && L.layout !== "One at a time", "dock-shown": L.dock, "no-read": !L.read,
-      "no-ctl": !L.ctl, "no-dock": !L.dock, "no-names": !L.dnames, clock: L.clock })) app.classList.toggle(k, v);
+      "no-ctl": !L.ctl, "no-dock": !L.dock, "no-top": !L.top, "no-names": !L.dnames, clock: L.clock })) app.classList.toggle(k, v);
     document.body.classList.toggle("pulse-off", reduced.matches || !L.move);
     sync(); backdrop(c, dark); clock(); bits = null;
     window.Home?.layout(); play();
   }
 
   // ---------- the backdrop, drawn once when it changes ----------
-  function sized(cv) {
-    const W = cv.offsetWidth, H = cv.offsetHeight, d = Math.min(2, devicePixelRatio || 1), w = Math.round(W * d), h = Math.round(H * d);
+  function sized(cv, most = 1e9) {  // most: the pixels a moving picture may use, so a 4K window costs no more than a small one
+    const W = cv.offsetWidth, H = cv.offsetHeight, d = Math.min(2, devicePixelRatio || 1, Math.max(1, Math.sqrt(most / (W * H || 1)))), w = Math.round(W * d), h = Math.round(H * d);
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     const g = cv.getContext("2d");
     g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H);
@@ -134,7 +134,7 @@ const Look = (() => {
   function moods(dt) {
     const m = mood(), n = COUNT[m], cv = $("#mood");
     if (n === undefined) { if (cv.width > 1) cv.width = 1; return; }
-    const [g, W, H] = sized(cv), dark = root.dataset.theme === "dark";
+    const [g, W, H] = sized(cv, 2.6e6), dark = root.dataset.theme === "dark";
     if (!W) return;
     const dot = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
     if (!bits || bits.m !== m || bits.W !== W) {
@@ -144,12 +144,14 @@ const Look = (() => {
     if (m === "Rain" || m === "Storm") {
       const st = m === "Storm", lean = st ? .24 : .08;
       g.strokeStyle = dark ? "rgba(200,215,240,.3)" : "rgba(70,90,130,.26)"; g.lineCap = "round";
+      const paths = [new Path2D(), new Path2D(), new Path2D()];  // three thicknesses, drawn in three strokes instead of hundreds
       for (const b of bits) {
         const v = (st ? 900 : 520) * (.7 + b.s * .6), l = (st ? 26 : 15) * (.7 + b.s);
         b.y += v * dt; b.x -= v * lean * dt;
         if (b.y > H + 30) { b.y = -30; b.x = Math.random() * (W + 200); }
-        g.lineWidth = .7 + b.s * .9; g.beginPath(); g.moveTo(b.x, b.y); g.lineTo(b.x + l * lean, b.y - l); g.stroke();
+        const p = paths[Math.min(2, b.s * 3 | 0)]; p.moveTo(b.x, b.y); p.lineTo(b.x + l * lean, b.y - l);
       }
+      paths.forEach((p, i) => { g.lineWidth = .85 + i * .3; g.stroke(p); });
       if (st) {  // a soft, slow brightening, never a hard flash
         nextFlash -= dt; if (nextFlash < 0) { nextFlash = 8 + Math.random() * 7; flash = .13; }
         flash *= Math.exp(-dt * 3); g.fillStyle = `rgba(225,232,255,${flash})`; g.fillRect(0, 0, W, H);
@@ -221,15 +223,16 @@ const Look = (() => {
   const gaming = () => S?.live && /^(Gaming|Baseline)$/.test(S.armed || "");
   const still = () => reduced.matches || !L.move || document.hidden || !document.hasFocus() || app.dataset.view !== "overview" || app.classList.contains("tools-on")
     || !!(typeof NOW !== "undefined" && NOW?.game) || (gaming() && performance.now() > arrived);
+  const moves = () => COUNT[mood()] > 0 || mood() === "Road lights";
+  const next = () => { raf = 1; setTimeout(requestAnimationFrame, 28, frame); };  // about 30 pictures a second is plenty for light and snow, also on a 240 Hz screen
   function frame(ms) {
     raf = 0;
-    if (still()) return draw();
-    const dt = (ms - last) / 1000;
-    if (dt >= .03) { last = ms; window.Home?.paint(Math.min(.06, dt)); moods(Math.min(.06, dt)); }  // about 30 pictures a second is plenty for light and snow
-    raf = requestAnimationFrame(frame);
+    if (still() || !moves()) return draw();
+    last = Math.min(last, ms);
+    const dt = Math.min(.06, (ms - last) / 1000); last = ms; window.Home?.paint(dt); moods(dt); next();
   }
   const draw = () => { if (app.dataset.view !== "overview") { $("#mood").width = 1; return; } window.Home?.paint(0); moods(0); };
-  const play = () => { if (raf) return; if (still()) return draw(); last = performance.now(); raf = requestAnimationFrame(frame); };
+  const play = () => { if (raf) return; if (still() || !moves()) return draw(); last = performance.now(); next(); };
   const arrive = () => { arrived = performance.now() + 5000; play(); };  // turning Gaming on may move for five seconds, then it stands still
 
   // ---------- the clock and the weather ----------
@@ -263,7 +266,7 @@ const Look = (() => {
       <h3>Backdrop</h3><div class="set">${BACKS.map(v => `<button data-k="back" data-v="${v}">${v}</button>`).join("")}<button id="own-photo">Your picture</button></div><input type="file" id="photo-file" accept="image/*" hidden>
       <div class="sws">${sw("move", "Moving effects")}${sw("days", "Change the mood on special days")}</div><p class="lnote">Everything stands still while you play, and when Lanes isn't in front.</p></section>
     <section hidden><h3>Layout</h3>${set("layout", ["One row", "One at a time", "Just names"])}<h3>Size</h3>${set("size", ["Compact", "Normal", "Large"])}
-      <h3>Show</h3>${sw("used", "Most used modes first")}${sw("read", "CPU, GPU and memory")}${sw("clock", "Clock and weather")}${sw("ctl", "Quick controls")}${sw("dock", "Dock")}${sw("dnames", "Names in the dock")}
+      <h3>Show</h3>${sw("used", "Most used modes first")}${sw("read", "CPU, GPU and memory")}${sw("clock", "Clock and weather")}${sw("top", "What's playing, internet and disk")}${sw("ctl", "Quick controls")}${sw("dock", "Dock")}${sw("dnames", "Names in the dock")}
       <button class="btn sm" id="look-dock">Choose the dock's tools</button></section>`;
   function sync() {
     $$("[data-k]", panel).forEach(b => b.setAttribute("aria-pressed", L[b.dataset.k] === b.dataset.v && !(b.dataset.k === "theme" && L.own)));

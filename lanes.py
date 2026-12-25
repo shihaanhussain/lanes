@@ -236,6 +236,7 @@ def edit_profiles_file():
     return PROFILES
 
 
+@store.one()
 def profiles():
     try:  # an edit made in profiles.json (Edit modes) is newer than the database: take it in
         if PROFILES.stat().st_mtime > store.updated("profiles") + 1:
@@ -316,9 +317,18 @@ RA_FILES = ("installer.exe", "uninstaller.exe", "rawaccel.exe", "wrapper.dll", "
 RA_SYS = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "drivers" / "rawaccel.sys"
 
 
+_SAME = {}  # both files' size and time -> were they equal: read in full once, and again when either changes
+
+
 def _same_file(a, b):
     try:
-        return a.stat().st_size == b.stat().st_size and a.read_bytes() == b.read_bytes()
+        x, y = a.stat(), b.stat()
+        if x.st_size != y.st_size:
+            return False
+        mark = (x.st_size, x.st_mtime_ns, x.st_ctime_ns, y.st_mtime_ns, y.st_ctime_ns)
+        if _SAME.get((a, b), (None,))[0] != mark:
+            _SAME[a, b] = mark, a.read_bytes() == b.read_bytes()
+        return _SAME[a, b][1]
     except OSError:
         return False
 
@@ -509,9 +519,12 @@ def vibrance_loop():
     gamescreen.restore_all()  # a resolution left from a crash
     last, res_on, res_failed = None, None, None
     global VIB_NOW
+    cfg, seen, read_at = None, None, 0.0
     while not STOP.wait(0.3):
         try:
-            cfg = vib_cfg()
+            if seen != store.WRITES[0] or time.monotonic() - read_at > 3:  # three seconds: another process may have saved
+                seen, read_at = store.WRITES[0], time.monotonic()
+                cfg = vib_cfg()
         except Exception as e:  # a settings hiccup must not end the thread with a game's level left on screen
             log(f"vibrance settings: {e!r}")
             continue
@@ -2150,7 +2163,8 @@ def daemon():
     # shortcut: jobs running before a daemon restart are forgotten, not re-adopted
     # shortcut: priorities raised before a crash stay raised until that app restarts; harmless
     # mouse curve files lost (a cleaned ~/.lanes)? lanes.db remembers them: write them back
-    with_curves = [k[6:] for k in ("mouse:everyday", *(f"mouse:{n}" for n in profiles())) if store.get(k)]
+    with store.one():
+        with_curves = [k[6:] for k in ("mouse:everyday", *(f"mouse:{n}" for n in profiles())) if store.get(k)]
     for name in with_curves:
         if not (MOUSE / f"{name}.json").exists():
             MOUSE.mkdir(parents=True, exist_ok=True)

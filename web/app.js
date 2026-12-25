@@ -220,7 +220,8 @@ function renderSettings() {
 }
 
 async function tick() {
-  try { S = await api.state(); } catch (e) { return setTimeout(tick, 2000); }
+  clearTimeout(tick.t);
+  try { S = await api.state(); } catch (e) { tick.t = setTimeout(tick, 2000); return; }
   if (!tick.shiftSaid && S.shift_keys?.length) {
     tick.shiftSaid=true;
     for (const cell of $$("#shortcut-keys td:first-child")) {
@@ -238,8 +239,9 @@ async function tick() {
   }
   renderHeader(); renderKpis(); Dashboard.chart(); renderVram(); renderTiles(); renderOptimized(); renderJobs(); renderSettings();
   if (tab === "focus") renderPomo();
-  setTimeout(tick, 1000);
+  clearTimeout(tick.t); tick.t = setTimeout(tick, document.hidden ? 10000 : 1000);  // nobody is looking: hardly ask
 }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && tick.t) tick(); });
 
 // ---------- mouse ----------
 // Curves go to Raw Accel's own driver through Lanes' bridge. The graph is Raw Accel's own maths (mouse_curve),
@@ -2863,6 +2865,8 @@ function renderNow() {
   setVal(box, all.join(""));
   const next = nextLine(n);  // Home says one thing at a time, and only when something needs you
   setVal($("#h-note"), next ? `<span>${esc(next[1])}</span><button data-next="${next[0]}">${esc(next[2])}</button><button class="nx" data-later="${next[0]}">Not now</button>` : "");
+  Top.numbers();
+  if (renderNow.line !== !!next) { renderNow.line = !!next; window.Home?.layout(); }  // the cards make room for it
   const chips = [...box.children];  // narrow window: the least important chips go first, from the right
   for (let i = chips.length - 1; i > 0 && box.scrollWidth > box.clientWidth; i--) chips[i].hidden = true;
 }

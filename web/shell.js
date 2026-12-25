@@ -8,7 +8,9 @@ const TOOLS = [
   ["Your PC", [["This PC", "cpu", "pc"], ["Disk space", "hdd", "clean", "Disk space"], ["Memory", "ram", "", () => showHogs("all")], ["Clean up", "broom", "clean"], ["Optimizer", "gauge", "optimize"], ["Installed apps", "layers", "pc", "Installed apps", "Apps"], ["Temperatures", "thermo", "pc", "Temperatures", "Heat"], ["Startup apps", "power", "settings", "Startup apps", "Startup"]]],
   ["Play", [["Mouse", "mouse", "mouse"], ["Vibrance", "palette", "vibrance"], ["Display", "monitor", "monitors"], ["Smoothness", "activity", "smooth"], ["Add a game", "plus", "", () => $("#add-game").click(), "Add game"]]],
   ["Lanes", [["Modes", "zap", "modes"], ["Queue", "clock", "modes", () => { shellGo("modes"); $("#jobs-card").scrollIntoView({ block: "start" }); }], ["Look and feel", "spark", "", () => Look.open(true), "Look"], ["Hotkeys", "code", "settings", "Hotkeys"], ["Settings", "sliders", "settings"]]]];
-const DOCK = ["Files", "Downloads", "Search", "Screenshots", "Internet speed", "Disk space", "Memory", "Clean up", "Mouse", "Display", "Look and feel"], DOCK_MOST = 12;
+// The dock runs from edge to edge: as many of these as the window has room for, the everyday ones first.
+const DOCK = ["Files", "Downloads", "Search", "Screenshots", "Convert", "Internet speed", "Disk space", "Memory", "Clean up", "Mouse", "Display", "Look and feel", "Installed apps", "Screen recorder", "Optimizer", "Vibrance", "Temperatures", "Startup apps", "Focus timer", "Smoothness", "This PC", "Modes", "Settings"];
+const dockMost = () => Math.max(12, Math.floor((innerWidth - 56) / 84) - 2);
 // Optimizer gathers what makes the PC faster, wherever it lives: [name, what for, page, section]
 const OPTIMIZE = [["Performance check", "What holds your frame rate back, and the fix.", "pc", "Performance check"],
   ["Smoothness", "See your frame rate, and whether Gaming mode helps.", "smooth"],
@@ -79,10 +81,12 @@ function shellList(v) {  // one row for each section, in the page's order; two p
 
 // ---------- the dock and All tools ----------
 const frame = $(".app"), dock = $("#dock"), tools = $("#tools"), ALL = TOOLS.flatMap(g => g[1]);
-const pins = () => (Array.isArray(Look.L.pins) ? Look.L.pins : DOCK).filter(n => ALL.some(t => t[0] === n));
+const order = ALL.map(t => t[0]);
+const dockPicked = () => Array.isArray(Look.L.pins) ? Look.L.pins.filter(n => order.includes(n)) : DOCK.slice(0, dockMost()).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+const pins = () => dockPicked().slice(0, dockMost());
 $("#tools-list").innerHTML = TOOLS.map(([name, list]) => `<div role="group" aria-label="${name}"><h3>${name}</h3>${list.map(t => `<div class="tl"><button data-tool="${esc(t[0])}"${t[0] === "Quick controls" ? ' id="quick-button"' : ""}>${icon(t[1])}${esc(t[0])}</button><button class="pin" data-pin="${esc(t[0])}"></button></div>`).join("")}</div>`).join("");
 function dockDraw() {
-  const mine = pins(), rows = [["Home", "layers", "overview"], ...mine.map(n => ALL.find(t => t[0] === n))];
+  const mine = dockPicked(), rows = [["Home", "layers", "overview"], ...pins().map(n => ALL.find(t => t[0] === n))];
   dock.style.setProperty("--n", rows.length + 1);
   setVal(dock, rows.map(t => `<button data-tool="${esc(t[0])}" aria-label="${esc(t[0])}">${icon(t[1])}<span>${esc(t[4] || t[0])}</span></button>`).join("") + `<button data-all aria-label="All tools" aria-expanded="false">${icon("plus")}<span>All tools</span></button>`);
   $$(".pin", tools).forEach(b => { const on = mine.includes(b.dataset.pin); b.setAttribute("aria-pressed", on); b.textContent = on ? "In dock" : "Add"; b.setAttribute("aria-label", on ? `Take ${b.dataset.pin} out of the dock` : `Put ${b.dataset.pin} in the dock`); });
@@ -113,8 +117,8 @@ tools.addEventListener("click", e => {
   if (e.target === tools) return toolsOpen(false);
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.pin) {
-    const mine = pins(), at = mine.indexOf(b.dataset.pin);
-    if (at >= 0) mine.splice(at, 1); else if (mine.length >= DOCK_MOST) return toast(`The dock holds ${DOCK_MOST} tools. Take one out first.`); else mine.push(b.dataset.pin);
+    const mine = dockPicked(), at = mine.indexOf(b.dataset.pin);
+    if (at >= 0) mine.splice(at, 1); else if (mine.length >= dockMost()) return toast(`The dock holds ${dockMost()} tools here. Take one out first.`); else mine.push(b.dataset.pin);
     Look.L.pins = mine; Look.save(); return dockDraw();
   }
   if (b.id === "tools-pins") return toolsOpen(true, !frame.classList.contains("choosing"));
@@ -177,6 +181,6 @@ document.addEventListener("keydown", e => { if (e.altKey && e.key === "ArrowLeft
 for (const v in SECTIONS) new MutationObserver(() => { if (shellAt === v && !shellSec) shellDraw(); })
   .observe($(`#v-${v} > .stack`), { attributes: true, attributeFilter: ["hidden"], subtree: true });
 tools.inert = true;
-dockDraw();
+dockDraw(); addEventListener("resize", () => { if (dockDraw.most !== dockMost()) { dockDraw.most = dockMost(); dockDraw(); } });
 Look.apply();
 shellTab(document.querySelector(".view.on")?.id.slice(2) || "overview");

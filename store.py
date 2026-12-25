@@ -7,7 +7,7 @@ Runtime hand-offs between Lanes' own processes (state.json, the queue, the admin
 live frame times) stay as small files in ~/.lanes: they change every second and are not worth remembering.
 SQLite in WAL mode, a fresh connection per call, so the window, the engine thread and the watcher can share it.
 """
-import json, os, sqlite3, sys, time
+import json, os, sqlite3, sys, threading, time
 from pathlib import Path
 
 HOME = Path(os.environ.get("LANES_HOME") or Path.home() / ".lanes")
@@ -62,9 +62,32 @@ _ready = False
 from contextlib import contextmanager, closing
 
 
+_mine = threading.local()
+WRITES = [0]  # goes up with every setting this process saves, so a loop can tell when to read again
+
+
+@contextmanager
+def one():
+    """Every read and write inside shares one connection. Opening the file costs far more than reading from it, and
+    the window asks for some thirty settings a second. Also works as a decorator: @store.one()."""
+    if getattr(_mine, "con", None):
+        yield
+        return
+    with _db() as con:
+        _mine.con = con
+        try:
+            yield
+        finally:
+            _mine.con = None
+
+
 @contextmanager
 def _db():
     global _ready
+    if getattr(_mine, "con", None):
+        with _mine.con:  # still saved at once, not when the block ends
+            yield _mine.con
+        return
     DB.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(DB, timeout=15)
     if not _ready:
@@ -95,11 +118,13 @@ def put(key, value):
     with _db() as con:
         con.execute("INSERT INTO settings VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
                     "updated=excluded.updated", (key, json.dumps(value), time.time()))
+    WRITES[0] += 1
 
 
 def delete(key):
     with _db() as con:
         con.execute("DELETE FROM settings WHERE key=?", (key,))
+    WRITES[0] += 1
 
 
 def add_session(rec):
