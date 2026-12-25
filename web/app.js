@@ -100,8 +100,8 @@ function renderKpis() {
   m.classList.toggle("live", S.live);
   const mv = $(".val", m);
   mv.classList.toggle("off", !S.armed);
-  setVal(mv, esc(S.armed || "Off"));
-  setVal($(".sub", m), esc(S.armed ? { on: "on now", waiting: "waits for a game", stopped: "Lanes stopped" }[S.status] : "no mode"));
+  setVal(mv, esc(S.armed || "No mode on"));
+  setVal($(".sub", m), esc(S.armed ? { on: "on now", waiting: "waits for a game", stopped: "Lanes stopped" }[S.status] : "Pick one below. Everything goes back when you stop."));
   const kpi = (id, v, sub, hot, data, max) => {
     const el = $(id);
     el.classList.toggle("hot", !!hot);
@@ -2357,13 +2357,13 @@ function hogRow(r) {
        <button class="btn sm ghost" data-hog="pause" data-n="${n}" data-tip="Freeze it until you resume. Frees CPU and GPU.">Pause</button>
        <button class="btn sm ghost" data-hog="close" data-n="${n}">Close</button>
        <button class="btn sm ghost" data-hog="end" data-n="${n}" data-tip="Ends it now. Anything not saved in it is lost.">End task</button>
-       <button class="btn sm ghost" data-hog="tree" data-n="${n}" data-tip="Ends it and every program it started.">End tree</button>`;
-  return `<tr><td><div class="app-cell">${appIco(r)}<div><div class="hog-name">${n.replace(/\.exe$/i, "")}</div>${r.pids.length > 1 ? `<div class="muted small">${r.pids.length} processes</div>` : ""}</div></div></td>
+       <button class="btn sm ghost tech" data-hog="tree" data-n="${n}" data-tip="Ends it and every program it started.">End tree</button>`;
+  return `<tr><td><div class="app-cell">${appIco(r)}<div>${plainCell(r.name, r, r.pids.length)}</div></div></td>
     <td class="num">${hogBar(r.cpu)}</td><td class="num">${hogBar(r.gpu)}</td><td class="num">${r.ram.toFixed(1)} GB</td>
     <td>${state}</td><td class="hog-acts">${acts}</td></tr>`;
 }
 function appRow(r, asked) {
-  const kind = r.kind === "window" ? `<span class="chip">Window</span>` : `<span class="chip" data-tip="Runs with no window: a helper, launcher or leftover script.">Background</span>`;
+  const kind = r.kind === "window" ? "" : `<span class="hog-need" data-tip="Runs with no window: a helper, launcher or leftover script.">Background</span>`;
   const act = asked.has(r.key) && r.polite
     ? `<span class="muted small">Still open: close it from its own window or tray</span>`
     : asked.has(r.key)
@@ -2371,15 +2371,20 @@ function appRow(r, asked) {
     : r.polite ? `<button class="btn sm ghost" data-app="close" data-k="${esc(r.key)}" data-tip="The same request as clicking its X. Lanes never ends this app itself.">Close</button>`
     : `${r.kind === "window" ? `<button class="btn sm" data-app="close" data-k="${esc(r.key)}" data-tip="Like clicking its X: it can ask you to save.">Close</button>` : ""}
        <button class="btn sm ghost" data-app="end" data-k="${esc(r.key)}" data-tip="Ends it now. Anything not saved in it is lost.">End task</button>
-       <button class="btn sm ghost" data-app="tree" data-k="${esc(r.key)}" data-tip="Ends it and every program it started.">End tree</button>`;
-  return `<tr><td><div class="app-cell">${appIco(r)}<div><div class="hog-name">${esc(r.label)}</div>${r.n > 1 ? `<div class="muted small">${r.n} processes</div>` : ""}</div></div></td>
+       <button class="btn sm ghost tech" data-app="tree" data-k="${esc(r.key)}" data-tip="Ends it and every program it started.">End tree</button>`;
+  return `<tr><td><div class="app-cell">${appIco(r)}<div>${plainCell(r.key || r.label, r, r.n)}</div></div></td>
     <td>${kind}</td><td class="num">${hogBar(r.cpu)}</td><td class="num">${r.ram >= 0.05 ? r.ram.toFixed(1) + " GB" : "—"}</td><td class="hog-acts">${act}</td></tr>`;
+}
+const svcWhat = s => PLAIN_SVC[s.name.toLowerCase()] || "";
+function plainCell(name, r, n, extra = "") {  // the plain name and what it does; the real file name shows with technical details on
+  const p = plain(name, r);
+  return `<div class="hog-name">${esc(p.name)}</div><div class="muted small">${esc(p.what)}</div><div class="muted small tech">${esc(String(r.name || r.label || name) + (n > 1 ? ` · ${n} processes` : "") + extra)}</div>`;
 }
 function sysRow(r) {
   const tip = r.why === "windows" ? "Part of Windows. Ending it can crash or sign out the PC, so Lanes offers nothing here."
     : "A driver, security, VPN or service program. Ending it can drop the display, sound, connection or protection.";
-  return `<tr class="sys"><td><div class="app-cell">${appIco(r)}<div><div class="hog-name">${esc(r.label)}</div>${r.n > 1 ? `<div class="muted small">${r.n} processes</div>` : ""}</div></div></td>
-    <td><span class="chip" data-tip="${tip}">${r.why === "windows" ? "Windows" : "Protected"}</span></td><td class="num">${hogBar(r.cpu)}</td><td class="num">${r.ram >= 0.05 ? r.ram.toFixed(1) + " GB" : "—"}</td><td></td></tr>`;
+  return `<tr class="sys"><td><div class="app-cell">${appIco(r)}<div>${plainCell(r.name || r.key || r.label, r, r.n)}</div></div></td>
+    <td><span class="hog-need" data-tip="${tip}">Needed</span></td><td class="num">${hogBar(r.cpu)}</td><td class="num">${r.ram >= 0.05 ? r.ram.toFixed(1) + " GB" : "—"}</td><td></td></tr>`;
 }
 const fmtMB = mb => mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : mb >= 1 ? Math.round(mb) + " MB" : "—";
 function procRow(r) {
@@ -2388,14 +2393,14 @@ function procRow(r) {
     lanes: ["Lanes", "Lanes itself."] }[r.why];
   const act = r.can === "end" ? `<button class="btn sm ghost" data-proc="end" data-pid="${r.pid}" data-n="${esc(r.name)}" data-tip="Ends this one process now. Anything not saved in it is lost.">End task</button>`
     : r.can === "close" ? `<button class="btn sm ghost" data-proc="close" data-pid="${r.pid}" data-n="${esc(r.name)}" data-tip="The same request as clicking its X. Lanes never ends this app itself.">Close</button>`
-    : why ? `<span class="chip" data-tip="${why[1]}">${why[0]}</span>` : "";
-  return `<tr${r.can ? "" : ` class="sys"`}><td><div class="app-cell">${appIco(r)}<div><div class="hog-name">${esc(r.name)}</div>${r.parent_name ? `<div class="muted small">from ${esc(r.parent_name)}</div>` : ""}</div></div></td>
-    <td class="num">${r.pid}</td><td class="num">${hogBar(r.cpu)}</td><td class="num">${fmtMB(r.ram)}</td><td>${r.window ? `<span class="chip">Window</span>` : ""}</td><td class="hog-acts">${act}</td></tr>`;
+    : why ? `<span class="hog-need" data-tip="${why[1]}">${r.why === "lanes" ? "Lanes" : "Needed"}</span>` : "";
+  return `<tr${r.can ? "" : ` class="sys"`}><td><div class="app-cell">${appIco(r)}<div>${plainCell(r.name, r, 0, r.parent_name ? ` · from ${r.parent_name}` : "")}</div></div></td>
+    <td class="num tech">${r.pid}</td><td class="num">${hogBar(r.cpu)}</td><td class="num">${fmtMB(r.ram)}</td><td>${r.window ? `<span class="chip">Window</span>` : ""}</td><td class="hog-acts">${act}</td></tr>`;
 }
 function svcRow(s) {
   const st = s.state === "running" ? `<span class="chip done">Running</span>` : s.state === "stopped" ? `<span class="chip">Stopped</span>` : `<span class="chip warn">${esc(s.state)}</span>`;
-  return `<tr><td><div class="hog-name">${esc(s.display)}</div><div class="muted small">${esc(s.name)}</div></td><td>${st}</td>
-    <td class="muted">${esc(s.start)}</td><td class="num">${s.pid || "—"}</td></tr>`;
+  return `<tr><td><div class="hog-name">${esc(s.display)}</div>${svcWhat(s) ? `<div class="muted small">${esc(svcWhat(s))}</div>` : ""}<div class="muted small tech">${esc(s.name)}</div></td><td>${st}</td>
+    <td class="muted">${esc(s.start)}</td><td class="num tech">${s.pid || "—"}</td></tr>`;
 }
 const PERF_N = 60;
 function perfLine(vals, max, cls) {
@@ -2430,7 +2435,7 @@ async function showHogs(view = "busy") {
     <p class="hog-intro"></p>
     <div class="hog-tools" hidden><input class="field sm" type="search" placeholder="Search" data-find><label class="chk" data-svc-run><input type="checkbox"> Running only</label><span class="spacer"></span><span class="muted small" data-count></span><button class="btn sm ghost" data-svc-open data-tip="Windows' own Services window, where a service can be started, stopped or set up.">Open Services</button></div>
     <div class="hog-wrap"><table><thead></thead><tbody></tbody></table><div class="perf-grid" hidden></div></div>
-    <div class="acts"><span class="muted small hog-note"></span><div class="spacer"></div>
+    <div class="acts"><button class="btn sm ghost" data-tech aria-pressed="false">Show technical details</button><span class="muted small hog-note"></span><div class="spacer"></div>
       <button class="btn ghost" data-undo-all>Undo all</button><button class="btn" data-ease-all>Ease all</button><button class="btn primary" data-x>Done</button></div></div>`;
   let open = true, rows = [], apps = { apps: [], hidden: 0, system: [] }, busyNow = false, loaded = false, showSys = false;
   let procs = [], svcs = { list: [] }, sortBy = ["ram", -1], find = "", runOnly = false, perfH = [], perfPrev = null;
@@ -2438,23 +2443,23 @@ async function showHogs(view = "busy") {
   const easable = r => !r.front && !r.locked && !r.eased && !r.held && r.cpu >= 5;
   const INTRO = {
     busy: `Background apps using your processor or graphics card right now. <b>Ease</b> lowers an app's priority so the one you're using goes first; <b>Pause</b> freezes it, freeing CPU and GPU; <b>End task</b> ends it now. Riot, Vanguard and Windows itself are never listed.`,
-    all: `Everything running, idle apps too. <b>Close</b> works like clicking X, so an app can ask you to save first. <b>End task</b> ends it now; <b>End tree</b> also ends every program it started. Scripts are split by what they run.`,
-    procs: `Every process on its own row, like Task Manager's Details. Click a column to sort. <b>End task</b> ends that one process. Windows' own and protected processes are shown with nothing to press; Riot, Vanguard and other anti-cheat are never listed.`,
+    all: `Everything running, idle apps too. <b>Close</b> is like clicking its X, so it can ask you to save. <b>End task</b> stops it at once, and anything not saved is lost.`,
+    procs: `Everything running, one row each. Click a column to sort. <b>End task</b> ends that one process. Windows' own and protected processes are shown with nothing to press; Riot, Vanguard and other anti-cheat are never listed.`,
     svcs: `Windows services and whether they run. Lanes only lists them; to start, stop or change one, use <b>Open Services</b>. Anti-cheat services are never listed.`,
     perf: `Live use over the last minute.`,
   };
   const head = {
     busy: `<tr><th>App</th><th class="num">CPU</th><th class="num">GPU</th><th class="num">RAM</th><th></th><th></th></tr>`,
     all: `<tr><th>App</th><th></th><th class="num">CPU</th><th class="num">RAM</th><th></th></tr>`,
-    procs: `<tr><th data-sort="name">Process</th><th class="num" data-sort="pid">PID</th><th class="num" data-sort="cpu">CPU</th><th class="num" data-sort="ram">RAM</th><th></th><th></th></tr>`,
-    svcs: `<tr><th>Service</th><th>State</th><th>Starts</th><th class="num">PID</th></tr>`,
+    procs: `<tr><th data-sort="name">Process</th><th class="num tech" data-sort="pid">PID</th><th class="num" data-sort="cpu">CPU</th><th class="num" data-sort="ram">RAM</th><th></th><th></th></tr>`,
+    svcs: `<tr><th>Service</th><th>State</th><th>Starts</th><th class="num tech">PID</th></tr>`,
     perf: "",
   };
   const shown = () => {
     const q = find.trim().toLowerCase();
     if (view === "procs") {
       const [k, dir] = sortBy;
-      return procs.filter(r => !q || r.name.toLowerCase().includes(q) || String(r.pid) === q)
+      return procs.filter(r => !q || (r.name + " " + plain(r.name, r).name).toLowerCase().includes(q) || String(r.pid) === q)
         .sort((a, b) => (k === "name" ? a.name.localeCompare(b.name) : a[k] - b[k]) * dir);
     }
     return (svcs.list || []).filter(s => (!runOnly || s.state === "running") && (!q || s.display.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)));
@@ -2519,6 +2524,9 @@ async function showHogs(view = "busy") {
       }
     } finally { busyNow = false; }
   };
+  const tech = on => { $(".hogs", bg).classList.toggle("tech-on", on); $("[data-tech]", bg).textContent = on ? "Hide technical details" : "Show technical details"; $("[data-tech]", bg).setAttribute("aria-pressed", on); localStorage.setItem("lanes-tech", on ? "1" : ""); };
+  tech(!!localStorage.getItem("lanes-tech"));
+  $("[data-tech]", bg).onclick = () => tech(!$(".hogs", bg).classList.contains("tech-on"));
   seg($("#hog-view", bg), view, v => { view = v; loaded = false; find = ""; $("[data-find]", bg).value = ""; draw(); load(); });
   $("[data-find]", bg).addEventListener("input", e => { find = e.target.value; draw(); });
   $("[data-svc-run] input", bg).addEventListener("change", e => { runOnly = e.target.checked; draw(); });
@@ -2707,6 +2715,7 @@ function showTab(v) {
   if(v!=="pc" && !$("#noise-stop").disabled)$("#noise-stop").click();
   tab = v;
   $$(".view").forEach(el => el.classList.toggle("on", el.id === "v-" + v));
+  window.shellTab?.(v);
   if (v === "mouse") { loadMouse(); loadDpi(); call("vib").then(v => { V = v; loadGames(); }); }
   if (v === "vibrance") loadVib();
   if (v === "smooth") { loadSmooth(); loadHistory(); }
@@ -2782,7 +2791,7 @@ function popMenu(anchor, items) {
 }
 function goTab(v, sel) {
   seg($("#tabs"), v, showTab); showTab(v);
-  if (sel) setTimeout(() => { const el = typeof sel === "string" ? $(sel) : sel; el?.scrollIntoView({ block: "start", behavior: "smooth" }); el?.classList.add("flash"); setTimeout(() => el?.classList.remove("flash"), 1400); }, 60);
+  if (sel) setTimeout(() => { const el = typeof sel === "string" ? $(sel) : sel; revealSection(el); el?.scrollIntoView({ block: "start", behavior: "smooth" }); el?.classList.add("flash"); setTimeout(() => el?.classList.remove("flash"), 1400); }, 60);
 }
 function renderNow() {
   const n = NOW, box = $("#now");

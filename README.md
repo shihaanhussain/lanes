@@ -2,7 +2,147 @@
 
 A Windows 11 desktop & laptop control hub that tunes your PC only while you need it — gaming, coding, rendering, streaming, or local AI — and restores every setting cleanly when you stop.
 
-## Highlights (`v1.60.0` development source)
+## Install Lanes
+
+Lanes runs on **64-bit Windows 11**. It installs for your account only and needs no administrator.
+
+Lanes isn't signed yet, so on some PCs Windows blocks the double-click installer. The Python way below works on those too, because Windows trusts the signed Python that runs Lanes. Nothing in Windows' security has to be turned off.
+
+### Which way is mine?
+
+| Your PC | Use |
+|---|---|
+| Not sure, or Windows said "Smart App Control blocked an app" | [The Python way](#the-python-way) |
+| You already have Lanes | [Update or repair](#update-or-repair) |
+| Smart App Control is off and you want to double-click | [The Setup file](#the-setup-file) |
+| Python is already there | [The Python way](#the-python-way), from step 2 |
+| No administrator, or a work or school PC | [No administrator](#no-administrator) |
+| No internet | [Without internet](#without-internet) |
+| Snapdragon (ARM), Windows 10 or S mode | [Not supported or not tested](#not-supported-or-not-tested) |
+
+To check Smart App Control: **Windows Security > App & browser control > Smart App Control settings**.
+
+The brand of PC, processor or graphics card doesn't change anything here. Lanes looks at the hardware when it opens and shows what it can control.
+
+### The Python way
+
+Open **Terminal** or **PowerShell** from the Start menu. Paste one block at a time and wait for it to finish.
+
+**1. Get Python**, from python.org through Windows' own installer:
+
+```powershell
+winget install --id Python.Python.3.14 -e --source winget
+```
+
+Close the window and open a new one, so Windows finds Python. No `winget`? Download Python 3.14 (64-bit) from [python.org](https://www.python.org/downloads/windows/).
+
+**2. Check it's there.** This should print `Python 3.14` and a number:
+
+```powershell
+py -3.14 --version
+```
+
+**3. Download Lanes and unpack it:**
+
+```powershell
+cd $HOME\Downloads
+curl.exe -L -o lanes.zip https://github.com/shihaanhussain/lanes/archive/refs/heads/main.zip
+Expand-Archive lanes.zip -DestinationPath lanes-source -Force
+cd lanes-source\lanes-main
+```
+
+**4. Get the parts Lanes uses:**
+
+```powershell
+py -3.14 -m pip install -r build\requirements.txt
+```
+
+**5. Install:**
+
+```powershell
+py -3.14 -B build\install_runtime.py
+```
+
+Open **Lanes** from the Desktop or the Start menu. You can delete `lanes.zip` and `lanes-source` from Downloads. Keep Python: Lanes needs it.
+
+<details><summary>With Git instead of the zip (step 3)</summary>
+
+```powershell
+git clone https://github.com/shihaanhussain/lanes.git
+cd lanes
+```
+</details>
+
+### Update or repair
+
+Your modes and settings are kept.
+
+1. In Lanes, press **Quit**. The X only hides it.
+2. Do steps 3, 4 and 5 of [the Python way](#the-python-way) again. The same steps update an older Lanes and repair a broken one.
+
+### The Setup file
+
+For PCs with Smart App Control off. No Python needed.
+
+1. Open [Releases](https://github.com/shihaanhussain/lanes/releases/latest) and download `Lanes-Setup-<version>.exe`.
+2. Open it and choose **Install**. If Lanes is already there, from version 1.55 on it offers **Update**, **Repair** and **Uninstall** instead.
+
+Windows may say it doesn't know the publisher, because the file isn't signed yet. If Smart App Control blocks it, leave Smart App Control on and use the Python way. The Python way also gives you the newest version: the latest published Setup file can be older.
+
+### No administrator
+
+Lanes never needs one to install. If Python asks for one, install it for your account only, then carry on from step 2:
+
+```powershell
+winget install --id Python.Python.3.14 -e --source winget --scope user
+```
+
+A work or school PC can block new programs altogether. Only its IT team can allow Lanes there. Without an administrator, Lanes works, and the few tweaks that need one stay off.
+
+### Without internet
+
+On a PC with internet and Python 3.14, do steps 3 and 4, then collect the parts:
+
+```powershell
+py -3.14 -m pip download -r build\requirements.txt -d parts
+```
+
+Copy the whole `lanes-main` folder and the Python installer to the other PC. Install Python there, open a terminal in `lanes-main`, and run:
+
+```powershell
+py -3.14 -m pip install --no-index --find-links parts -r build\requirements.txt
+py -3.14 -B build\install_runtime.py
+```
+
+### Uninstall
+
+1. In Lanes, press **Quit**.
+2. Open **Settings > Apps > Installed apps > Lanes > Uninstall**.
+
+Your settings stay in the `.lanes` folder in your user folder, in case you come back. Delete that folder to remove them too.
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `py is not recognized` | Close the terminal and open a new one. Still there? Install Python again from step 1. |
+| `No suitable Python runtime found` | You have a different Python. Do step 1. |
+| `winget is not recognized` | Update **App Installer** in the Microsoft Store, or get Python from python.org. |
+| `Smart App Control blocked an app` | You opened the Setup file or `Lanes.exe`. Use the Python way. |
+| `No such file or directory: build\requirements.txt` | You're in the wrong folder. Run the last line of step 3 again. |
+| Lanes asks for WebView2 | Install Microsoft's free [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (Evergreen). Windows 11 normally has it. |
+| Old screens after an update | Press **Quit** in Lanes and open it again. |
+
+Still stuck? [Open an issue](https://github.com/shihaanhussain/lanes/issues) with the message you saw. Leave out personal details.
+
+### Not supported or not tested
+
+- **Windows 10:** not supported.
+- **Windows 11 in S mode:** only runs Store apps, so Lanes can't install.
+- **Snapdragon and other ARM PCs:** not tested. Hardware controls may be missing.
+- **AMD and Intel graphics:** Lanes has support for them, but it's been tried on NVIDIA PCs only.
+
+## Highlights (`v1.61.0` development source)
 
 - **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.
 - **Anti-Cheat Safe by Design**: Zero game injection, zero custom kernel drivers, never modifies Vanguard, FACEIT, EAC, or BattlEye. Crash watcher restores every paused process, power setting, mouse/audio profile, and desktop GPU fan target automatically.
@@ -17,26 +157,11 @@ A Windows 11 desktop & laptop control hub that tunes your PC only while you need
 - **Search & Downloads**: Find files by name or by the words inside PDFs, Office files, notes, code and screenshots, with the index kept on your PC. Download files, videos or their sound from a link, with pause and resume, a speed limit and later starts. Pick from every file a web page links to, take a numbered series, check a file against its checksum, carry on from a new link when the old one runs out, and sleep or shut down when all is finished. Tidy your Downloads and other folders into folders by rules you can change, with a list to approve first and Undo.
 - **Cleanup & Local AI Queue**: Junk/duplicate/storage analyzer with a Recycle Bin button, project junk (`node_modules`, `venv`, build output), old installers, uninstall leftovers, Microsoft Store apps, apps that came with Windows (with advice, and a way back), a never-clean list, Windows drive optimize, privacy permission review, backup-first orphan task & Win32 service cleanup, local Ollama/LM Studio/CLI verification, multi-GPU VRAM budgeting, Ollama VRAM unload, and GGUF GPU layer recommendations.
 
-## Install & Run
+## For developers
 
-### Option 1 — Download with Python included (no setup needed)
-From `v1.55.0`, each release carries `Lanes-Setup-<version>.exe`: download it and open it. `Lanes-<version>-win64.zip` is the same thing as a folder (from `v1.50.0`): extract it and double-click **Lanes Setup**. Setup looks at the PC first. A new PC gets **Install**; a PC that already has Lanes gets **Update** (when the download is newer), **Repair** and **Uninstall**. It installs for your account only, needs no administrator and no Python. Lanes starts through the signed `pythonw.exe` in its own folder, so Smart App Control stays on. Setup itself is not signed yet, so Windows may ask before running it or, with Smart App Control on, refuse it; use Option 2 then.
+Build the download with Python included: `python -B build/make_bundle.py`. Signing through [SignPath Foundation](https://signpath.org) is prepared in [`.github/workflows/build-and-sign.yml`](.github/workflows/build-and-sign.yml).
 
-Build it yourself with `python -B build/make_bundle.py`.
-
-### Option 2 — Signed Python Runtime Install (from source)
-Windows 11 Smart App Control blocks unsigned standalone `.exe` builds. Launching Lanes through the official Python Software Foundation–signed `pythonw.exe` keeps Smart App Control fully enabled with zero blocks:
-
-```powershell
-# Install Python 3.14 (x64) from python.org, then:
-python -m pip install -r build/requirements.txt
-python -B build/install_runtime.py
-```
-
-### Option 3 — Latest Published Release (`v1.40.0`)
-Download from [GitHub Releases](https://github.com/shihaanhussain/lanes/releases/latest). Free trusted CA signing via [SignPath Foundation](https://signpath.org) is wired in [`.github/workflows/build-and-sign.yml`](.github/workflows/build-and-sign.yml) for signed `2.0` binary releases.
-
-## Testing
+### Testing
 
 ```powershell
 # Run the 44 isolated Python source test suites (add --all for 17 more that read this PC)

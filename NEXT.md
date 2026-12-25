@@ -2,6 +2,16 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.61.0
+
+- `web/shell.js`: the frame. Five places over the old tabs, which stay in the page hidden (`#tabs`), so links, search and tests keep working. Mouse, Clean, This PC and Settings open as a list, one section at a time. A card missing from `SECTIONS` still gets a row under its own heading. The self-test opens every section.
+- `web/plain.js`: plain names and one line for about 100 programs and 30 services. Only what is known; an unknown one says so and suggests looking it up.
+- `web/style.css`: the last part holds the new look: no cards, thin lines, one Mode panel.
+- README opens with an install guide for each kind of PC (also on `main`).
+- Checked for a Microsoft Store edition: see ROADMAP. A trial package waits for Developer Mode on the owner's PC.
+- `fetch` failed once in a full parallel run ("pause stops it and keeps what it has") and passed alone twice: its timing under load.
+- Not tested for real: a laptop's screen, a PC with Smart App Control on.
+
 # Lanes 1.60.0
 
 - `reddit.py`: Reddit answers programs with "blocked by network security" and people with a "prove your humanity" page. Lanes opens the post in a visible window, the user passes the check, and Lanes reads that one post's element (`t3_<id>`). `v.redd.it` and `i.redd.it` links need no window. Tested for real: a direct video and a picture. Not tested for real: the post page after the check, as only a person may pass it.

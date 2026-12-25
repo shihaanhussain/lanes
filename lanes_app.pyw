@@ -25,7 +25,7 @@ import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, check
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.60.0"
+VERSION = "1.61.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -2618,9 +2618,14 @@ def selftest():
                             break
                         time.sleep(.1)
                     check("power editor loaded",js("document.querySelectorAll('#power-grid input').length===8 && document.querySelectorAll('#power-grid select').length===4 && !!document.getElementById('policy-draft').onchange && document.getElementById('power-label').textContent.length>0"))
+                    js("openSection('Device controls')")  # its section, or there is nothing to measure
                     js("document.getElementById('policy-card').open=true")
-                    check("power editor fits",js("document.getElementById('power-grid').scrollWidth<=document.getElementById('power-grid').clientWidth+1"))
+                    check("power editor fits",js("document.getElementById('power-grid').clientWidth>0 && document.getElementById('power-grid').scrollWidth<=document.getElementById('power-grid').clientWidth+1"))
                     js("document.getElementById('policy-card').open=false")
+            lost = js("""(() => { const out = []; for (const v in SECTIONS) { goTab(v); for (const u of units(v)) { if (u.hidden) continue;
+                const n = secOf(v, u)[0]; if (![...document.querySelectorAll('#v-' + v + ' .sec-row')].some(b => b.dataset.sec === n)) out.push(v + ': ' + n);
+                openSection(n); if (!u.offsetHeight && !u.matches('#cl-groups')) out.push(v + ' stays shut: ' + n); shellBack(); } } goTab('overview'); return out.join(', '); })()""")
+            check("every section is listed and opens", lost == "", lost)
             js("document.querySelector('#add-ai').click()")
             for _ in range(50):
                 if js("document.querySelector('#ai-dialog').open"):
