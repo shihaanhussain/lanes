@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink
+import lanes, store, weather, shots, recorder, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.62.0"
+VERSION = "1.63.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -38,7 +38,7 @@ LINKS = [Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/La
 ICONS = {"Meetings":"radio", "Battery Saver":"battery", "Local AI":"cpu", "Presenting":"monitor", "Photo Editing":"palette",
          "Gaming": "gamepad", "Baseline": "gauge", "Code": "code", "Motion design": "spark", "Animation": "film",
          "3D & Rendering": "cube", "Video editing": "clapper", "Streaming": "radio", "Music": "music", "Focus": "target"}
-HOTKEYS = {"G": "Gaming", "F": "Focus", "O": None, "L": "show", "M": "ram", "D": "page", "V": "copied"}  # Ctrl+Alt+<key>
+HOTKEYS = {"G": "Gaming", "F": "Focus", "O": None, "L": "show", "M": "ram", "D": "page", "V": "copied", "S": "shot"}  # Ctrl+Alt+<key>
 NOWIN = 0x08000000
 
 
@@ -444,7 +444,8 @@ class Api(controls.Controls):
         return self.running()
 
     def _daemon(self):
-        finder.busy[0] = fetch.busy[0] = speed.busy[0] = in_game
+        finder.busy[0] = fetch.busy[0] = speed.busy[0] = shots.busy[0] = in_game
+        recorder.done[0] = recorded
         fetch.power[0], fetch.warn[0] = power_down, downloads_ended
         threading.Thread(target=keep_index, daemon=True, name="search updates").start()
         threading.Thread(target=keep_tidy, daemon=True, name="tidy").start()
@@ -499,6 +500,7 @@ class Api(controls.Controls):
                   "ram": "—", "state": ("Waiting · "+str(j["video_gb"])+" GB VRAM minimum"+(" · "+j["adapter"] if j.get("adapter") else "") if j.get("video_gb") else "Waiting")} for j in queued]
         return {
             "version": VERSION, "running": on, "armed": armed, "live": live,
+            "since": st.get("start") if live else None,
             "status": "on" if live else "waiting" if armed and on else "stopped" if armed else "off",
             "modes": [{"name": n, "custom":bool(p.get("custom_tile")) and n not in lanes.DEFAULT_PROFILES, "desc": p.get("desc", ""), "icon": ICONS.get(n, "spark"), "look": modelook.get(n),
                        "auto": bool(p.get("trigger") or p.get("auto_games"))} for n, p in profs.items()],
@@ -887,6 +889,119 @@ class Api(controls.Controls):
 
     def dl_folder(self, path):
         return fetch.set_folder(path)
+
+    # -- screenshots and recording --------------------------------------------------------
+    def shots_state(self):
+        return {"recent": shots.recent(), "options": shots.options(), "busy": bool(in_game())}
+
+    def shots_take(self, mode, ours=True):
+        """Take one. Lanes' own window steps aside first when it was asked from there."""
+        if ours and not in_game():
+            self._window.hide()
+            time.sleep(.3)
+        try:
+            r = shots.pick(str(mode))
+        finally:
+            if ours:
+                show_window()
+        o = shots.options()
+        if r.get("color"):
+            shots.copy_text(r["color"])
+        if r.get("path"):
+            why = shots.copy(r["path"]) if o["copy"] else ""
+            r = {"name": Path(r["path"]).name, "copied": o["copy"] and not why, "open": o["open"], "error": why}
+        return r
+
+    def shot_key(self):
+        """Ctrl+Alt+S: ends a recording, or takes an area or a window."""
+        def go():
+            if recorder.stop():
+                return
+            r = self.shots_take("area", ours=False)
+            if r.get("name") and r["open"]:
+                show_window()
+                self._window.evaluate_js(f"shellGo('shots');shMark({json.dumps(r['name'])})")
+            elif r.get("name") or r.get("error"):
+                tell(r.get("error") or ("Screenshot saved and copied" if r["copied"] else "Screenshot saved"))
+        threading.Thread(target=go, daemon=True, name="screenshot").start()
+
+    def shots_option(self, name, on):
+        return shots.set_option(str(name), on)
+
+    def shots_thumb(self, name):
+        return shots.thumb(name)
+
+    def shots_picture(self, name):
+        return shots.picture(name)
+
+    def shots_save(self, name, data):
+        return shots.save_marked(name, data)
+
+    def shots_copy(self, name):
+        p = shots.path_of(name)
+        return shots.copy(p) if p else "That picture is gone."
+
+    def shots_copy_marked(self, data):
+        return shots.copy_marked(data)
+
+    def shots_words(self, name):
+        p = shots.path_of(name)
+        text, why = shots.read_text(p) if p else ("", "That picture is gone.")
+        if text:
+            shots.copy_text(text)
+        return text, why
+
+    def shots_pin(self, name):
+        return shots.pin(name)
+
+    def shots_remove(self, name):
+        return shots.remove(name)
+
+    def shots_open(self, name, show=False):
+        """Open a capture, show it in its folder, or open the folder itself."""
+        p = shots.path_of(name) if name else shots.folder()
+        if not name:
+            p.mkdir(parents=True, exist_ok=True)
+        if p and name and show:
+            subprocess.Popen(f'explorer.exe /select,"{p}"')
+        elif p:
+            os.startfile(p)
+        return bool(p)
+
+    def rec_state(self):
+        return {**recorder.state(), "helper": dict(dltools.STATE)}
+
+    def rec_option(self, name, value):
+        return recorder.set_option(str(name), value)
+
+    def rec_start(self, what):
+        why = recorder.start(what)
+        if not why:
+            REC_OURS[0] = True
+            self._window.hide()
+        return why
+
+    def rec_stop(self):
+        return recorder.stop()
+
+    def film_open(self):
+        p = self._open_exe("Video", ("Videos (" + ";".join("*" + e for e in recorder.FILMS) + ")", "All files (*.*)"))
+        return recorder.film(p) if p else None
+
+    def film_state(self):
+        return recorder.film()
+
+    def film_look(self, t):
+        return recorder.look(t)
+
+    def film_save(self, t):
+        return recorder.save_still(t)
+
+    def film_scenes(self):
+        return recorder.every_scene()
+
+    def film_stop(self):
+        recorder.stop_scenes()
 
     # -- internet speed ----------------------------------------------------------------
     def speed_state(self):
@@ -1284,6 +1399,46 @@ class Api(controls.Controls):
         lanes.save(UI_PREFS, {**lanes.load(UI_PREFS, {}), "theme": theme})
         return theme
 
+    # -- home ---------------------------------------------------------------------
+    def home_controls(self):
+        """The quick controls on Home. A control this PC doesn't have comes back as None."""
+        out = {"volume": None, "mute": None, "dnd": None, "vib": None}
+        try:
+            s = sound_modes.status()
+            out.update(volume=s.get("volume"), mute=s.get("mute"))
+        except Exception:
+            pass
+        try:
+            out["dnd"] = self.native_dnd()
+        except Exception:
+            pass
+        try:
+            vibrance.displays()
+            cfg = lanes.vib_cfg()
+            out["vib"] = vibrance.percent(cfg.get("windows", 0)) if cfg.get("enabled") and cfg["desktop"] == "custom" else 50
+        except Exception:
+            pass
+        return out
+
+    def home_volume(self, pct):
+        sound_modes.manual({"volume": int(pct)})
+
+    def home_vibrance(self, pct):
+        """The desktop's own level. Normal (50) hands the desktop back and leaves the games' levels alone."""
+        pct = max(50, min(100, int(pct)))
+        if pct == 50:
+            self.vib_opts(desktop="normal")
+        else:
+            self.vib_edit(enabled=True, desktop=pct)
+            self.vib_opts(desktop="custom")
+
+    def mode_uses(self):
+        from collections import Counter
+        return dict(Counter(r["profile"] for r in store.sessions(500) if r.get("profile")))
+
+    def weather(self, town=None):
+        return weather.now(town)
+
     # -- queue --------------------------------------------------------------------
     def _open_exe(self, title, kinds=("Programs (*.exe)",)):
         import webview
@@ -1475,6 +1630,10 @@ class Api(controls.Controls):
         s["everyday"] = store.get("mouse_dpi")
         s["presets"] = [400, 800, 1200, 1600, 3200]
         return s
+
+    def mouse_who(self):
+        s = mousedpi.status()
+        return machine.own_mouse((s["name"] or "Logitech mouse") if s["found"] else "")
 
     def dpi_set(self, value, everyday=False):
         """Set the mouse's DPI now; with everyday, Lanes also puts it back whenever it starts. None or the problem."""
@@ -2145,6 +2304,19 @@ def add_link(link, page=""):
     return fetch.add(link, "best", auto=True, ref=page)
 
 
+REC_OURS = [False]  # the recording was started from Lanes' window, which hid itself
+
+
+def recorded(name, error):
+    """A recording ended, or was never started because the user pressed Esc."""
+    if REC_OURS[0]:
+        REC_OURS[0] = False
+        if not in_game():
+            show_window()
+    elif name or error:
+        tell(error or f"Saved: {name}")
+
+
 def tell(msg):
     """An answer to a key just pressed: shown in any mode but a game's."""
     if TRAY and not in_game():
@@ -2201,6 +2373,10 @@ def keep_boxes():
     while not QUITTING[0]:
         try:
             boxes.tick(BOXES_OFF[0] or in_game())
+            if in_game():  # nothing of Lanes stays over a game, and nothing films it
+                shots.stop()
+                recorder.stop()
+                recorder.stop_scenes()
         except Exception as exc:
             log_crash("boxes", repr(exc))
         time.sleep(3)
@@ -2220,6 +2396,9 @@ def quit_all():
         attempt("search", finder.stop)
         attempt("downloads", fetch.stop)
         attempt("tidy", tidy.stop)
+        attempt("screenshots", shots.stop)
+        attempt("recording", recorder.stop)
+        attempt("stills", recorder.stop_scenes)
         attempt("commands", COMMANDS.stop)
         attempt("browser button", BROWSER.stop)
         BOXES_OFF[0] = True
@@ -2281,6 +2460,8 @@ def hotkey_thread():
             if 1<=msg.wParam<=len(keys):
                 if HOTKEYS[keys[msg.wParam-1]] in ("page","copied"):  # the window in front now, not when its turn comes
                     API.grab(HOTKEYS[keys[msg.wParam-1]])
+                elif HOTKEYS[keys[msg.wParam-1]]=="shot":  # a menu that is open now is still open
+                    API.shot_key()
                 else:
                     ACTIONS.put(("hotkey",keys[msg.wParam-1]))
             elif msg.wParam-action_keys.ID_BASE in action_keys.BOUND:
@@ -2417,7 +2598,7 @@ def main():
                 return
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Lanes.App")
     theme = lanes.load(UI_PREFS, {}).get("theme", "auto")
-    dark = theme == "dark" or theme == "auto" and not _windows_light()
+    dark = theme in ("dark", "black") or theme == "auto" and not _windows_light()
     if not _webview2() and "--selftest" not in sys.argv:
         msgbox("Lanes shows its window with Microsoft's WebView2 Runtime, and this PC doesn't seem to have it.\n\n"
                "It is free from Microsoft: search for \"WebView2 Runtime\" and install the Evergreen version, "
@@ -2586,7 +2767,7 @@ def selftest():
     res, test_started = [], time.time()
 
     def check(name, ok, info=""):
-        res.append({"check": name, "ok": bool(ok), "info": str(info)[:200]})
+        res.append({"check": name, "ok": bool(ok), "info": str(info)[:200], "at": round(time.time() - test_started, 1)})
 
     def drive():
         try:
@@ -2648,14 +2829,22 @@ def selftest():
                         return True
                     time.sleep(0.3)
                 return False
-            check("dashboard controls",js("['dash-audio','pin-mode','density','review-mode'].every(id=>!!document.getElementById(id).onclick) && !!document.getElementById('pulse-enabled').onchange"))
-            check("heartbeat attached",js("!!document.querySelector('#pill[data-tone] .pulse-beam')"))
+            check("dashboard controls",js("['dash-audio','dash-wifi','dash-bluetooth','pin-mode','review-mode','h-dnd'].every(id=>!!document.getElementById(id).onclick)"))
+            check("home shows every mode", js("document.querySelectorAll('#h-alt .row-tile').length") == len(profs) == js("document.querySelectorAll('#h-stage .ht').length"))
+            js("Home.pick(true)")
+            check("mode picker opens and closes", js("document.querySelector('.app').matches('.picking:not(.row)')") and not js("Home.pick(false), document.querySelector('.app').matches('.picking')"))
+            check("quick controls read this PC", until(lambda: not js("document.querySelector('#h-dnd small').textContent").startswith("Checking")), js("document.querySelector('#h-dnd small').textContent + ', sound ' + document.querySelector('#h-sound').parentNode.querySelector('small').textContent"))
+            check("every tool opens", not js("""(() => { const bad = []; for (const t of ALL) { if (typeof t[3] === 'function') continue; runTool(t[0]); if (!document.querySelector('#v-' + t[2]).offsetHeight || (t[3] && shellSec !== t[3])) bad.push(t[0]); } runTool('Home'); return bad.join(', '); })()"""))
+            js("Look.open(true)")
+            check("look and feel opens", js("document.querySelectorAll('#look [aria-pressed=true]').length >= 6 && document.querySelector('.app').matches('.look-on')"))
+            js("Look.open(false)")
             js("document.getElementById('k-cpu').click()")
             check("performance history chart",js("document.getElementById('inspector').open && !!document.getElementById('history-chart')"))
             js("document.getElementById('inspector-close').click(); document.getElementById('review-mode').click()")
             check("saved mode review",until(lambda:js("document.querySelectorAll('#inspector .summary-row').length===6")))
             js("document.getElementById('inspector-close').click()")
-            check("header version",js("document.querySelector('.brand #header-version').textContent")=="v"+VERSION)
+            check("header version",js("document.querySelector('#logo #header-version').textContent")=="v"+VERSION)
+            check("screenshots page",js("['sh-copy','rec-stop','film-open'].every(id=>{const e=document.getElementById(id);return !!(e.onclick||e.onchange)})") and API.shots_state()["options"]["copy"] is True)
             check("desktop mouse rule controls",js("!!document.getElementById('desktop-read').onclick && !!document.getElementById('desktop-save').onclick"))
             check("backup and six-step editor",js("!!document.getElementById('slot-backup').onclick && !!document.getElementById('slot-compare').onclick && document.querySelectorAll('#key-steps select').length===6"))
             check("mode EQ and side buttons",js("!!document.getElementById('eq-link').onclick && typeof sideAction==='function' && document.getElementById('key-slot').options.length===24 && !!document.getElementById('eq-mix')"))
@@ -2956,6 +3145,8 @@ if __name__ == "__main__":
         finder.index_main(sys.argv[2:])
     elif sys.argv[1:2] == ["--fetch"]:
         fetch.worker_main()
+    elif sys.argv[1:2] == ["--shots"]:
+        shots.worker_main()
     elif sys.argv[1:2] == ["--boxes"]:
         boxes.worker_main()
     elif "--fps" in sys.argv:  # started elevated by the admin task: one game's frame times

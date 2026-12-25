@@ -2,13 +2,21 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.63.0
+
+- `web/home.js`: Home. One row of modes by default; `Home.pick(true)` opens the big cards. `web/look.js`: Look and feel, kept in the page's storage on this PC; one canvas for the backdrop, one for the mood, still in a game, behind other windows and with less motion. At most 7% of one processor core on Home, 0.4% elsewhere (measured in headless Edge; the graphics card's share wasn't measured).
+- `web/shell.js`: `TOOLS` is every tool, `DOCK` the ones shown first. A new page needs a hidden tab button, a view, a line in `AREAS` and one in `TOOLS`.
+- `weather.py`: Open-Meteo, only after the user names a town.
+- `shots.py`: the picker is its own process (`--shots`). `recorder.py`: ffmpeg takes the picture (Desktop Duplication, or GDI where that can't be used), WASAPI through ctypes takes the sound; the first picture's time comes from ffmpeg itself, which lines them up within 0.05 s on four ways tested here. The way that worked is remembered.
+- `machine.own_mouse()`: the mouse in use, whoever made it.
+- Not tested for real: AMD and Intel encoders, two screens, a turned screen, HDR screens, the microphone inside a finished recording, a laptop, a PC with Smart App Control on.
+
 # Lanes 1.62.0
 
 - `browserlink.py`: the address of the browser in front, read through UI Automation when Ctrl+Alt+D is pressed (only the address box is asked for, by name), the copied link for Ctrl+Alt+V, and the browser button. The button's channel is a second named pipe with its own key that can add a download and nothing else, so it works with the command line off. `browser/` is the add-on (Manifest V3; menu, native messaging, the tab you click on). Its id comes from the public key in the manifest; the private key wasn't kept, so a store will give it another id, to add in `hook()`.
 - Read for real in Chrome, Edge, Brave and Firefox. The browsers hide `http://`, so a plain address is taken as https. The add-on was loaded for real in Chrome, Edge and Brave.
 - Not tested for real: a browser starting `link.cmd` itself, as that needs Lanes' entry in the user's registry. The test starts the same program the same way under a stand-in key.
 - `web/shell.js`: `SIDE` is the sidebar. Modes and Optimizer are new lists over things Lanes already had.
-- `web/grooves.js`: fifteen lines on one canvas, about 30 times a second. Still when the window isn't in front, with less motion asked for in Windows, with Heartbeat off, and while a game's mode is on.
 - `speed.py`: Cloudflare's public speed test, six connections, about 15 seconds, stops early when steady. Refused while a game runs.
 - `hw.cpu()`: psutil keeps its last CPU reading per thread and each call from the window comes on a new one, so Overview's CPU could stick at 0%.
 - Disk space (was Storage map): folders open in place.
@@ -236,7 +244,7 @@ If the older window is still running, choose Quit in Lanes and reopen it from St
 - Choose Compact layout to shrink mode tiles. Select a mode and click Pin mode to move it to the front.
 - Review settings shows saved preferences without activating a mode.
 - Click CPU, GPU, RAM or frame rate to inspect recent readings. FPS needs a measured session.
-- The heartbeat follows activity and system load. Use Settings > Heartbeat to disable it. Windows reduced motion takes priority.
+- The lights at the top of Overview follow system load. Use Settings > General > Moving lights to turn them off. Windows reduced motion takes priority.
 
 103 of 103 packaged checks and all 28 source suites passed. Edge interaction checks used sample dashboard data. This is an unsigned personal build. Hardware coverage and the remaining 2.0 work are unchanged.
 

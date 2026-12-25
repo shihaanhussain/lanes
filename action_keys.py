@@ -13,7 +13,7 @@ EXTRA=tuple(range(13,25))
 SIDE=(31,32)
 ID_BASE=100
 ACTIONS={"silence":"Mute speakers","privacy":"Mute microphone","both":"Mute microphone and speakers","off":"Deactivate any mode","quick":"Show quick controls","meter":"Show performance window",
-         "show":"Show Lanes","media":"Play or pause","next":"Next track","previous":"Previous track","page":"Download from the page in front","copied":"Download the copied link"}
+         "show":"Show Lanes","media":"Play or pause","next":"Next track","previous":"Previous track","page":"Download from the page in front","copied":"Download the copied link","shot":"Take a screenshot"}
 
 def catalog():
     return {**{"mode:"+m:"Activate "+m for m in lanes.profiles()},**ACTIONS}
@@ -134,6 +134,8 @@ def execute(slot,api,show):
                 raise ValueError("Mute could not be verified. Check your audio devices.")
         elif step in ("page","copied"):
             api.grab(step)
+        elif step=="shot":
+            api.shot_key()
         elif step=="meter":
             api.performance_window()
         elif step in ("quick","show"):

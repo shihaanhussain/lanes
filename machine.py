@@ -373,6 +373,20 @@ def peripherals(mouse_name=""):
         return []
 
 
+def own_mouse(answered="", rows=None):
+    """The mouse in use, whoever made it: {maker, name, app, reads}. app is its maker's own program when Lanes knows it;
+    reads is True only when the mouse itself answered Lanes (answered is the name it gave)."""
+    rows = peripherals(answered) if rows is None else rows
+    if answered:
+        return {"maker": "Logitech", "name": answered, "app": "Logitech G HUB", "reads": True}
+    found = [d for d in rows if d["kind"] == "mouse"] or [d for d in rows if d["kind"] == "receiver"]
+    if not found:
+        return {"maker": "", "name": "", "app": "", "reads": False}
+    d = found[0]
+    app = next((a["name"] for a in _APPS if a.get("maker") == d["maker"] and a.get("kind") != "Laptop settings"), "")
+    return {"maker": d["maker"], "name": d["name"], "app": app, "reads": False}
+
+
 # ---------------------------------------------------------------------------------------------------------------
 def _norm(p):
     return os.path.normcase(os.path.abspath(p)) if p else ""

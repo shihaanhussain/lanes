@@ -243,11 +243,7 @@ function wireDl() {
   $("#dl-update").onclick = async () => { const why = await call("dl_helper", "update"); if (why) toast(why); dlPoll(); };
   $("#dl-tools").addEventListener("click", async e => {
     const id = e.target.closest("[data-dl-get]")?.dataset.dlGet; if (!id) return;
-    const ff = id === "ffmpeg";
-    if (!(await modal({ title: `Get ${ff ? "ffmpeg" : "Deno"}?`, ok: "Get it",
-      body: ff ? "Windows' own installer, winget, downloads it from its Windows builder, gyan.dev. It's a large download, free and open source (GPL-3.0). Continuing accepts its licence and winget's source terms."
-        : "Windows' own installer, winget, downloads it from its makers. It's free and open source (MIT). Continuing accepts its licence and winget's source terms." }))) return;
-    const why = await call("dl_helper", id); if (why) toast(why); dlPoll();
+    const why = await getHelper(id); if (why) toast(why); dlPoll();
   });
   $("#dl-list").addEventListener("click", async e => {
     const b = e.target.closest("button"); if (!b) return;
@@ -272,3 +268,11 @@ function wireDl() {
   });
 }
 wireFind(); wireDl();
+async function getHelper(id) {  // ffmpeg or Deno, after a yes. Why it did not start, or ""
+  const ff = id === "ffmpeg";
+  if (!(await modal({ title: `Get ${ff ? "ffmpeg" : "Deno"}?`, ok: "Get it",
+      body: ff ? "Windows' own installer, winget, downloads it from its Windows builder, gyan.dev. It's a large download, free and open source (GPL-3.0). Continuing accepts its licence and winget's source terms."
+        : "Windows' own installer, winget, downloads it from its makers. It's free and open source (MIT). Continuing accepts its licence and winget's source terms." })))
+    return "";
+  return call("dl_helper", id);
+}

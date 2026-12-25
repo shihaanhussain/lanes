@@ -2,7 +2,6 @@
 const Dashboard=(()=>{
   const pins=new Set();
   let metric=null,revision=0;
-  const motion=matchMedia("(prefers-reduced-motion: reduce)");
   function remember(key,value){
     try{localStorage.setItem("lanes-ui-"+key,JSON.stringify(value));}
     catch{toast("This preference will last until Lanes closes.");}
@@ -10,11 +9,6 @@ const Dashboard=(()=>{
   function read(key,fallback){
     try{return JSON.parse(localStorage.getItem("lanes-ui-"+key))??fallback;}
     catch{return fallback;}
-  }
-  function density(compact){
-    document.body.classList.toggle("dense",compact);
-    $("#density").setAttribute("aria-pressed",String(compact));
-    $("#density").textContent=compact?"Roomy layout":"Compact layout";
   }
   function pulse(state){
     const active=state.live?state.armed:"";
@@ -25,11 +19,6 @@ const Dashboard=(()=>{
     if(pill.dataset.tone!==tone)pill.dataset.tone=tone;
     const fast=state.running && Math.max(state.kpi.cpu,state.kpi.gpu?.load||0)>=80;
     pill.style.setProperty("--period",fast?"1.8s":state.live?"2.3s":"2.9s");
-  }
-  function syncMotion(){
-    $("#pulse-enabled").disabled=motion.matches;
-    document.body.classList.toggle("pulse-off",motion.matches||!$("#pulse-enabled").checked);
-    $("#pulse-hint").textContent=motion.matches?"Windows reduced motion is enabled.":"The pulse speeds up at high CPU or GPU load. Its color follows your activity.";
   }
   function order(list){
     return list.slice().sort((a,b)=>Number(pins.has(b.name))-Number(pins.has(a.name)));
@@ -97,19 +86,11 @@ const Dashboard=(()=>{
   function init(){
     const saved=read("pins",[]);
     if(Array.isArray(saved))saved.filter(v=>typeof v==="string").forEach(v=>pins.add(v));
-    density(read("compact",false)===true);
-    $("#density").onclick=()=>{
-      const compact=!document.body.classList.contains("dense");
-      density(compact);remember("compact",compact);
-    };
     $("#pin-mode").onclick=()=>{
       if(!picked||!S)return;
       if(pins.has(picked))pins.delete(picked);else pins.add(picked);
       remember("pins",[...pins]);renderTiles();
     };
-    $("#pulse-enabled").checked=read("pulse",true)!==false;
-    $("#pulse-enabled").onchange=()=>{syncMotion();remember("pulse",$("#pulse-enabled").checked)};
-    motion.addEventListener("change",syncMotion);syncMotion();
     $("#review-mode").onclick=review;
     $("#inspector-close").onclick=()=>$("#inspector").close();
     $("#inspector").onclose=()=>{if(!$("#inspector").open){metric=null;revision++;}};

@@ -82,7 +82,7 @@ const push = (k, v) => { HIST[k].push(v ?? 0); if (HIST[k].length > HMAX) HIST[k
 // ---------- render ----------
 function renderHeader() {
   $("#header-version").textContent=S.version?"v"+S.version:"";
-  const p = $("#pill"), txt = { on: `${S.armed} on`, waiting: "Waiting for game", stopped: "Lanes stopped", off: S.running ? "Running" : "Stopped" }[S.status];
+  const p = $("#pill"), txt = { on: "On now", waiting: "Waiting for a game", stopped: "Lanes is stopped", off: S.running ? "Lanes is running" : "Lanes is stopped" }[S.status] + (S.running && S.heat?.gpu_hot ? " · graphics card is hot" : "");
   p.className = "pill " + (S.status === "on" ? "accent" : S.running ? "on" : "");
   setVal($("#engine-status"), esc(txt));
   Dashboard.pulse(S);
@@ -96,22 +96,13 @@ function renderHeader() {
 function renderKpis() {
   const k = S.kpi, g = k.gpu;
   push("cpu", k.cpu); push("ram", k.ram); if(g && Number.isFinite(g.load))push("gpu",g.load); else HIST.gpu.length=0;
-  const m = $("#k-mode");
-  m.classList.toggle("live", S.live);
-  const mv = $(".val", m);
-  mv.classList.toggle("off", !S.armed);
-  const title = esc(S.armed || "No mode on");
-  if (mv.dataset.v !== undefined && mv.dataset.v !== title) for (const el of [mv, $(".sub", m)])  // a new mode's name slides in, once
-    el.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 420, easing: "cubic-bezier(.16,1,.3,1)" });
-  setVal(mv, title);
-  Grooves.set(S);
-  window.shellModes?.();
-  setVal($(".sub", m), esc(S.armed ? { on: "on now", waiting: "waits for a game", stopped: "Lanes stopped" }[S.status] : "Pick one below. Everything goes back when you stop."));
+  window.Home?.render();
   const kpi = (id, v, sub, hot, data, max) => {
     const el = $(id);
     el.classList.toggle("hot", !!hot);
     setVal($(".val", el), v);
     setVal($(".sub", el), esc(sub));
+    el.dataset.tip = $(".sub", el).textContent;
     spark($("svg.spark", el), data, max);
   };
   const h = S.heat || {};
@@ -121,7 +112,7 @@ function renderKpis() {
   kpi("#k-gpu", g ? `${Math.round(g.load)}<span class="u">%</span>` : "—",
       g ? `VRAM ${g.vram_used.toFixed(1)}/${Math.round(g.vram_total)} GB${g.temp != null ? ` · ${g.temp}°C` : ""}${gHot ? " · slowing down" : ""}` : "No GPU readings",
       g && (g.load >= 95 || gHot), HIST.gpu);
-  kpi("#k-ram", `${Math.round(k.ram)}<span class="u">%</span>`, `${k.ram_free.toFixed(1)} GB free of ${Math.round(k.ram_total)}`,
+  kpi("#k-ram", `${Math.round(k.ram_free)} GB free`, `${Math.round(k.ram)}% used · ${k.ram_free.toFixed(1)} GB free of ${Math.round(k.ram_total)}`,
       k.ram_free < k.reserve, HIST.ram);
   const f = k.fps, fe = $("#k-fps");
   if(f && Number.isFinite(f.avg_fps)){
@@ -161,7 +152,7 @@ function renderTiles() {
   setVal($("#mode-desc"), esc(m?.desc || ""));
   setVal($("#mode-look span"), m?.look ? `Look: ${esc(m.look)}` : "Look");
   $("#mode-look").classList.toggle("set", !!m?.look);
-  setVal($("#activate"), S.armed ? "Deactivate" : `Activate ${esc(picked || "")}`);
+  setVal($("#activate"), S.armed ? "Turn off" : `Turn on ${esc(picked || "")}`);
   $("#activate").className = "btn " + (S.armed ? "" : "primary");
   const st = $("#mode-status");
   st.hidden = !S.armed;
@@ -377,12 +368,27 @@ async function loadMouse() {
   RA.newPts = RA.ed.kind === "drawn" ? raLocal(RA.ed) : RA.nowPts;
   raDraw();
 }
+let MOUSE_WHO = null;
+function whyNot() {  // what this mouse can't do in Lanes yet, and what does it instead
+  const m = MOUSE_WHO, rest = "The curve, Windows' own speed, and a feel for each mode and game work with any mouse.";
+  if (!m?.maker) return `No mouse answered. Switch it on, or plug in its receiver. ${rest}`;
+  if (m.reads) return `This ${m.maker} mouse doesn't keep profiles that Lanes can read. ${rest}`;
+  return `Lanes can't change the settings inside ${/^[AEIOU]/i.test(m.maker) ? "an" : "a"} ${m.maker} mouse yet${m.app ? `; ${m.app} does that` : "; its own app does that"}. ${rest}`;
+}
+async function loadWho() {
+  MOUSE_WHO = await call("mouse_who");
+  const m = MOUSE_WHO, name = [m.maker, m.name.replace(m.maker + " ", "")].filter(Boolean).join(" ");
+  $("#mouse-who").textContent = name;
+  $("#onboard-read").hidden = $("#dpi-tip").hidden = $("#remap-read").hidden = $("#slot-card").hidden = !m.reads;
+  if (!m.reads) { $("#onboard-options").hidden = true; $("#onboard-note").textContent = $("#dpi-none").textContent = $("#remap-status").textContent = whyNot(); }
+}
 async function loadDpi() {
+  loadWho().catch(() => {});
   const D = await call("dpi");
   window.readRate().catch(()=>{});
   $("#dpi-none").hidden = D.found;
   $("#dpi-ctl").hidden = !D.found;
-  $("#dpi-name").textContent = D.found ? D.name || "Logitech mouse" : "";
+  $("#dpi-name").textContent = D.found ? D.name || "Your mouse" : "";
   $("#dpi-now").textContent = D.dpi ?? "—";
   if (D.found && document.activeElement !== $("#dpi-val")) $("#dpi-val").value = D.dpi;
   const ev = $("#dpi-every");
@@ -1774,7 +1780,7 @@ function wireControls() {
     onboard=r.profile;
     $("#onboard-options").hidden=!onboard.mode;
     $("#onboard-undo-wrap").hidden=!r.undo;
-    $("#onboard-note").textContent=onboard.mode?onboard.enabled.length+" enabled of "+onboard.count+" slots · "+(onboard.mode===1?"Slot "+onboard.slot:"Desktop control")+" active":"No supported profile directory found. Keep your mouse software for this device.";
+    $("#onboard-note").textContent=onboard.mode?onboard.enabled.length+" enabled of "+onboard.count+" slots · "+(onboard.mode===1?"Slot "+onboard.slot:"Desktop control")+" active":whyNot();
     if(!onboard.mode)return;
     options($("#onboard-slot"),[["0","Desktop control"],...onboard.enabled.map(n=>[String(n),"Onboard slot "+n])]);
     $("#onboard-slot").value=String(onboard.slot||0);
@@ -1795,7 +1801,7 @@ function wireControls() {
     $("#onboard-options").hidden=true;
     $("#onboard-note").textContent="Reading onboard memory…";
     try{ drawProfiles(await call("onboard_profiles")); }
-    catch{ $("#onboard-note").textContent="Could not confirm profiles. Close other mouse utilities and refresh."; }
+    catch{ $("#onboard-note").textContent=MOUSE_WHO&&!MOUSE_WHO.reads?whyNot():"Couldn't read the profiles. Close other mouse apps and try again."; }
   });
   for(const [id,undo] of [["#onboard-apply",false],["#onboard-undo",true]]){
     add(id,async()=>{
@@ -2360,7 +2366,7 @@ function renderVram() {
     if (e.target.closest("[data-help]")) showVramHelp(n._v);
     if (e.target.closest("[data-dismiss]")) { vramHidden = n._v.app; n.remove(); }
   });
-  $("#v-overview .stack").prepend(n);
+  $("#notice").prepend(n);
 }
 
 // ---------- Free CPU & GPU ----------
@@ -2697,8 +2703,8 @@ async function showReport() {
   document.body.append(bg);
 }
 const GUIDE = [
-  ["Modes", "gamepad", "A mode sets up your PC for one job. Gaming pauses heavy background jobs, calms other apps, switches the power plan, frees RAM and turns on Do Not Disturb; Focus keeps notifications quiet. Pick one on Overview and press Start. Gaming can wait armed and turn on by itself when a game starts."],
-  ["Hotkeys", "target", "They work anywhere, even inside a game: Ctrl+Alt+G Gaming on or off, Ctrl+Alt+F Focus, Ctrl+Alt+O any mode off, Ctrl+Alt+M frees RAM, Ctrl+Alt+L shows Lanes. Check Settings for alternate shortcuts if another app already uses these."],
+  ["Modes", "gamepad", "A mode sets up your PC for one job. Gaming pauses heavy background jobs, calms other apps, switches the power plan, frees RAM and turns on Do Not Disturb; Focus keeps notifications quiet. Pick one on Home and press Turn on. Gaming can wait armed and turn on by itself when a game starts."],
+  ["Hotkeys", "target", "They work anywhere, even inside a game: Ctrl+Alt+G Gaming on or off, Ctrl+Alt+F Focus, Ctrl+Alt+O any mode off, Ctrl+Alt+M frees RAM, Ctrl+Alt+L shows Lanes, Ctrl+Alt+S takes a screenshot. Check Settings for alternate shortcuts if another app already uses these."],
   ["Lanes keeps running", "power", "Closing the window keeps Lanes by the clock in the tray, ready for your next game. Use Quit in the tray menu to stop it. When a mode ends, everything goes back the way it was."],
   ["Admin tweaks", "shield", "Pausing Windows Update, upload caps and Windows' own cleanup need admin. Turn on Admin tweaks in Settings once: Windows asks you, then Lanes can do only those things."],
   ["Clean and check", "broom", "The Clean tab frees disk space without touching cookies, passwords or your files. Settings › Drivers and updates shows your BIOS, chipset driver and Windows updates."],
@@ -2736,7 +2742,7 @@ async function wireHelp() {
       if (e.target.closest("[data-report]")) showReport();
       if (e.target.closest("[data-dismiss]")) { call("crash_notice", true); n.remove(); }
     });
-    $("#v-overview .stack").prepend(n);
+    $("#notice").prepend(n);
   }
 }
 
@@ -2756,17 +2762,13 @@ function showTab(v) {
   if (v === "monitors") { loadMonitors(); loadBoxes(); }
   if (v === "search") loadFind();
   if (v === "speed") loadSpeed();
+  if (v === "shots") loadShots();
+  if (v === "record") { loadShots(); loadRec(); }
   if (v === "downloads") { loadDl(); loadTidy(); }
   if (v === "pc") loadPC();
   clearInterval(clockTimer);
   if (v === "focus") { renderFocus(); clockTimer = setInterval(renderFocus, 1000); }
 }
-function applyTheme(t) {
-  localStorage.setItem("lanes-theme", t);
-  const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
-}
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(localStorage.getItem("lanes-theme") || "auto"));
 
 // ---------- actions ----------
 const ACTS = {
@@ -2811,7 +2813,7 @@ function popMenu(anchor, items) {
     : `<button data-i="${i}"${it.on ? ` class="on"` : ""}${it.off ? " disabled" : ""}>${esc(it.label)}${it.on ? `<svg class="i"><use href="#check"/></svg>` : ""}</button>`).join("");
   document.body.append(m);
   const r = anchor.getBoundingClientRect();
-  m.style.top = r.bottom + 6 + "px";
+  m.style.top = Math.max(8, r.bottom + 6 + m.offsetHeight > innerHeight ? r.top - 6 - m.offsetHeight : r.bottom + 6) + "px";
   m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + "px";
   const close = () => { m.remove(); document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", esc_); };
   const away = e => { if (!m.contains(e.target) && !anchor.contains(e.target)) close(); };
@@ -2829,7 +2831,7 @@ function renderNow() {
   if (!n || !box) return;
   const live = S.armed ? (S.live ? "on" : "armed") : "";
   const chip = (k, icon, text, tip, cls = "") => `<button class="nchip ${cls}" data-now="${k}" data-tip="${esc(tip)}"><svg class="i"><use href="#${icon}"/></svg><span>${text}</span></button>`;
-  box.innerHTML = [
+  const all = [
     n.game ? chip("game", "target", esc(n.game.replace(/(-win64-shipping)?\.exe$/i, "")), "In front now. Its vibrance and resolution follow it.", "hot") : "",
     chip("mode", "layers", S.armed ? `${esc(S.armed)}<i>${live}</i>` : "No mode", S.armed ? "The mode Lanes runs. Click to switch or turn it off." : "Click to turn a mode on.", S.armed ? "act" : ""),
     n.battery ? chip("battery", "battery", `${n.battery.pct}%${n.battery.plugged ? "<i>plugged in</i>" : ""}`, "Battery charge now. Click for its health.", !n.battery.plugged && n.battery.pct <= 20 ? "warn" : "") : "",
@@ -2842,7 +2844,9 @@ function renderNow() {
       `Health of your ${n.drives.n} drive${n.drives.n === 1 ? "" : "s"}. Click for details.`, n.drives.level === "bad" ? "bad" : n.drives.level === "watch" ? "warn" : "") : "",
     NET_RATE ? chip("net", "activity", `↓ ${rate(NET_RATE[0])}`, `Network now: down ${rate(NET_RATE[0])}, up ${rate(NET_RATE[1])}, all apps. Click for the performance graphs.`) : "",
     chip("up", "clock", `Up ${n.up >= 86400 ? Math.floor(n.up / 86400) + "d " : ""}${Math.floor(n.up % 86400 / 3600)}h ${Math.floor(n.up % 3600 / 60)}m`, "Time since Windows started. A restart now and then clears leaks and finishes updates."),
-  ].join("");
+  ].filter(Boolean);
+  setVal(box, all.join(""));
+  setVal($("#h-note"), all.filter(c => /nchip (warn|bad)"/.test(c)).join(""));  // Home only speaks up when something needs you
   const chips = [...box.children];  // narrow window: the least important chips go first, from the right
   for (let i = chips.length - 1; i > 0 && box.scrollWidth > box.clientWidth; i--) chips[i].hidden = true;
 }
@@ -2875,7 +2879,7 @@ async function nowClick(k, el) {
     run: async () => { const r = await call("now_look", l); toast(r.ok ? `${l} on ${r.ok} of ${r.of} screen${r.of === 1 ? "" : "s"}.` : "No screen took the look. Open Monitors to see why."); loadNow(); } })),
     "-", { label: "Open Monitors", run: () => goTab("monitors") }]);
 }
-const TAB_NAMES = { overview: "Overview", mouse: "Mouse", vibrance: "Vibrance", monitors: "Monitors", smooth: "Smoothness", focus: "Focus", clean: "Clean", search: "Search", downloads: "Downloads", pc: "PC", settings: "Settings" };
+const TAB_NAMES = { overview: "Home", mouse: "Mouse", vibrance: "Vibrance", monitors: "Monitors", smooth: "Smoothness", focus: "Focus", clean: "Clean", search: "Search", downloads: "Downloads", pc: "PC", settings: "Settings" };
 function searchItems() {
   const out = [];
   for (const [v, name] of Object.entries(TAB_NAMES)) {
@@ -3009,7 +3013,7 @@ function wire() {
       toast(steps.length?"Shortcut saved":"Shortcut removed");
     }).catch(e=>toast(e.message||String(e)));
   }
-  $("#now").addEventListener("click", e => { const c = e.target.closest("[data-now]"); if (c) nowClick(c.dataset.now, c); });
+  for (const id of ["#now", "#h-note"]) $(id).addEventListener("click", e => { const c = e.target.closest("[data-now]"); if (c) nowClick(c.dataset.now, c); });
   $("#srch-btn").onclick = showSearch;
   wireStorage(); wireStorageKeys(); wireJunk();
 function wireQuick() {
@@ -3041,7 +3045,7 @@ function wireQuick() {
       const b=$("#dash-"+name), value=states?.[name];
       const text=name==="wifi"?(states.link||"Status unavailable"):(value==="on"?"On":value==="off"?"Off":"Manage");
       b.dataset.state=text==="Connected"||text==="On"?"on":"off";
-      b.querySelector("span").textContent=text;
+      b.querySelector("small").textContent=text;
     }
   }
   async function readDashboard(){
@@ -3336,7 +3340,7 @@ wirePC();
   document.addEventListener("keydown", e => { if (!$("dialog[open]") && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); showSearch(); } });
   loadNow(); setInterval(() => { if (!document.hidden) loadNow(); }, 4000);
   seg($("#tabs"), "overview", showTab);
-  seg($("#theme"), localStorage.getItem("lanes-theme") || "auto", t => { applyTheme(t); call("set_theme", t); });
+  $("#look-open").onclick = () => Look.open(true);
   showTab("overview");
   $("#startstop").onclick = e => busy(e.currentTarget, () => call("start_stop"));
   $("#quit").onclick = async () => { if (await modal({ title: "Quit Lanes?", body: "Everything a mode changed goes back first. Hotkeys stop working until you open Lanes again.", ok: "Quit" })) call("quit"); };
@@ -3567,5 +3571,5 @@ window.addEventListener("pywebviewready", () => {
   // any script error ends up in ~/.lanes/crash.log, so a broken button is found rather than silently ignored
   addEventListener("error", e => api.log_error(`${e.message} @ ${e.filename}:${e.lineno}`));
   addEventListener("unhandledrejection", e => api.log_error(`promise: ${e.reason?.stack || e.reason}`));
-  Dashboard.init(); Grooves.init(); wire(); wireClean(); wireMonitors(); wireMouse(); wireHelp(); tick();
+  Dashboard.init(); wire(); wireClean(); wireMonitors(); wireMouse(); wireHelp(); tick();
 });
