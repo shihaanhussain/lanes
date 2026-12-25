@@ -15,7 +15,7 @@ UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Lanes"
 OLD_RUNTIME_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\LanesRuntime"
 START_MENU_LNK = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Lanes.lnk"
 STARTUP_LNK = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Lanes.lnk"
-COPY_DIRS = ("web", "audio_vendor", "rawaccel", "tools")
+COPY_DIRS = ("web", "audio_vendor", "rawaccel", "tools", "browser")
 COPY_EXTS = (".py", ".pyw", ".ico", ".png", ".ps1")
 RUNTIME_MARK = "lanes-runtime.txt"  # in the Python folder that make_bundle.py ships with Lanes
 
@@ -265,6 +265,8 @@ def uninstall(settings=False):
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         import cli
         cli.unhook()  # the "lanes" command and its PATH entry
+        import browserlink
+        browserlink.unhook()
     except (ImportError, OSError):
         pass
     for lnk in (desktop_dir() / "Lanes.lnk", START_MENU_LNK, STARTUP_LNK):

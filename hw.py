@@ -18,6 +18,24 @@ GPU_HOT_C = 83      # where most cards start lowering clocks to protect themselv
 CPU_LIMIT_PCT = 90  # Windows reports the CPU held under 90% of its normal top speed
 
 
+_cpu, _cpu_lock = {"t": 0.0, "times": None, "pct": 0.0}, threading.Lock()
+
+
+def cpu():
+    """How busy the processor was since the last look, in percent, right from any thread. psutil.cpu_percent(None) keeps its
+    last sample per thread, and the page asks from a new one each time, so it answered 0."""
+    with _cpu_lock:
+        now = time.monotonic()
+        if _cpu["times"] is None or now - _cpu["t"] >= 0.3:
+            new, old = psutil.cpu_times(), _cpu["times"]
+            if old is not None:
+                total = sum(new) - sum(old)
+                if total > 0:
+                    _cpu["pct"] = round(min(100.0, max(0.0, 100 * (1 - (new.idle - old.idle) / total))), 1)
+            _cpu.update(t=now, times=new)
+        return _cpu["pct"]
+
+
 class _Val(ctypes.Structure):
     _fields_ = [("status", wintypes.DWORD), ("value", ctypes.c_double)]
 

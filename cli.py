@@ -33,8 +33,12 @@ Exit codes: 0 done, 1 refused or failed, 2 not a command, 3 Lanes isn't open or 
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 
-def pipe_name():
-    return "\\\\.\\pipe\\lanes-" + hashlib.sha256(os.path.normcase(str(HOME.absolute())).encode()).hexdigest()[:24]
+def key_file(side=""):
+    return HOME / f"{side}.key" if side else KEY
+
+
+def pipe_name(side=""):  # side: "" for commands, "browser" for the right-click (browserlink.py)
+    return "\\\\.\\pipe\\lanes-" + hashlib.sha256((os.path.normcase(str(HOME.absolute())) + side).encode()).hexdigest()[:24]
 
 
 def _sign(key, side, *parts):
@@ -46,24 +50,24 @@ class Away(Exception):
     pass
 
 
-def _connect():
+def _connect(side=""):
     end = time.monotonic() + 5
     while True:
         try:
-            return open(pipe_name(), "r+b", buffering=0)
+            return open(pipe_name(side), "r+b", buffering=0)
         except OSError as e:
             if time.monotonic() > (end if e.errno == 22 else end - 4.5):  # 22: every seat is taken for a moment
                 raise Away from None
             time.sleep(0.05)
 
 
-def ask(argv):
+def ask(argv, side=""):
     """Send one command to Lanes and return its answer."""
     try:
-        key = KEY.read_bytes()
+        key = key_file(side).read_bytes()
     except OSError:
         raise Away from None
-    with _connect() as f:
+    with _connect(side) as f:
         try:
             nonce = json.loads(_line(f))["n"]
             body, mine = json.dumps(argv), os.urandom(16).hex()
@@ -119,9 +123,10 @@ def main(argv):
 class Serve:
     """api: the page's own functions. show(question) puts a question in Lanes' window; its answer comes to answer()."""
 
-    def __init__(self, api, in_game, show, version=""):
+    def __init__(self, api, in_game, show, version="", side=""):
         import collections, threading
         self.api, self.in_game, self.show, self.version = api, in_game, show, version
+        self.side = side
         self.recent = collections.deque(maxlen=50)
         self.on, self.thread, self.error = False, None, ""
         self.asking, self.no_until, self.waits = threading.Lock(), 0.0, {}
@@ -132,7 +137,7 @@ class Serve:
         if self.on:
             return
         self.on, self.error = True, ""
-        self.key = KEY.read_bytes()
+        self.key = key_file(self.side).read_bytes()
         ready = self.threading.Event()
         self.thread = self.threading.Thread(target=self._loop, args=(ready,), daemon=True, name="commands")
         self.thread.start()
@@ -146,7 +151,7 @@ class Serve:
         t, self.thread = self.thread, None
         while t and t.is_alive():
             try:
-                open(pipe_name(), "r+b", buffering=0).close()  # wakes the loop so it can end
+                open(pipe_name(self.side), "r+b", buffering=0).close()  # wakes the loop so it can end
             except OSError:
                 pass
             t.join(0.2)
@@ -170,7 +175,7 @@ class Serve:
             return ready.set()
         sa, first = SA(ctypes.sizeof(SA), sd, False), 0x00080000  # the first one also makes sure nobody else owns the name
         while self.on:
-            h = k.CreateNamedPipeW(pipe_name(), 0x3 | first, 0x8, 8, LIMIT, LIMIT, 0, ctypes.byref(sa))  # 0x8: not from another PC
+            h = k.CreateNamedPipeW(pipe_name(self.side), 0x3 | first, 0x8, 8, LIMIT, LIMIT, 0, ctypes.byref(sa))  # 0x8: not from another PC
             if h in (None, w.HANDLE(-1).value):
                 if first:
                     self.error, self.on = "Another program already uses Lanes' private channel.", False

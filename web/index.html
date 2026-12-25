@@ -39,7 +39,7 @@
 <symbol id="hdd" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 14h.01M11 14h6"/></symbol>
 <symbol id="disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/></symbol>
 <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
-  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol><symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
   <symbol id="pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></symbol>
   <symbol id="play" viewBox="0 0 24 24"><path d="M6 3l14 9-14 9z"/></symbol>
   <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
@@ -62,17 +62,7 @@
   <aside class="side">
     <div class="brand"><img src="lanes.png" alt="">Lanes<small id="header-version" title="Running version"></small></div>
     <button class="srch" id="srch-btn" data-tip="Find any setting or action"><svg class="i"><use href="#search"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
-    <nav id="side" aria-label="Places">
-      <button data-p="overview"><svg class="i"><use href="#layers"/></svg>Overview</button>
-      <button data-p="play"><svg class="i"><use href="#target"/></svg>Play</button>
-      <button data-p="pc"><svg class="i"><use href="#cpu"/></svg>This PC</button>
-      <button data-p="files"><svg class="i"><use href="#broom"/></svg>Files</button>
-      <button data-p="settings"><svg class="i"><use href="#sliders"/></svg>Settings</button>
-    </nav>
-    <div class="spacer"></div>
-    <span class="pill" id="pill"><span class="dot"></span><span id="engine-status">Starting</span>
-      <svg class="pulse-trace" aria-hidden="true" viewBox="0 0 56 22"><path class="pulse-base" d="M1 12H10L14 8L17 12H21L25 2L30 20L34 9L37 12H44L47 10L50 12H55"/><path class="pulse-beam" pathLength="100" d="M1 12H10L14 8L17 12H21L25 2L30 20L34 9L37 12H44L47 10L50 12H55"/></svg>
-    </span>
+    <nav id="side" aria-label="Lanes"></nav>
     <div class="side-foot">
     <div class="seg icons" id="theme">
       <button data-v="auto" data-tip="Follow Windows"><svg class="i"><use href="#monitor"/></svg></button>
@@ -92,9 +82,12 @@
   </header>
 
   <section class="kpis">
-    <div class="card kpi mode" id="k-mode"><svg aria-hidden="true" class="mode-lines" viewBox="0 0 240 120" preserveAspectRatio="xMaxYMid slice"><path d="M-5 86 C77 160 156 70 248 10"/><path d="M-5 90 C77 157 156 76 248 15"/><path d="M-5 94 C77 154 156 82 248 20"/><path d="M-5 98 C77 151 156 88 248 25"/><path d="M-5 102 C77 148 156 94 248 30"/><path d="M-5 106 C77 145 156 100 248 35"/><path d="M-5 110 C77 142 156 106 248 40"/><path d="M-5 114 C77 139 156 112 248 45"/><path d="M-5 118 C77 136 156 118 248 50"/><path d="M-5 122 C77 133 156 124 248 55"/><path d="M-5 126 C77 130 156 130 248 60"/><path d="M-5 130 C77 127 156 136 248 65"/><path d="M-5 134 C77 124 156 142 248 70"/><path d="M-5 138 C77 121 156 148 248 75"/></svg>
+    <div class="card kpi mode" id="k-mode"><canvas id="grooves" aria-hidden="true"></canvas>
       <div class="top"><span>Mode</span><span class="ico"><svg class="i"><use href="#layers"/></svg></span></div>
       <div class="val off">No mode on</div><div class="sub">Pick one below. Everything goes back when you stop.</div>
+      <span class="pill" id="pill"><span class="dot"></span><span id="engine-status">Starting</span>
+        <svg class="pulse-trace" aria-hidden="true" viewBox="0 0 56 22"><path class="pulse-base" d="M1 12H10L14 8L17 12H21L25 2L30 20L34 9L37 12H44L47 10L50 12H55"/><path class="pulse-beam" pathLength="100" d="M1 12H10L14 8L17 12H21L25 2L30 20L34 9L37 12H44L47 10L50 12H55"/></svg>
+      </span>
     </div>
     <div class="card kpi" id="k-cpu"><div class="top"><span>CPU</span><span class="ico"><svg class="i"><use href="#cpu"/></svg></span></div>
       <div class="val">—</div><div class="sub"></div><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
@@ -117,6 +110,7 @@
       <button data-v="clean"><svg class="i"><use href="#broom"/></svg>Clean</button>
       <button data-v="search"><svg class="i"><use href="#search"/></svg>Search</button>
       <button data-v="downloads"><svg class="i"><use href="#download"/></svg>Downloads</button>
+      <button data-v="speed"><svg class="i"><use href="#net"/></svg>Internet speed</button>
       <button data-v="pc"><svg class="i"><use href="#cpu"/></svg>PC</button>
       <button data-v="settings"><svg class="i"><use href="#sliders"/></svg>Settings</button>
     </div>
@@ -391,7 +385,7 @@
       <div class="card" id="dh-card"><div class="card-head"><h2>Drive health</h2><span class="sub" id="dh-sub"></span><div class="spacer"></div>
         <button class="btn sm" id="dh-read"><svg class="i"><use href="#activity"/></svg>Read again</button></div>
         <div id="dh-body"><div class="muted small">Asking Windows about your drives…</div></div></div>
-      <div class="card" id="st-card"><div class="card-head"><h2>Storage map</h2><span class="sub" id="st-sub">What fills each drive</span><div class="spacer"></div>
+      <div class="card" id="st-card"><div class="card-head"><h2>Disk space</h2><span class="sub" id="st-sub">What fills each drive</span><div class="spacer"></div>
         <div class="seg" id="st-drives"></div><button class="btn sm" id="st-scan"><svg class="i"><use href="#activity"/></svg>Scan</button></div>
         <div id="st-body"><div class="muted small">Reading drives…</div></div></div>
       <div class="card" id="pj-card"><div class="card-head"><h2>Project junk</h2><span class="sub" id="pj-sub"></span><div class="spacer"></div>
@@ -424,6 +418,14 @@
       <div id="cl-left"></div></div>
     </div></div>
 
+    <div class="view" id="v-speed"><div class="stack">
+      <div class="sp-hero"><div class="sp-big"><span id="sp-num" class="off">—</span><span id="sp-unit"></span></div>
+        <div id="sp-what" role="status"></div>
+        <svg id="sp-line" viewBox="0 0 600 90" preserveAspectRatio="none" aria-hidden="true"><path/></svg>
+        <button class="btn primary" id="sp-go">Test speed</button></div>
+      <div id="sp-cells"></div><div id="sp-log"></div>
+      <p class="small muted">The test sends and fetches plain data for about 15 seconds, through Cloudflare's public speed test. Cloudflare sees your internet address, as any website does. On a very fast line it can use over 1 GB, so mind a data limit. The results stay on this PC.</p>
+    </div></div>
     <div class="view" id="v-search"><div class="stack">
       <div class="card"><div class="card-head"><h2>Find a file</h2><span class="sub" id="fd-sub"></span></div>
         <div class="fd-box"><svg class="i"><use href="#search"/></svg><input id="fd-q" placeholder="A name, or words you remember from inside it" spellcheck="false" autocomplete="off" aria-label="Find a file"></div>
@@ -773,12 +775,17 @@
       <div class="card" id="cli-card"><div class="card-head"><h2>Command line</h2></div>
         <div class="setting"><div class="txt"><div>Let scripts and AI apps use Lanes</div><div>Adds the <code>lanes</code> command for your Windows user. It can look things up, change mode, download and free RAM. Moving files asks you here first. It can't delete, uninstall or change settings, and nothing outside this PC can reach it.</div></div><label class="switch"><input type="checkbox" id="cli-on" aria-label="Let scripts and AI apps use Lanes"><span></span></label></div>
         <div id="cli-body"></div></div>
+      <div class="card" id="bl-card"><div class="card-head"><h2>Browser button</h2><span class="muted small">Send anything you see online straight to Downloads</span></div>
+        <div class="setting"><div class="txt"><div>Right-click to download</div><div>Lets a small add-on in your browser send links to Lanes. Off, nothing outside Lanes can add a download this way.</div></div><label class="switch"><input type="checkbox" id="bl-on" aria-label="Right-click to download"><span></span></label></div>
+        <div id="bl-body"></div></div>
       <div class="card"><div class="card-head"><h2>Hotkeys</h2><span class="sub">Work anywhere, even in a game</span></div>
         <table id="shortcut-keys"><tbody>
           <tr><td style="width:180px"><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>G</kbd></td><td>Gaming on / off</td></tr>
           <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>F</kbd></td><td>Focus on / off</td></tr>
           <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>O</kbd></td><td>Any mode off</td></tr>
           <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>L</kbd></td><td>Show Lanes</td></tr>
+          <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>D</kbd></td><td>Download from the page in front, in Chrome, Edge, Brave or Firefox</td></tr>
+          <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>V</kbd></td><td>Download the link you copied</td></tr>
         </tbody></table></div>
       <div class="card">
         <div class="card-head"><h2>Custom shortcuts</h2><span class="sub">Run up to six Lanes actions in order</span></div>
@@ -939,6 +946,9 @@
 <script src="tidy.js"></script>
 <script src="commands.js"></script>
 <script src="appreport.js"></script>
+<script src="grooves.js"></script>
+<script src="speed.js"></script>
+<script src="browser.js"></script>
 <script src="shell.js"></script>
 </body>
 </html>

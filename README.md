@@ -142,7 +142,7 @@ Still stuck? [Open an issue](https://github.com/shihaanhussain/lanes/issues) wit
 - **Snapdragon and other ARM PCs:** not tested. Hardware controls may be missing.
 - **AMD and Intel graphics:** Lanes has support for them, but it's been tried on NVIDIA PCs only.
 
-## Highlights (`v1.61.0` development source)
+## Highlights (`v1.62.0` development source)
 
 - **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.
 - **Anti-Cheat Safe by Design**: Zero game injection, zero custom kernel drivers, never modifies Vanguard, FACEIT, EAC, or BattlEye. Crash watcher restores every paused process, power setting, mouse/audio profile, and desktop GPU fan target automatically.
@@ -155,6 +155,8 @@ Still stuck? [Open an issue](https://github.com/shihaanhussain/lanes/issues) wit
 - **App report**: pick any installed app and see who made it, whether it's signed, its licence, waiting updates, what it uses, what runs by itself and what could drive it. The app isn't started and its code isn't read.
 - **Command line**: `lanes status`, `mode`, `find`, `download`, `tidy` and `ram`, for you, scripts and AI apps. Off until you switch it on in Settings. Moving files asks in Lanes first, and it can't delete, uninstall or change settings.
 - **Search & Downloads**: Find files by name or by the words inside PDFs, Office files, notes, code and screenshots, with the index kept on your PC. Download files, videos or their sound from a link, with pause and resume, a speed limit and later starts. Pick from every file a web page links to, take a numbered series, check a file against its checksum, carry on from a new link when the old one runs out, and sleep or shut down when all is finished. Tidy your Downloads and other folders into folders by rules you can change, with a list to approve first and Undo.
+- **From your browser**: Ctrl+Alt+D downloads from the page in front, Ctrl+Alt+V the link you copied, and an add-on for Chrome, Edge and Brave puts Download with Lanes in the right-click menu. No open port; it can add a download and nothing else.
+- **Internet speed & Disk space**: download, upload and delay with your earlier results, and a map and folder tree of what fills each drive.
 - **Cleanup & Local AI Queue**: Junk/duplicate/storage analyzer with a Recycle Bin button, project junk (`node_modules`, `venv`, build output), old installers, uninstall leftovers, Microsoft Store apps, apps that came with Windows (with advice, and a way back), a never-clean list, Windows drive optimize, privacy permission review, backup-first orphan task & Win32 service cleanup, local Ollama/LM Studio/CLI verification, multi-GPU VRAM budgeting, Ollama VRAM unload, and GGUF GPU layer recommendations.
 
 ## For developers
@@ -164,7 +166,7 @@ Build the download with Python included: `python -B build/make_bundle.py`. Signi
 ### Testing
 
 ```powershell
-# Run the 44 isolated Python source test suites (add --all for 17 more that read this PC)
+# Run the 52 isolated Python source test suites (add --all for 17 more that read this PC)
 python -B tests/run_checks.py
 
 # Run JS syntax checks and network watcher unit tests

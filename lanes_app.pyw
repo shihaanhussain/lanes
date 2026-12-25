@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview
+import lanes, store, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.61.0"
+VERSION = "1.62.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -38,7 +38,7 @@ LINKS = [Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/La
 ICONS = {"Meetings":"radio", "Battery Saver":"battery", "Local AI":"cpu", "Presenting":"monitor", "Photo Editing":"palette",
          "Gaming": "gamepad", "Baseline": "gauge", "Code": "code", "Motion design": "spark", "Animation": "film",
          "3D & Rendering": "cube", "Video editing": "clapper", "Streaming": "radio", "Music": "music", "Focus": "target"}
-HOTKEYS = {"G": "Gaming", "F": "Focus", "O": None, "L": "show", "M": "ram"}  # Ctrl+Alt+<key>
+HOTKEYS = {"G": "Gaming", "F": "Focus", "O": None, "L": "show", "M": "ram", "D": "page", "V": "copied"}  # Ctrl+Alt+<key>
 NOWIN = 0x08000000
 
 
@@ -444,12 +444,14 @@ class Api(controls.Controls):
         return self.running()
 
     def _daemon(self):
-        finder.busy[0] = fetch.busy[0] = in_game
+        finder.busy[0] = fetch.busy[0] = speed.busy[0] = in_game
         fetch.power[0], fetch.warn[0] = power_down, downloads_ended
         threading.Thread(target=keep_index, daemon=True, name="search updates").start()
         threading.Thread(target=keep_tidy, daemon=True, name="tidy").start()
         if store.get("cli"):
             threading.Thread(target=cli_switch, daemon=True, name="command line").start()
+        if store.get("browser_link"):
+            threading.Thread(target=browser_switch, daemon=True, name="browser button").start()
         fetch.start()
         temps.start()  # a temperature reading every minute while Lanes runs, for the PC tab's history
         if store.get("mouse_dpi") and not store.get("desktop_mouse_restore"):
@@ -500,7 +502,7 @@ class Api(controls.Controls):
             "status": "on" if live else "waiting" if armed and on else "stopped" if armed else "off",
             "modes": [{"name": n, "custom":bool(p.get("custom_tile")) and n not in lanes.DEFAULT_PROFILES, "desc": p.get("desc", ""), "icon": ICONS.get(n, "spark"), "look": modelook.get(n),
                        "auto": bool(p.get("trigger") or p.get("auto_games"))} for n, p in profs.items()],
-            "kpi": {"cpu": psutil.cpu_percent(None), "threads": psutil.cpu_count(), "ram": vm.percent,
+            "kpi": {"cpu": hw.cpu(), "threads": psutil.cpu_count(), "ram": vm.percent,
                     "ram_free": vm.available / lanes.GB, "ram_total": vm.total / lanes.GB, "reserve": lanes.base_reserve(),
                     "gpu": g, "paused": len(st.get("paused", [])) if on else 0,
                     "fps": tweaks.fps_live() if live else None},
@@ -886,6 +888,16 @@ class Api(controls.Controls):
     def dl_folder(self, path):
         return fetch.set_folder(path)
 
+    # -- internet speed ----------------------------------------------------------------
+    def speed_state(self):
+        return speed.state()
+
+    def speed_start(self):
+        return speed.start()
+
+    def speed_stop(self):
+        speed.stop()
+
     # -- the command line ------------------------------------------------------------
     def cli_state(self):
         return {"on": bool(store.get("cli")) and COMMANDS.on, "wanted": bool(store.get("cli")), "busy": CLI_BUSY.locked(), "error": COMMANDS.error,
@@ -895,6 +907,26 @@ class Api(controls.Controls):
         store.put("cli", bool(on))
         cli_switch()
         return COMMANDS.error
+
+    # -- from the browser ------------------------------------------------------------
+    def browser_state(self):
+        return {"on": bool(store.get("browser_link")) and BROWSER.on, "wanted": bool(store.get("browser_link")), "error": BROWSER.error,
+                "folder": str(browserlink.FOLDER), "seen": dict(BROWSER.seen)}
+
+    def browser_set(self, on):
+        store.put("browser_link", bool(on))
+        browser_switch()
+        return BROWSER.error
+
+    def grab(self, what):
+        """Ctrl+Alt+D and Ctrl+Alt+V. The answer comes as a tray message, as the browser is in front, not Lanes."""
+        hwnd = ctypes.windll.user32.GetForegroundWindow()
+
+        def go():
+            link, why = browserlink.page(hwnd) if what == "page" else browserlink.copied()
+            why = why or add_link(link)
+            tell(why or f"Downloading from {link.split('/')[2]}")
+        threading.Thread(target=go, daemon=True, name="grab").start()
 
     def cli_answer(self, i, yes):
         return COMMANDS.answer(str(i), yes)
@@ -2104,6 +2136,37 @@ def cli_ask(q):
     API._window.evaluate_js(f"window.cliAsk({json.dumps(q)})")
 
 
+def add_link(link, page=""):
+    """A link sent from outside Lanes' window. "" or why not."""
+    try:
+        page = fetch.check_url(page) if page and page != link else ""
+    except ValueError:
+        page = ""
+    return fetch.add(link, "best", auto=True, ref=page)
+
+
+def tell(msg):
+    """An answer to a key just pressed: shown in any mode but a game's."""
+    if TRAY and not in_game():
+        TRAY[0].notify(msg, "Lanes")
+
+
+def browser_switch():
+    """Make the right-click match its setting."""
+    with BROWSER_BUSY:
+        BROWSER.error = ""
+        try:
+            if store.get("browser_link"):
+                browserlink.hook()
+                BROWSER.start()
+            else:
+                BROWSER.stop()
+                browserlink.unhook()
+        except Exception as e:
+            BROWSER.error = str(e) if isinstance(e, RuntimeError) else f"Windows didn't allow it: {e}"
+            log_crash("browser button", repr(e))
+
+
 def cli_switch():
     """Make the command line match the setting: starter, PATH, key and channel, or none of them."""
     with CLI_BUSY:
@@ -2158,6 +2221,7 @@ def quit_all():
         attempt("downloads", fetch.stop)
         attempt("tidy", tidy.stop)
         attempt("commands", COMMANDS.stop)
+        attempt("browser button", BROWSER.stop)
         BOXES_OFF[0] = True
         attempt("boxes", boxes.tick, True)
         attempt("devices", device_sessions.shutdown)
@@ -2187,6 +2251,7 @@ def quit_all():
 
 
 COMMANDS = cli.Serve(API, in_game, cli_ask, VERSION)
+BROWSER, BROWSER_BUSY = browserlink.Link(add_link), threading.Lock()
 CLI_BUSY, CLI_KIND = threading.Lock(), [""]
 QUITTING = [False]
 BOXES_OFF = [False]  # Lanes is quitting
@@ -2214,7 +2279,10 @@ def hotkey_thread():
             action_keys.process(u)
         elif msg.message==0x0312:
             if 1<=msg.wParam<=len(keys):
-                ACTIONS.put(("hotkey",keys[msg.wParam-1]))
+                if HOTKEYS[keys[msg.wParam-1]] in ("page","copied"):  # the window in front now, not when its turn comes
+                    API.grab(HOTKEYS[keys[msg.wParam-1]])
+                else:
+                    ACTIONS.put(("hotkey",keys[msg.wParam-1]))
             elif msg.wParam-action_keys.ID_BASE in action_keys.BOUND:
                 ACTIONS.put(("sequence",msg.wParam-action_keys.ID_BASE))
 
@@ -2608,7 +2676,7 @@ def selftest():
                 js(f"document.querySelector('#theme [data-v={theme}]').click()")
                 time.sleep(0.3)
             check("theme switch", js("document.documentElement.dataset.theme") in ("light", "dark"))
-            for tab in ("pc", "mouse", "vibrance", "smooth", "focus", "settings", "overview"):
+            for tab in ("pc", "mouse", "vibrance", "smooth", "focus", "speed", "settings", "overview"):
                 js(f"document.querySelector('#tabs [data-v={tab}]').click()")
                 time.sleep(1.2)
                 check(f"{tab} tab opens", js(f"document.querySelector('#v-{tab}').classList.contains('on')"))
