@@ -116,9 +116,9 @@ const opts = (list, on) => list.map(([v, t]) => `<option value="${v}" ${v === on
 const dlTypes = g => [...new Set(g.items.map(x => x.type))].map(t => [t, g.items.filter(x => x.type === t).length, g.items.every((x, i) => x.type !== t || DL.pick.has(i))]);
 function renderGot() {
   const g = DL.got, el = $("#dl-got");
-  if (DL.busy) { el.innerHTML = `<div class="st-prog"><span class="spin"></span><b>Looking it up…</b></div>`; return; }
+  if (DL.busy) { el.innerHTML = `<div class="st-prog"><span class="spin"></span><b>${esc(DL.busy === true ? /reddit\.com|redd\.it/i.test(DL.url || "") ? "Reddit opens in its own window. Pass its check there if it asks…" : "Looking it up…" : DL.busy)}</b></div>`; return; }
   if (!g) { el.innerHTML = ""; return; }
-  if (g.error) { el.innerHTML = `<div class="dl-err small">${esc(g.error)}</div>`; return; }
+  if (g.error) { el.innerHTML = `<div class="dl-need"><span class="dl-err small">${esc(g.error)}</span>${/copy-protected|full web link|public websites/.test(g.error) || !/^https?:\/\/\S+$/i.test(DL.url || "") ? "" : `<button class="btn sm" id="dl-watch" title="Opens the page here. Sign in if you need to and play the video; Lanes lists what the page played">Open the site</button>`}</div>`; return; }
   const what = dlMode(g), sound = what === "sound", fs = DL.s.formats[what], qs = dlQualities();
   const fmt = fs.includes(PICK[what]) ? PICK[what] : fs[0], first = g.file ? ["file", "download", "The file"] : ["video", "film", "Video"], q = qs.some(x => x[0] === PICK.kind) ? PICK.kind : "best";
   el.innerHTML = `<div class="dl-card"><div class="fd-n"><div class="nm">${esc(g.title)}</div><div class="nt">${esc(g.page ? `${g.items.length}${g.total > g.items.length ? ` of ${g.total}` : ""} files on ${new URL(g.url).hostname}` : g.links ? "Plain files are saved as they are. The choices below are for videos." : g.file ? [g.size ? fmtB(g.size) : "", g.site, g.resume ? "" : "can't be paused and resumed"].filter(Boolean).join(" · ") : g.list ? `Playlist · ${g.items.length}${g.total > g.items.length ? ` of ${g.total}` : ""} videos` : [g.by, secs(g.secs), g.site].filter(Boolean).join(" · "))}</div></div>
@@ -190,9 +190,15 @@ async function dlLook() {
     DL.pick = new Set(many.map((_, i) => i));
     return renderGot();
   }
-  DL.busy = true; DL.got = null; renderGot(); $("#dl-look").disabled = true;
+  DL.url = u; DL.busy = true; DL.got = null; renderGot(); $("#dl-look").disabled = true;
   try { DL.got = await call("dl_probe", u); } finally { DL.busy = false; $("#dl-look").disabled = false; }
   DL.pick = new Set((DL.got?.items || []).map((_, i) => i));
+  renderGot();
+}
+async function dlWatch() {
+  DL.busy = "Play the video in the window that opened, then close that window…"; renderGot(); $("#dl-look").disabled = $("#dl-page").disabled = true;
+  try { DL.got = await call("dl_watch", DL.url); } catch { DL.got = null; } finally { DL.busy = false; $("#dl-look").disabled = $("#dl-page").disabled = false; }
+  DL.pick = new Set(DL.got?.items?.length ? [0] : []);  // the first is the likeliest: whole streams come before single files
   renderGot();
 }
 function wireDl() {
@@ -214,11 +220,12 @@ function wireDl() {
     $("#dl-add").innerHTML = `${icon("download")}Download ${DL.pick.size}`; $("#dl-add").disabled = !DL.pick.size;
     if (DL.got.page) dlTypes(DL.got).forEach((x, k) => { $$("[data-dl-type]")[k].checked = x[2]; }); });
   $("#dl-got").addEventListener("click", async e => {
+    if (e.target.closest("#dl-watch")) return dlWatch();
     if (!e.target.closest("#dl-add")) return;
     const g = DL.got, what = dlMode(g), kind = what === "video" ? $("#dl-kind").value : what, fmt = $("#dl-fmt")?.value || "", subs = $("#dl-subs")?.value || "", list = g.list ? g.items.filter((_, i) => DL.pick.has(i)) : [g];
     let why = "", n = 0, at = 0;
     if (PICK.when) { const [h, m] = PICK.at.split(":").map(Number), d = new Date(); d.setHours(h, m, 0, 0); if (d <= new Date()) d.setDate(d.getDate() + 1); at = d / 1000; }
-    for (const x of list) { const w = await call("dl_add", x.url, kind, x.title, fmt, subs, PICK.tags, at, !!g.links); if (w) why = w; else n++; }
+    for (const x of list) { const w = await call("dl_add", x.url, kind, x.title, fmt, subs, PICK.tags, at, !!g.links, g.ref || ""); if (w) why = w; else n++; }
     if (why) toast(why, 4200);
     if (n) toast(n > 1 ? `${n} downloads added.` : "Download added.");  // the link stays, to save it another way too
     dlPoll();

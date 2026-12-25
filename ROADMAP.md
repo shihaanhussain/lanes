@@ -118,7 +118,7 @@ above apply. Anything that talks to another device or program is off until the u
   list of recent commands. Moving files (`tidy --go`, undo) asks in Lanes first.
 - Not reachable at all: deleting, uninstalling, admin changes, Lanes' own settings, starting other programs, anything of
   Riot, Vanguard or FACEIT. While a game's mode is on, only `status` and `mode off` answer.
-- The same commands become the tools of AI control (1.64). Prompted by CLI-Anything (Apache-2.0): the idea only.
+- The same commands become the tools of AI control (1.68). Prompted by CLI-Anything (Apache-2.0): the idea only.
 - Where Smart App Control blocks the small `lanes` program, a script takes its place. `lanes status` takes about a second.
 
 ## 1.58: App report (built 24 December 2026)
@@ -138,19 +138,52 @@ above apply. Anything that talks to another device or program is off until the u
 - Every file on a page, numbered links, checksum check, a new link for a stopped download, sleep or shut down when all
   is finished.
 
-## 1.60: Files
+## 1.60: Downloads from more sites (built 24 December 2026)
+
+- Reddit posts (videos, pictures, galleries, share links) through a window where the user passes Reddit's own check.
+- **Open the site**: for a page Lanes can't read by itself, play the video in a Lanes window and pick from what it played.
+- Pages always match the installed version after an update; Update works through signed Python.
+
+## 1.61: Clean and simple (built 24 December 2026)
+
+Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cramped, and lists of processes mean nothing to someone who isn't technical.
+
+- A sidebar in five groups instead of a row of 11 tabs. The mode panel and gauges stay on Overview only.
+- Each section opens as a short underlined list: a name and one plain line. Open one to get its controls. Nothing is removed.
+- One table style everywhere: thin lines, no boxes in boxes, no package names. Technical details are behind "Details".
+- Apps, processes and services get a plain sentence on what they do and whether they are safe to close. An unknown one says so.
+- The README opens with an install guide for each kind of PC.
+- Not done, for later: the present state on each row, and a few lines to paste that open the Setup window from a published release.
+
+## 1.62: Send to Lanes from the browser
+
+- A small extension for Edge, Chrome and Firefox: a right-click "Download with Lanes" first, taking over all downloads
+  as a choice. It reaches Lanes through the browser's own native messaging, with no open port.
+- Needs the owner: store accounts, and Google's one-time fee for the Chrome store. Edge and Firefox come first.
+- Moved up by the owner on 24 December 2026: right-click a page, link, picture or video and choose Download with Lanes, with no pasting.
+- Hotkeys that work in any app and can be changed: download the page in front, download the copied link, take a screenshot. Not Ctrl+S or Ctrl+D alone, which would take Save and Bookmark away from every other program.
+- Keys approved by the owner on 24 December 2026: Ctrl+Alt+D downloads from the page in front, Ctrl+Alt+V the copied link, Ctrl+Alt+S takes a screenshot (from 1.63).
+- Without the extension, the hotkey reads the address bar of the browser in front through Windows' accessibility interface. To check: Edge, Chrome, Firefox, and that nothing is read except when the hotkey is pressed.
+
+## 1.63: Screenshots
+
+- An area, a window, the whole screen or a long page; arrows, text, boxes, blur, numbers; copy, save, pin on top; text from a picture.
+- Stills from a video: open a file or a downloaded trailer, step frame by frame, save the exact frame as a full-size PNG, or let Lanes pick one sharp still per scene. Taken from the file with ffmpeg, so a 4K video gives 3840-wide stills. HDR is turned into normal colours. Copy-protected films can't be captured.
+- Prompted by Greenshot, ShareX and Flameshot (all GPL): ideas only, no code. Off while an anti-cheat game runs.
+
+## 1.64: Files
 
 - A Files tab: folder tabs, tags, preview, copy, move, rename, recycle, with Search inside it. File Explorer stays.
 - Search reads scanned PDFs and old Office files. One "do this next" line on Overview.
 
-## 1.61: Windows settings
+## 1.65: Windows settings
 
 - Privacy, taskbar, Start and Explorer settings, each showing its present state and with Undo; app installs with winget.
 - Compress game folders with Windows' own compression.
 - Left out: lowering UAC, turning off updates or virus protection, custom Windows installers.
 - Written from Microsoft's documentation. Winhance's licence doesn't allow its code or settings list here.
 
-## 1.62: Torrents and magnet links
+## 1.66: Torrents and magnet links
 
 - Through aria2 (GPL-2.0) as a separate program the user chooses to install; Lanes talks to it on this PC only.
   libtorrent had no build for Python 3.14 in December 2026.
@@ -158,33 +191,42 @@ above apply. Anything that talks to another device or program is off until the u
 - Say plainly that other people in a torrent can see the user's internet address.
 - To check first: whether Smart App Control allows aria2, and what routers and firewalls need.
 
-## 1.63: Send to Lanes from the browser
-
-- A small extension for Edge, Chrome and Firefox: a right-click "Download with Lanes" first, taking over all downloads
-  as a choice. It reaches Lanes through the browser's own native messaging, with no open port.
-- Needs the owner: store accounts, and Google's one-time fee for the Chrome store. Edge and Firefox come first.
-
-## 1.64: Lanes on your phone
+## 1.67: Lanes on your phone
 
 - A page on the home network, opened by scanning a code: see the PC, change mode, add and pause downloads.
 - Off by default. Each phone is approved on the PC and can be removed. No file browsing, no admin actions, nothing
   reachable from outside the home. Needs a security review before release.
 
-## 1.65: AI control
+## 1.68: AI control
 
 - An MCP server on top of the 1.57 commands, started by the AI app on this PC, with no open port: search files, manage downloads, read the PC's state.
 - The user picks which actions are allowed. Deleting, uninstalling and admin actions always ask in Lanes. Nothing in
   Riot, Vanguard or FACEIT is reachable, and it stops while a protected game runs.
 
-## 1.66: The same Lanes on every PC
+## 1.69: The same Lanes on every PC
 
 - Sync settings and modes through a folder the user already has, such as OneDrive. No Lanes account and no server.
   The search index, history and anything private stay on each PC.
 - A real cloud account needs a paid server and someone to run it, so it waits for the owner's decision.
 
+## 1.70: VPN and proxies
+
+- WireGuard (open source) through its own signed Windows program, which the user chooses to install. Lanes imports a provider's or the user's own server file, then connects, disconnects and switches place.
+- Destinations need servers in those countries. Lanes has none and doesn't pretend to: they come from the user's VPN provider or own server. No bundled free servers and no public proxy lists, as whoever runs them can watch the traffic.
+- Proxies: one for downloads only or for the whole PC, HTTP or SOCKS5, with a test and an off switch that puts back what was there.
+- To check first: anti-cheat rules (off by default during protected games), what a dropped connection leaks, and how passwords are kept.
+
+## Alongside: an installer Windows trusts
+
+- Microsoft Store: individual accounts are free and Microsoft signs MSIX packages at no cost (its documentation, checked 24 December 2026). To check first: which admin tweaks and helpers can work from a Store package, and that Smart App Control accepts it.
+- Checked 24 December 2026 against Store Policies 7.20 and the MSIX documentation, no package tried yet: a Store package keeps its writes to the current user's registry private, so startup switches, light and dark mode, graphics choices, some performance fixes and the `lanes` command would not reach Windows. The way round that needs Microsoft's special approval, meant for some games.
+- So a Store edition would leave those out, and Raw Accel (drivers are generally not allowed, 10.2.4). It must ask before changing any Windows setting (10.2.8), show no adult content (11.7) and link a privacy policy (10.5.1). Video downloads are a review risk (11.2).
+- SignPath Foundation for the GitHub installer, once Lanes has enough users for them.
+- Both need the owner's own account.
+
 ## Not dated
 
-- eD2K: few people still use it and there is no maintained library that suits Lanes. Look again after 1.62.
+- eD2K: few people still use it and there is no maintained library that suits Lanes. Look again after 1.66.
 - Window layouts and virtual desktops per mode.
 - The Android version of the app remover, over USB.
 - 2.0 still waits for tests on the laptop and on AMD and Intel hardware, and for a signed download.

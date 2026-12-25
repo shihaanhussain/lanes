@@ -58,15 +58,22 @@
   <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3 2 6M22 6l-3-3M10 2h4"/></symbol>
 </svg>
 
-<div class="app">
-  <header>
+<div class="app" data-view="overview">
+  <aside class="side">
     <div class="brand"><img src="lanes.png" alt="">Lanes<small id="header-version" title="Running version"></small></div>
+    <button class="srch" id="srch-btn" data-tip="Find any setting or action"><svg class="i"><use href="#search"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    <nav id="side" aria-label="Places">
+      <button data-p="overview"><svg class="i"><use href="#layers"/></svg>Overview</button>
+      <button data-p="play"><svg class="i"><use href="#target"/></svg>Play</button>
+      <button data-p="pc"><svg class="i"><use href="#cpu"/></svg>This PC</button>
+      <button data-p="files"><svg class="i"><use href="#broom"/></svg>Files</button>
+      <button data-p="settings"><svg class="i"><use href="#sliders"/></svg>Settings</button>
+    </nav>
+    <div class="spacer"></div>
     <span class="pill" id="pill"><span class="dot"></span><span id="engine-status">Starting</span>
       <svg class="pulse-trace" aria-hidden="true" viewBox="0 0 56 22"><path class="pulse-base" d="M1 12H10L14 8L17 12H21L25 2L30 20L34 9L37 12H44L47 10L50 12H55"/><path class="pulse-beam" pathLength="100" d="M1 12H10L14 8L17 12H21L25 2L30 20L34 9L37 12H44L47 10L50 12H55"/></svg>
     </span>
-    <div class="spacer"></div>
-    <button class="pill accent" id="upd-pill" hidden style="border:0;cursor:pointer"><svg class="i"><use href="#download"/></svg><span></span></button>
-    <button class="btn sm" id="quick-button">Quick controls</button>
+    <div class="side-foot">
     <div class="seg icons" id="theme">
       <button data-v="auto" data-tip="Follow Windows"><svg class="i"><use href="#monitor"/></svg></button>
       <button data-v="light" data-tip="Light"><svg class="i"><use href="#sun"/></svg></button>
@@ -74,12 +81,20 @@
     </div>
     <button class="btn" id="startstop"><svg class="i"><use href="#power"/></svg><span>Stop</span></button>
     <button class="btn ghost" id="quit" data-tip="Puts everything back and closes Lanes. The X button only hides it.">Quit</button>
+    </div>
+  </aside>
+  <main>
+  <header>
+    <div class="place"><button id="place-back" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span></span></button><h1 id="place-title">Overview</h1></div>
+    <div class="spacer"></div>
+    <button class="pill accent" id="upd-pill" hidden style="border:0;cursor:pointer"><svg class="i"><use href="#download"/></svg><span></span></button>
+    <button class="btn sm" id="quick-button">Quick controls</button>
   </header>
 
   <section class="kpis">
-    <div class="card kpi mode" id="k-mode"><svg aria-hidden="true" class="mode-lines" viewBox="0 0 240 120"><path d="M-5 86 C77 160 156 70 248 10"/><path d="M-5 90 C77 157 156 76 248 15"/><path d="M-5 94 C77 154 156 82 248 20"/><path d="M-5 98 C77 151 156 88 248 25"/><path d="M-5 102 C77 148 156 94 248 30"/><path d="M-5 106 C77 145 156 100 248 35"/><path d="M-5 110 C77 142 156 106 248 40"/><path d="M-5 114 C77 139 156 112 248 45"/><path d="M-5 118 C77 136 156 118 248 50"/><path d="M-5 122 C77 133 156 124 248 55"/><path d="M-5 126 C77 130 156 130 248 60"/><path d="M-5 130 C77 127 156 136 248 65"/><path d="M-5 134 C77 124 156 142 248 70"/><path d="M-5 138 C77 121 156 148 248 75"/></svg>
+    <div class="card kpi mode" id="k-mode"><svg aria-hidden="true" class="mode-lines" viewBox="0 0 240 120" preserveAspectRatio="xMaxYMid slice"><path d="M-5 86 C77 160 156 70 248 10"/><path d="M-5 90 C77 157 156 76 248 15"/><path d="M-5 94 C77 154 156 82 248 20"/><path d="M-5 98 C77 151 156 88 248 25"/><path d="M-5 102 C77 148 156 94 248 30"/><path d="M-5 106 C77 145 156 100 248 35"/><path d="M-5 110 C77 142 156 106 248 40"/><path d="M-5 114 C77 139 156 112 248 45"/><path d="M-5 118 C77 136 156 118 248 50"/><path d="M-5 122 C77 133 156 124 248 55"/><path d="M-5 126 C77 130 156 130 248 60"/><path d="M-5 130 C77 127 156 136 248 65"/><path d="M-5 134 C77 124 156 142 248 70"/><path d="M-5 138 C77 121 156 148 248 75"/></svg>
       <div class="top"><span>Mode</span><span class="ico"><svg class="i"><use href="#layers"/></svg></span></div>
-      <div class="val off">Off</div><div class="sub">no mode</div>
+      <div class="val off">No mode on</div><div class="sub">Pick one below. Everything goes back when you stop.</div>
     </div>
     <div class="card kpi" id="k-cpu"><div class="top"><span>CPU</span><span class="ico"><svg class="i"><use href="#cpu"/></svg></span></div>
       <div class="val">—</div><div class="sub"></div><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
@@ -92,7 +107,7 @@
   </section>
 
   <div class="tabs-row">
-    <div class="seg" id="tabs">
+    <div class="seg" id="tabs" hidden>
       <button data-v="overview"><svg class="i"><use href="#layers"/></svg>Overview</button>
       <button data-v="mouse"><svg class="i"><use href="#mouse"/></svg>Mouse</button>
       <button data-v="vibrance"><svg class="i"><use href="#palette"/></svg>Vibrance</button>
@@ -106,7 +121,6 @@
       <button data-v="settings"><svg class="i"><use href="#sliders"/></svg>Settings</button>
     </div>
     <div class="now" id="now" aria-label="What Lanes is doing now"></div>
-    <button class="srch" id="srch-btn" data-tip="Find any setting or action"><svg class="i"><use href="#search"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
   </div>
 
   <div class="scroll">
@@ -428,7 +442,7 @@
         <div id="dl-got"></div>
         <div class="toolrow"><span class="muted small">Saves to</span><span class="small st-cur" id="dl-folder"></span><button class="btn sm ghost" id="dl-pick">Change…</button></div>
         <div class="muted small" id="dl-tools"></div>
-        <div class="muted small">For files and videos you have the right to save. Lanes doesn't use your logins and can't save copy-protected video. For numbered files, put the range in brackets: …/photo[01-20].jpg</div></div>
+        <div class="muted small">For files and videos you have the right to save. If a site wants a sign-in, <b>Open the site</b> lets you sign in and play the video there. Copy-protected video can't be saved. For numbered files, put the range in brackets: …/photo[01-20].jpg</div></div>
       <div class="card" id="dl-card"><div class="card-head"><h2>Your downloads</h2><div class="spacer"></div><button class="btn sm ghost" id="dl-all" hidden>Pause all</button></div>
         <div class="toolrow dl-set"><label class="lbl">Speed limit<select class="field" id="dl-limit"></select></label><label class="lbl">While a game is on<select class="field" id="dl-game"><option value="slow">Slow to 1 MB/s, start no new ones</option><option value="pause">Stop until it ends</option><option value="off">Carry on as usual</option></select></label><label class="lbl">When all are finished<select class="field" id="dl-after"></select></label></div><div id="dl-power"></div><div id="dl-list"></div></div>
       <div class="card" id="td-card"><div class="card-head"><h2>Tidy your folders</h2><div class="spacer"></div><button class="btn sm ghost" id="td-add">Add a folder</button></div>
@@ -775,6 +789,7 @@
       </div>
     </div></div>
   </div>
+</main>
 </div>
 <dialog id="quick" class="modal" aria-labelledby="quick-title">
   <div class="card-head"><h2 id="quick-title">Quick controls</h2><div class="spacer"></div>
@@ -914,6 +929,7 @@
 <script src="power.js"></script>
 <script src="studio.js"></script>
 <script src="dashboard.js"></script>
+<script src="plain.js"></script>
 <script src="app.js"></script>
 <script src="controls_v2.js"></script>
 <script src="find.js"></script>
@@ -923,5 +939,6 @@
 <script src="tidy.js"></script>
 <script src="commands.js"></script>
 <script src="appreport.js"></script>
+<script src="shell.js"></script>
 </body>
 </html>
