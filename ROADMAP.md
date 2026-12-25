@@ -222,13 +222,12 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - Left out: lowering UAC, turning off updates or virus protection, custom Windows installers.
 - Written from Microsoft's documentation. Winhance's licence doesn't allow its code or settings list here.
 
-## 1.66: Torrents and magnet links
+## 1.66: Torrents and magnet links (built 25 December 2026)
 
-- Through aria2 (GPL-2.0) as a separate program the user chooses to install; Lanes talks to it on this PC only.
-  libtorrent had no build for Python 3.14 in December 2026.
+- Through libtorrent (BSD), the engine qBittorrent uses. It had no build for Python 3.14 in December 2026, so it runs in its own small Python 3.13 that comes with Lanes.
 - Choose files inside a torrent, limit upload, stop sharing at a set ratio, pause during games.
 - Say plainly that other people in a torrent can see the user's internet address.
-- To check first: whether Smart App Control allows aria2, and what routers and firewalls need.
+- Still to check: whether Smart App Control allows the engine, whose main file isn't signed, and a public torrent.
 
 ## 1.67: Lanes on your phone
 

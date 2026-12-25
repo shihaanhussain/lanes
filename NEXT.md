@@ -2,6 +2,15 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.66.0
+
+- Torrents page, design B (columns), picked by the owner on 25 December 2026, who also chose libtorrent over aria2. `torrents.py` holds the list and the checks, `torhelper.py` runs under the engine's own Python 3.13, `web/torrents.js` is the page.
+- The two talk over stdin and stdout, with no port. The engine closes when nothing runs, and ends if Lanes does.
+- The parts are pinned by address and SHA-256 in `torrents.PARTS`. `build/make_bundle.py` puts them in `py/torrents`; a copy installed the Python way offers to fetch them.
+- Nothing appears in the chosen folder until its files are whole. From then on they are only read: a changed or moved file ends its sharing and is never written over.
+- `tests/torrents_real_test.py` passes real files between two engines on 127.0.0.1. Run it by name with `LANES_TOR` set to the engine's folder. It needs no internet.
+- Not tried: a public torrent, and a PC with Smart App Control on. libtorrent's main file isn't signed.
+
 # Lanes 1.65.0
 
 - Apps page, design B (three columns), picked by the owner on 25 December 2026. `apphub.py` is the engine, `web/apps.js` the page.
