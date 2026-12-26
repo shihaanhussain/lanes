@@ -54,6 +54,8 @@
   <symbol id="palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C21.97 6.01 17.46 2 12 2z"/></symbol>
   <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
   <symbol id="apps" viewBox="0 0 24 24"><rect x="4" y="4" width="6.500" height="6.500" rx="1.800"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.800"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.800"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.800"/></symbol>
+  <symbol id="phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.500"/><path d="M11 18h2"/></symbol>
+  <symbol id="image" viewBox="0 0 24 24"><rect x="3.500" y="5" width="17" height="14" rx="2.500"/><path d="M4 16l4.500-4 4 3.500 3-2.500 4.500 4"/><circle cx="15.500" cy="9.500" r="1.200"/></symbol>
   <symbol id="magnet" viewBox="0 0 24 24"><path d="M5.500 4v8.500a6.500 6.500 0 0 0 13 0V4h-4v8.500a2.500 2.500 0 0 1-5 0V4zM5.500 8h4M14.500 8h4"/></symbol>
   <symbol id="layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol>
   <symbol id="ext" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
@@ -106,6 +108,7 @@
       <button data-v="files"><svg class="i"><use href="#folder"/></svg>Files</button>
       <button data-v="apps"><svg class="i"><use href="#apps"/></svg>Apps</button>
       <button data-v="torrents"><svg class="i"><use href="#magnet"/></svg>Torrents</button>
+      <button data-v="phone"><svg class="i"><use href="#phone"/></svg>Phone</button>
       <button data-v="convert"><svg class="i"><use href="#swap"/></svg>Convert</button>
       <button data-v="shots"><svg class="i"><use href="#crop"/></svg>Screenshots</button>
       <button data-v="record"><svg class="i"><use href="#rec"/></svg>Screen recorder</button>
@@ -437,6 +440,11 @@
           <div id="tr-list" role="group" aria-label="Torrents"></div></div>
         <aside id="tr-view" aria-label="About this torrent"></aside></div>
       <div id="tr-work" hidden></div>
+    </div></div>
+    <div class="view" id="v-phone"><div class="stack">
+      <div id="ph-body" hidden><div class="ph-two"><section><div class="ph-tile" id="ph-out"></div><div id="ph-outs"></div></section><section><div class="ph-tile in" id="ph-in" aria-live="polite"></div><div id="ph-ins"></div></section></div>
+        <h2 class="ph-t">Phones</h2><div id="ph-list"></div><div class="ph-foot"><button class="btn ghost" data-do="add">Add a phone</button><span class="spacer"></span><button class="btn ghost" data-do="clear">Clear the lists</button><button class="btn ghost" data-do="off">Turn off</button></div></div>
+      <div id="ph-work" hidden></div>
     </div></div>
     <div class="view" id="v-convert"><div class="stack">
       <button class="cv-drop" id="cv-drop"><b>Drop files here</b><span>or choose them: pictures, video, sound and documents. Nothing is uploaded, and your originals stay.</span></button>
@@ -1020,6 +1028,7 @@
 <script src="convert.js"></script>
 <script src="apps.js"></script>
 <script src="torrents.js"></script>
+<script src="phone.js"></script>
 <script src="shots.js"></script>
 <script src="browser.js"></script>
 <script src="look.js"></script>

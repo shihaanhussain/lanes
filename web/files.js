@@ -373,7 +373,7 @@ fxPage.addEventListener("drop", async e => {
   if (to.startsWith?.("tag:")) { const why = await call("files_tag", paths, to.slice(4), true); why ? toast(why) : fxAll(); return; }
   if (el && !paths.some(p => fxSame(p, to))) fxPut(paths, to, !e.ctrlKey && paths[0].slice(0, 2).toLowerCase() === to.slice(0, 2).toLowerCase());
 });
-window.filesDropped = paths => tab === "files" ? (FX.drag || !fxTo || fxTo.startsWith("tag:") ? toast("Open a folder to put them in first.") : fxPut(paths, fxTo, false)) : tab === "convert" ? cvAdd(paths) : tab === "torrents" ? trAdd(paths.find(p => /\.torrent$/i.test(p)) || paths[0]) : 0;
+window.filesDropped = paths => tab === "files" ? (FX.drag || !fxTo || fxTo.startsWith("tag:") ? toast("Open a folder to put them in first.") : fxPut(paths, fxTo, false)) : tab === "convert" ? cvAdd(paths) : tab === "phone" ? phSend(paths) : tab === "torrents" ? trAdd(paths.find(p => /\.torrent$/i.test(p)) || paths[0]) : 0;
 
 // ---------- keys ----------
 document.addEventListener("keydown", e => {

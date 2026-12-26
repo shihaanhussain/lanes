@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Lanes</title>
+<style>
+:root { --page: #fff; --soft: #e8ebf4; --soft-2: #d6dce9; --ink: #12151c; --ink-2: #434957; --muted: #5f6675; --line: rgb(18 26 48 / .1); --down: #b8262e; font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+@media (prefers-color-scheme: dark) { :root { --page: #161922; --soft: #232836; --soft-2: #313848; --ink: #eef0f5; --ink-2: #bdc2cf; --muted: #9aa1b2; --line: rgb(200 212 255 / .12); --down: #ff8a8e; } }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body { margin: 0; background: var(--page); color: var(--ink); overflow-wrap: anywhere; }
+main { max-width: 520px; min-height: 100dvh; margin: 0 auto; padding: calc(22px + env(safe-area-inset-top)) 20px calc(28px + env(safe-area-inset-bottom)); }
+h1 { margin: 0; font-size: 26px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; } h2 { margin: 28px 0 8px; font-size: 15px; font-weight: 550; color: var(--muted); }
+p { margin: 4px 0 0; color: var(--muted); } b { font-weight: 550; } [hidden] { display: none !important; }
+button, input { font: inherit; color: inherit; } button { cursor: pointer; } button:disabled { opacity: .5; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.big { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 56px; margin-top: 20px; padding: 0 18px; border: 0; border-radius: 17px; background: var(--ink); color: var(--page); font-size: 17px; font-weight: 600; }
+.txt { flex: none; min-height: 44px; padding: 0 0 0 14px; border: 0; background: none; color: var(--ink-2); font-weight: 550; }
+.row { display: flex; align-items: center; gap: 10px; min-height: 60px; border-bottom: 1px solid var(--line); } .row > div { flex: 1; min-width: 0; } .row :is(b, small) { display: block; } .one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+small { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bar { height: 5px; margin: 7px 0 3px; border-radius: 3px; background: var(--soft-2); overflow: hidden; } .bar i { display: block; height: 100%; width: 0; background: var(--ink); }
+#modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } #modes button { min-height: 52px; padding: 8px 14px; border: 0; border-radius: 15px; background: var(--soft); text-align: left; font-weight: 550; } #modes [aria-pressed=true] { background: var(--ink); color: var(--page); }
+#play { flex: none; display: grid; place-items: center; width: 50px; height: 50px; border: 0; border-radius: 50%; background: var(--ink); } #play svg { width: 21px; height: 21px; fill: var(--page); }
+.vol { position: relative; display: flex; align-items: center; justify-content: space-between; height: 50px; margin-top: 12px; padding: 0 16px; border-radius: 15px; background: var(--soft); overflow: hidden; font-weight: 550; } .vol i { position: absolute; inset: 0 auto 0 0; background: var(--soft-2); } .vol span { position: relative; } .vol input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; } .vol:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+form { display: flex; gap: 8px; margin-top: 12px; } input:not([type=range]) { flex: 1; min-width: 0; height: 52px; padding: 0 16px; border: 0; border-radius: 15px; background: var(--soft); } input::placeholder { color: var(--muted); opacity: 1; } form .txt { padding: 0 6px; }
+#join form { flex-direction: column; gap: 10px; margin-top: 24px; } #join label { font-size: 15px; color: var(--muted); } #join input { display: block; width: 100%; margin-top: 6px; color: var(--ink); font-size: 18px; } #join .big { margin-top: 10px; }
+#say { position: sticky; top: 10px; z-index: 2; margin: 0 0 14px; padding: 12px 16px; border-radius: 15px; background: var(--ink); color: var(--page); } .bad { color: var(--down); }
+footer { margin-top: 34px; } footer .txt { padding: 0; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+<p id="say" role="status" hidden></p>
+<section id="join" hidden>
+  <h1>Connect to your PC</h1><p id="join-note">Type the code shown in Lanes, on the PC.</p>
+  <form id="join-form"><label>Code<input id="code" inputmode="numeric" autocomplete="off" maxlength="9" required></label><label>Name for this phone<input id="name" maxlength="40" autocomplete="off" required></label><button class="big">Connect</button></form>
+</section>
+<section id="home" hidden>
+  <h1 id="pc">Your PC</h1><p id="how">Looking for your PC…</p>
+  <div id="inbox"></div>
+  <button class="big" id="send">Send files to the PC</button><input type="file" id="files" multiple hidden>
+  <div id="going" hidden><div class="row"><div><b class="one" id="going-name"></b><div class="bar"><i id="going-bar"></i></div><small id="going-note"></small></div><button class="txt" id="going-stop">Stop</button></div></div>
+  <div data-has="mode"><h2>Mode</h2><div id="modes"></div></div>
+  <div data-has="sound"><h2>Playing</h2><div class="row" id="playing"><div><b class="one" id="song"></b><small class="one" id="artist"></small></div><button id="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-shape"/></svg></button></div>
+    <div class="vol"><i id="vol-bar"></i><span>Volume</span><span id="vol-now"></span><input type="range" id="vol" min="0" max="100" aria-label="Volume"></div></div>
+  <div data-has="downloads"><h2>Downloads on the PC</h2><div id="jobs"></div><form id="link-form"><input id="link" type="url" inputmode="url" placeholder="Paste a link to download" aria-label="Link to download" autocomplete="off" required><button class="txt">Add</button></form></div>
+  <footer><button class="txt" id="leave">Forget this PC</button></footer>
+</section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), KEY = "lanes-key";
+let key = null, now = null, timer = 0, saying = 0, hold = 0, going = null;
+try { key = localStorage.getItem(KEY); } catch {}
+const size = n => n < 1e3 ? n + " bytes" : n < 1e6 ? Math.round(n / 1e3) + " KB" : n < 1e9 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " MB" : (n / 1e9).toFixed(1) + " GB";
+const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const say = (text, stay) => { clearTimeout(saying); $("say").textContent = text; $("say").hidden = !text; if (text && !stay) saying = setTimeout(() => say(""), 6000); };
+const WHY = { 403: "The PC said no.", 409: "The PC is busy with another question. Try again in a moment.", 423: "Your PC is in a game. Try again after it.", 429: "Wait a moment, then try again.", 507: "There isn't enough room on the PC." };
+async function ask(action, data = {}) {
+  const r = await fetch("/" + action, { method: "POST", headers: { "Content-Type": "application/json", ...(key ? { Authorization: "Bearer " + key } : {}) }, body: JSON.stringify(data), cache: "no-store" });
+  if (r.status === 401 && key) { forget(); throw Object.assign(new Error("This PC no longer knows this phone. Scan a new code in Lanes."), { stay: true }); }
+  if (!r.ok) throw Object.assign(new Error(WHY[r.status] || "That didn't work. Try again."), { status: r.status });
+  return r.json();
+}
+const act = async (action, data) => { try { const r = await ask(action, data); if (r.why) say(r.why); await look(); return !r.why; } catch (e) { say(e instanceof TypeError ? "Can't reach the PC. Is Lanes open, and is this phone on the home Wi-Fi?" : e.message, e.stay); return false; } };
+function forget() { key = null; try { localStorage.removeItem(KEY); } catch {} show(); }
+function show() { $("join").hidden = !!key; $("home").hidden = !key; clearTimeout(timer); if (key) look(); }
+// Rebuilding a list only when it changed keeps a finger's target still.
+const list = (box, rows, draw) => { const v = JSON.stringify(rows); if (box.dataset.v === v) return; box.dataset.v = v; box.replaceChildren(...rows.map(draw)); };
+const row = (title, note, button, run) => { const r = make("div", "row"), d = make("div"), b = make("button", "txt", button); d.append(make("b", "one", title), make("small", "", note)); b.setAttribute("aria-label", button + " " + title); b.onclick = async () => { b.disabled = true; await run(); b.disabled = false; }; r.append(d, b); return r; };
+function draw() {
+  const s = now;
+  $("pc").textContent = s.pc;
+  $("how").textContent = s.game ? "In a game. Most things wait until it ends." : s.kpi ? `Processor ${Math.round(s.kpi.cpu)}%${s.kpi.free ? `, ${Math.round(s.kpi.free)} GB of memory free` : ""}` : "Connected";
+  document.querySelectorAll("[data-has]").forEach(e => { e.hidden = !s.rights.includes(e.dataset.has); });
+  $("send").disabled = s.game || !!going;
+  list($("inbox"), s.inbox, f => row(f.name, `From your PC, ${size(f.size)}`, "Save", () => save(f)));
+  if (s.modes) list($("modes"), s.modes.map(m => [m, m === s.mode]), ([m, on]) => { const b = make("button", "", m); b.setAttribute("aria-pressed", on); b.onclick = () => act("mode", { mode: on ? null : m }); return b; });
+  if (s.sound) {
+    const p = s.sound; $("playing").hidden = !p.can; $("song").textContent = p.title; $("artist").textContent = p.artist;
+    $("play").setAttribute("aria-label", p.can === "pause" ? "Pause" : "Play"); $("play-shape").setAttribute("d", p.can === "pause" ? "M6 5h4v14H6zM14 5h4v14h-4z" : "M8 5v14l11-7z");
+    if (Date.now() > hold && p.volume !== null) loud(p.volume);
+  }
+  if (s.jobs) list($("jobs"), s.jobs, j => { const r = row(j.title, j.state === "queued" ? "Waiting" : `${j.state === "paused" ? "Paused, " : ""}${Math.round(j.pct || 0)}%`, j.state === "paused" ? "Resume" : "Pause", () => act(j.state === "paused" ? "resume" : "hold", { id: j.id })); return r; });
+}
+const loud = v => { $("vol").value = v; $("vol-bar").style.width = v + "%"; $("vol-now").textContent = v; };
+async function look() {
+  clearTimeout(timer); if (!key || document.hidden) return;
+  try { now = await ask("now"); draw(); if ($("say").dataset.lost) { delete $("say").dataset.lost; say(""); } }
+  catch (e) { if (e instanceof TypeError || e.status) { $("say").dataset.lost = 1; say("Can't reach the PC. Is Lanes open, and is this phone on the home Wi-Fi?", true); } else say(e.message, true); }
+  if (key) { clearTimeout(timer); timer = setTimeout(look, 3000); }
+}
+document.addEventListener("visibilitychange", () => document.hidden || look());
+$("join-form").onsubmit = async e => {
+  e.preventDefault(); const b = e.target.querySelector("button"); b.disabled = true; say("Now say yes on the PC.", true);
+  try {
+    const r = await ask("pair", { code: $("code").value.replace(/\D/g, ""), name: $("name").value.trim() });
+    key = r.key; try { localStorage.setItem(KEY, key); } catch {} say(""); show();
+  } catch (e) { say(e instanceof TypeError ? "Can't reach the PC." : e.status === 400 ? "Use only letters, numbers and spaces in the name." : e.status === 403 ? "That code has run out, or the PC said no. Get a new code in Lanes." : e.message, true); }
+  b.disabled = false;
+};
+async function save(f) {
+  try { const r = await ask("ticket", { id: f.id }), a = make("a"); a.href = r.get; a.download = f.name; document.body.append(a); a.click(); a.remove(); say(`Saving ${f.name}. It goes where your phone keeps downloads.`); }
+  catch (e) { say(e.message); }
+}
+$("send").onclick = () => $("files").click();
+$("files").onchange = async e => {
+  const files = [...e.target.files]; e.target.value = ""; if (!files.length) return;
+  if (files.length > 500) return say("Send up to 500 files at a time.");
+  const all = files.reduce((n, f) => n + f.size, 0); let before = 0, sent = 0, awake = null;
+  going = { stop: false, x: null }; $("send").disabled = true; $("going").hidden = false; $("going-bar").style.width = 0;
+  $("going-name").textContent = files.length === 1 ? files[0].name : `${files.length} files`; $("going-note").textContent = now.rights.includes("files") ? "Starting…" : "Say yes on the PC.";
+  try { awake = await navigator.wakeLock?.request("screen"); } catch {}
+  try {
+    const { tickets } = await ask("offer", { files: files.map(f => ({ name: f.name, size: f.size })) });
+    for (let i = 0; i < files.length; i++) {
+      if (going.stop) break;
+      await new Promise((yes, no) => {
+        const x = going.x = new XMLHttpRequest(); x.open("POST", "/put"); x.setRequestHeader("Authorization", "Bearer " + key); x.setRequestHeader("X-Ticket", tickets[i]); x.setRequestHeader("Content-Type", "application/octet-stream");
+        x.upload.onprogress = p => { const n = before + p.loaded; $("going-bar").style.width = (all ? n / all * 100 : 100) + "%"; $("going-note").textContent = `${size(n)} of ${size(all)}. Keep this page open.`; };
+        x.onload = () => x.status === 200 ? yes() : no(new Error(WHY[x.status] || "The PC couldn't take that file.")); x.onerror = () => no(new Error("The connection dropped.")); x.onabort = () => yes(); x.send(files[i]);
+      });
+      if (!going.stop) { before += files[i].size; sent++; }
+    }
+    say(going.stop ? `Stopped. ${sent} of ${files.length} arrived.` : sent === 1 ? `${files[0].name} is on your PC.` : `${sent} files are on your PC.`);
+  } catch (e) { say(`${e instanceof TypeError ? "Can't reach the PC." : e.message}${sent ? ` ${sent} of ${files.length} arrived.` : ""}`, true); }
+  try { await awake?.release(); } catch {}
+  going = null; $("going").hidden = true; look();
+};
+$("going-stop").onclick = () => { if (going) { going.stop = true; going.x?.abort(); } };
+$("play").onclick = () => act(now.sound.can);
+$("vol").oninput = e => { hold = Date.now() + 5000; loud(e.target.value); };
+$("vol").onchange = e => { hold = Date.now() + 2500; act("volume", { volume: +e.target.value }); };
+$("link-form").onsubmit = async e => { e.preventDefault(); if (await act("add", { url: $("link").value.trim() })) { $("link").value = ""; say("Added on the PC."); } };
+$("leave").onclick = async () => { if (confirm("Forget this PC? You can scan a new code any time.")) { try { await ask("leave"); } catch {} forget(); } };
+const code = location.hash.slice(1); if (code) history.replaceState(null, "", "/");
+$("name").value = /iPhone/.test(navigator.userAgent) ? "iPhone" : /iPad/.test(navigator.userAgent) ? "iPad" : /Android/.test(navigator.userAgent) ? "Android phone" : "My phone";
+if (/^\d{8}$/.test(code)) { $("code").value = code.slice(0, 4) + " " + code.slice(4); $("join-note").textContent = "The code is filled in. Press Connect, then say yes on the PC."; }
+if (/^\d{8}$/.test(code) && key) key = null;  // a new code was scanned on purpose
+show();
+</script>
+</body>
+</html>

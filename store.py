@@ -183,7 +183,7 @@ def checkpoint():
 
 KEEP_ON_RESTORE = ("rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo",
                    "slot_restore","desktop_mouse_restore","res_on","mon_before","mon_ramp_before","mon_look_on","mode_look_prev","mon_layer",
-                   "tidy","tidy_seen","tidy_log","cli")  # which folder's DLL Lanes loads is never taken from a backup file
+                   "tidy","tidy_seen","tidy_log","cli","phone")  # which folder's DLL Lanes loads is never taken from a backup file
 
 
 def backup(dest):

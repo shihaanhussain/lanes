@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, weather, shots, recorder, apphub, torrents, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink, filekit, filer, papers, convert, nextup
+import lanes, store, weather, shots, recorder, apphub, torrents, phone, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink, filekit, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.66.0"
+VERSION = "1.67.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -453,6 +453,7 @@ class Api(controls.Controls):
             threading.Thread(target=browser_switch, daemon=True, name="browser button").start()
         fetch.start()
         torrents.start()
+        phone.start(*self._phone)
         temps.start()  # a temperature reading every minute while Lanes runs, for the PC tab's history
         if store.get("mouse_dpi") and not store.get("desktop_mouse_restore"):
             # Finish the baseline write before an activity can capture it.
@@ -1121,6 +1122,56 @@ class Api(controls.Controls):
 
     def torrents_game(self, value):
         return fetch.set_prefs(fetch.prefs()["limit"], value)
+
+    # -- phone ----------------------------------------------------------------------------
+    @property
+    def _phone(self):
+        return self, in_game, phone_asks, fetch.folder
+
+    def phone_state(self):
+        return {**phone.state(), "folder": Path(fetch.folder()).name or fetch.folder()}
+
+    def phone_switch(self, on):
+        phone.switch(on is True, *self._phone)
+
+    def phone_code(self):
+        return phone.code()
+
+    def phone_answer(self, i, choice):
+        return phone.answer(i, choice)
+
+    def phone_allow(self, i, rights):
+        return phone.allow(i, rights)
+
+    def phone_rename(self, i, name):
+        return phone.rename(i, name)
+
+    def phone_remove(self, i):
+        return phone.remove(i)
+
+    def phone_send(self, i, paths):
+        return phone.send(i, paths)
+
+    def phone_pick(self, i):
+        import webview
+        r = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True, file_types=("All files (*.*)",))
+        return phone.send(i, r) if r else ""
+
+    def phone_halt(self, i):
+        return phone.halt(i)
+
+    def phone_clear(self):
+        phone.clear()
+
+    def phone_show(self, i):
+        path = phone.where(i)
+        if not path:
+            return "That file isn't there any more."
+        subprocess.Popen(f'explorer.exe /select,"{path}"')
+        return ""
+
+    def phone_network(self):
+        os.startfile("ms-settings:network")
 
     # -- screenshots and recording --------------------------------------------------------
     def shots_state(self):
@@ -2546,6 +2597,12 @@ def cli_ask(q):
     API._window.evaluate_js(f"window.cliAsk({json.dumps(q)})")
 
 
+def phone_asks():
+    """A phone wants to join or send something: bring Lanes forward, where the question is."""
+    show_window()
+    API._window.evaluate_js("goTab('phone')")
+
+
 def add_link(link, page=""):
     """A link sent from outside Lanes' window. "" or why not."""
     try:
@@ -2652,6 +2709,7 @@ def quit_all():
         attempt("convert", convert.stop)
         attempt("apps", apphub.stop)
         attempt("torrents", torrents.stop)
+        attempt("phone", phone.stop)
         attempt("recording", recorder.stop)
         attempt("stills", recorder.stop_scenes)
         attempt("commands", COMMANDS.stop)
@@ -3100,6 +3158,8 @@ def selftest():
             check("Apps lists what's installed", until(lambda: js("!!document.querySelector('#ap-list [data-app], #ap-list .ap-say') && !AP.loading"), 45) and js("document.querySelectorAll('#ap-side button').length===10"), js("document.querySelector('#ap-list').textContent.length"))
             js("showTab('torrents')")
             check("Torrents says what to know first", until(lambda: js("!!TR.s && !document.getElementById('tr-work').hidden && document.querySelectorAll('.tr-first li').length===3 && !!document.querySelector('#tr-work [data-do=start]')"), 10))
+            js("showTab('phone')")
+            check("Phone says what to know first", until(lambda: js("!!PH.s && !PH.s.on && document.querySelectorAll('#ph-work li').length===3 && !!document.querySelector('#ph-work [data-do=on]')"), 10))
             js("showTab('convert')")
             time.sleep(.5)
             check("Convert is ready for files", js("!!CV.s && !!document.getElementById('cv-drop').onclick && typeof filesDropped==='function'"))

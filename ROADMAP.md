@@ -229,12 +229,13 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - Say plainly that other people in a torrent can see the user's internet address.
 - Still to check: whether Smart App Control allows the engine, whose main file isn't signed, and a public torrent.
 
-## 1.67: Lanes on your phone
+## 1.67: Lanes on your phone (built 26 December 2026)
 
 - A page on the home network, opened by scanning a code: see the PC, change mode, add and pause downloads.
-- Send files between phone and PC over the home network, using LocalSend's open protocol (Apache-2.0), so its free phone app works with Lanes. Play, pause and volume from the phone, as KDE Connect does.
+- Send files between phone and PC over the home network, in the phone's own browser, so nothing needs installing on the phone. Play, pause and volume from the phone.
 - Off by default. Each phone is approved on the PC and can be removed. No file browsing, no admin actions, nothing
-  reachable from outside the home. Needs a security review before release.
+  reachable from outside the home.
+- Still to check: a real iPhone and Android phone, and the Windows Firewall question.
 
 ## 1.68: AI control
 
