@@ -1,15 +1,15 @@
 /* The frame: a dock of tools under every page, and a sheet with all of them. One thing is open at a time.
    The old tabs are still there underneath (#tabs, hidden), so links, search and tests keep working. */
 const PLACES = { overview: ["Home", ["overview"]], pc: ["This PC", ["pc"]], modes: ["Modes", []], optimize: ["Optimizer", []], settings: ["Settings", ["settings"]] };
-const AREAS = { mouse: ["Mouse"], vibrance: ["Vibrance"], monitors: ["Display"], smooth: ["Smoothness"], focus: ["Focus timer"], clean: ["Clean up"], search: ["Search"], files: ["Files"], apps: ["Apps"], torrents: ["Torrents"], phone: ["Phone"], convert: ["Convert"], shots: ["Screenshots"], record: ["Screen recorder"], downloads: ["Downloads"], speed: ["Internet speed"] };
+const AREAS = { mouse: ["Mouse"], vibrance: ["Vibrance"], monitors: ["Display"], smooth: ["Smoothness"], focus: ["Focus timer"], clean: ["Clean up"], search: ["Search"], files: ["Files"], apps: ["Apps"], torrents: ["Torrents"], phone: ["Phone"], ai: ["AI"], proxies: ["Proxies"], convert: ["Convert"], shots: ["Screenshots"], record: ["Screen recorder"], downloads: ["Downloads"], speed: ["Internet speed"] };
 // Every tool: [name, icon, page, section on it or what to run, short name for the dock]. A tool is listed once it exists.
 const TOOLS = [
-  ["Everyday", [["Files", "folder", "files"], ["Apps", "apps", "apps"], ["Convert", "swap", "convert"], ["Downloads", "download", "downloads"], ["Torrents", "magnet", "torrents"], ["Phone", "phone", "phone"], ["Search", "search", "search"], ["Screenshots", "crop", "shots", null, "Screenshot"], ["Screen recorder", "rec", "record", null, "Record"], ["Internet speed", "net", "speed", null, "Speed test"], ["Focus timer", "timer", "focus"], ["Quick controls", "sliders", "", () => window.openQuick?.(), "Controls"]]],
+  ["Everyday", [["Files", "folder", "files"], ["Apps", "apps", "apps"], ["Convert", "swap", "convert"], ["Downloads", "download", "downloads"], ["Torrents", "magnet", "torrents"], ["Phone", "phone", "phone"], ["AI", "ai", "ai"], ["Proxies", "route", "proxies"], ["Search", "search", "search"], ["Screenshots", "crop", "shots", null, "Screenshot"], ["Screen recorder", "rec", "record", null, "Record"], ["Internet speed", "net", "speed", null, "Speed test"], ["Focus timer", "timer", "focus"], ["Quick controls", "sliders", "", () => window.openQuick?.(), "Controls"]]],
   ["Your PC", [["This PC", "cpu", "pc"], ["Disk space", "hdd", "clean", "Disk space"], ["Memory", "ram", "", () => showHogs("all")], ["Clean up", "broom", "clean"], ["Optimizer", "gauge", "optimize"], ["Installed apps", "layers", "pc", "Installed apps", "Installed"], ["Temperatures", "thermo", "pc", "Temperatures", "Heat"], ["Startup apps", "power", "settings", "Startup apps", "Startup"]]],
   ["Play", [["Mouse", "mouse", "mouse"], ["Vibrance", "palette", "vibrance"], ["Display", "monitor", "monitors"], ["Smoothness", "activity", "smooth"], ["Add a game", "plus", "", () => $("#add-game").click(), "Add game"]]],
   ["Lanes", [["Modes", "zap", "modes"], ["Queue", "clock", "modes", () => { shellGo("modes"); $("#jobs-card").scrollIntoView({ block: "start" }); }], ["Look and feel", "spark", "", () => Look.open(true), "Look"], ["Hotkeys", "code", "settings", "Hotkeys"], ["Settings", "sliders", "settings"]]]];
 // The dock runs from edge to edge: as many of these as the window has room for, the everyday ones first.
-const DOCK = ["Files", "Apps", "Downloads", "Torrents", "Phone", "Search", "Screenshots", "Convert", "Internet speed", "Disk space", "Memory", "Clean up", "Mouse", "Display", "Look and feel", "Installed apps", "Screen recorder", "Optimizer", "Vibrance", "Temperatures", "Startup apps", "Focus timer", "Smoothness", "This PC", "Modes", "Settings"];
+const DOCK = ["Files", "Apps", "Downloads", "Torrents", "Phone", "AI", "Proxies", "Search", "Screenshots", "Convert", "Internet speed", "Disk space", "Memory", "Clean up", "Mouse", "Display", "Look and feel", "Installed apps", "Screen recorder", "Optimizer", "Vibrance", "Temperatures", "Startup apps", "Focus timer", "Smoothness", "This PC", "Modes", "Settings"];
 const dockMost = () => Math.max(12, Math.floor((innerWidth - 56) / 84) - 2);
 // Optimizer gathers what makes the PC faster, wherever it lives: [name, what for, page, section]
 const OPTIMIZE = [["Performance check", "What holds your frame rate back, and the fix.", "pc", "Performance check"],
@@ -50,6 +50,7 @@ const SECTIONS = {
     "wa-card": ["Apps that came with Windows", "What each one is for, and which are safe to remove."],
     "du-card": ["Duplicate files", "The same file saved more than once."] },
   settings: { "main": ["General", "How Lanes looks, starts and behaves."],
+    "layouts-card": ["Page layouts", "How the AI and Proxies pages are drawn."],
     "Keep RAM free": ["Keep memory free", "Free memory on its own when it runs low."],
     "Network during games": ["Network during games", "Hold back downloads while you play."],
     "Startup apps": ["Startup apps", "Choose what opens when the PC starts."],

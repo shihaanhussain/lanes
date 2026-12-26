@@ -3,7 +3,7 @@
 A torrent comes from a stranger, so its file list is read and checked here first, and only the files the user ticked are
 passed on. Files grow in a hidden folder beside their destination and are moved out, one by one, once they are complete.
 While they are shared the engine may read them but no longer write, and a file the user changes or moves ends the sharing."""
-import atexit, base64, builtins, hashlib, json, os, queue, re, secrets, shutil, subprocess, sys, threading, time
+import atexit, base64, builtins, contextlib, hashlib, json, os, queue, re, secrets, shutil, subprocess, sys, threading, time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -320,6 +320,8 @@ class Lost(Problem):
     """The engine itself is gone, so every running torrent is."""
 
 
+ROAD = [lambda: None]  # Lanes puts proxies.for_torrents here: {host, port, user, word} of a SOCKS5 proxy, or None
+_road = None  # the way the engine that runs now goes
 LISTEN = []  # tests keep it on this PC with an address here
 _DEFAULT = dict(download=0, upload=2, connections=60, at_once=3, ratio=1.0)
 _LOCK = threading.RLock()
@@ -722,6 +724,18 @@ def _close():
     _helper = _told = None
 
 
+@contextlib.contextmanager
+def reroute():
+    """End the old session before publishing a new choice. Don't restart in between."""
+    with _LOCK:
+        if _helper:
+            _close()
+            for key in _live:
+                _jobs[key]["state"] = "waiting"
+            _live.clear()
+        yield
+
+
 def _lost():
     """The engine is gone. What was running can be tried again; shared files simply wait."""
     for key in _live:
@@ -733,17 +747,26 @@ def _lost():
 
 
 def _round():
-    global _helper, _told
+    global _helper, _told, _road
     v, prefs = limits(), fetch.prefs()
+    try:
+        way, stuck = ROAD[0](), ""
+    except Exception as e:  # nothing goes out directly because a proxy's password can't be read
+        way, stuck = None, str(e) if isinstance(e, Problem) and str(e) else "Check the torrent proxy."
     game = prefs["game"] if fetch.busy[0]() else "off"
     down = min((x for x in (v["download"], prefs["limit"], 1 if game == "slow" else 0) if x), default=0)
     up = min((x for x in (v["upload"], .1 if game == "slow" else 0) if x), default=0)
     room = 0 if game == "pause" or store.get("torrent_agreed") is not True else v["at_once"]
     slots = lambda: sum(_jobs[k]["state"] != "sharing" for k in _live)  # sharing takes no download's place
-    if _live and not room:
+    if _helper and (not room or stuck or way != _road):  # another way: the engine starts again, so no old connection stays
         for key in tuple(_live):
             _detach(_jobs[key])
             _jobs[key]["state"] = "waiting"
+        _close()
+    if stuck and room:
+        for j in _jobs.values():
+            if j["state"] == "waiting":
+                j.update(state="failed", error=stuck)
     if _live:
         said = _helper.call("state")
         for key in tuple(_live):
@@ -760,7 +783,14 @@ def _round():
         if j["state"] != "waiting" or not room or (slots() >= room and not whole):
             continue
         try:
-            _helper = _helper or Helper()
+            if not _helper:
+                _helper = Helper()
+                try:
+                    _helper.call("road", **(way or {}))
+                except Exception:
+                    _close()  # never reuse an engine whose route wasn't accepted
+                    raise
+                _road = way
             _submit(j, v)
         except Lost:
             j.update(state="failed", error=STOPPED)

@@ -84,7 +84,7 @@ NVIDIA, AMD and Intel.
 
 # Planned versions after 1.52.0 (written 24 December 2026)
 
-The owner's goal for the sidebar (24 December 2026): eight more tools, down to the bottom. In order: Screenshots and Screen recorder (1.63), Files (1.64), Apps (1.65), Torrents (1.66), Phone (1.67), AI (1.68), VPN and proxies (1.70); Lanes Browser after that. A line appears only when its tool works.
+The owner's goal for the sidebar (24 December 2026): eight more tools, down to the bottom. In order: Screenshots and Screen recorder (1.63), Files (1.64), Apps (1.65), Torrents (1.66), Phone (1.67), AI and Proxies (1.68), VPN (1.70); Lanes Browser after that. A line appears only when its tool works.
 
 The new home screen (24 December 2026, approved and built in 1.63; One row is the default, the big card opens from it as "Browse modes", the rest is in Look and feel): a mix of the mockups "One at a time" and
 "Control centre". One large mode with its neighbours at the sides, quick controls below, a dock of tools, All tools for the
@@ -229,7 +229,7 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - Say plainly that other people in a torrent can see the user's internet address.
 - Still to check: whether Smart App Control allows the engine, whose main file isn't signed, and a public torrent.
 
-## 1.67: Lanes on your phone (built 26 December 2026)
+## 1.67: Lanes on your phone (built 25 December 2026)
 
 - A page on the home network, opened by scanning a code: see the PC, change mode, add and pause downloads.
 - Send files between phone and PC over the home network, in the phone's own browser, so nothing needs installing on the phone. Play, pause and volume from the phone.
@@ -237,12 +237,15 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
   reachable from outside the home.
 - Still to check: a real iPhone and Android phone, and the Windows Firewall question.
 
-## 1.68: AI control
+## 1.68: AI and proxies (built 26 December 2026)
 
+- Both pages come in three layouts, picked in Settings, Page layouts.
+- Proxies: most Windows apps, Lanes' downloads and torrents each go through their own proxy or direct, HTTP or SOCKS5, with a test. Windows' own setting is put back when Lanes closes, crashes or loses power. One proxy for one app needs a driver, so it isn't built.
 - An MCP server on top of the 1.57 commands, started by the AI app on this PC, with no open port: search files, manage downloads, read the PC's state.
-- The user picks which actions are allowed. Deleting, uninstalling and admin actions always ask in Lanes. Nothing in
+- The user picks what each app does by itself, asks first or never does. Deleting, uninstalling and admin actions aren't offered. Nothing in
   Riot, Vanguard or FACEIT is reachable, and it stops while a protected game runs.
-- Fast web steps: number the buttons and boxes on a page and let the model pick a number, instead of sending pictures of the screen. Prompted by jev-ultrafast (MIT), now part of browser-use. It needs the user's own AI account or a local model, asks before anything that sends, buys or deletes, and never gets past a site's human check.
+- Still to check: a real AI app connected, a real paid proxy, and Windows' own proxy setting on a second PC.
+- Later, fast web steps: number the buttons and boxes on a page and let the model pick a number, instead of sending pictures of the screen. Prompted by jev-ultrafast (MIT), now part of browser-use. It needs the user's own AI account or a local model, asks before anything that sends, buys or deletes, and never gets past a site's human check.
 
 ## 1.69: The same Lanes on every PC
 
@@ -250,15 +253,13 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
   The search index, history and anything private stay on each PC.
 - A real cloud account needs a paid server and someone to run it, so it waits for the owner's decision.
 
-## 1.70: VPN and proxies
+## 1.70: VPN
 
 - WireGuard (open source) through its own signed Windows program, which the user chooses to install. Lanes imports a provider's or the user's own server file, then connects, disconnects and switches place.
 - Destinations need servers in those countries. Lanes has none and doesn't pretend to: they come from the user's VPN provider or own server. No bundled free servers and no public proxy lists, as whoever runs them can watch the traffic.
-- Proxies: one for downloads only or for the whole PC, HTTP or SOCKS5, with a test and an off switch that puts back what was there.
 - Fewer adverts in every app: a choice of encrypted DNS services that block advert and tracker addresses, with one switch back. It can't remove adverts inside YouTube.
 - To check first: anti-cheat rules (off by default during protected games), what a dropped connection leaks, and how passwords are kept.
 - Looked at on 24 December 2026. VPN: the official WireGuard for Windows (MIT) for tunnels the user imports; EasyTier (LGPL-3.0, run as its own unchanged program) as "My network", which joins the user's own PCs, and friends' for LAN games, without a rented server; Tailscale (BSD-3-Clause) if it's already installed: show and switch it, no more.
-- Proxies: Windows' own proxy setting first, which needs nothing extra. One proxy for one app is what ProxyBridge (MIT) and ProxiFyre (AGPL-3.0, ideas only) do; check what driver each needs before choosing. v2rayN, Hiddify and Clash Verge Rev (all GPL-3.0) are for ideas on importing links, delay tests and a clear on/off only.
 - Anything that adds a network driver stays off while an anti-cheat game runs, and is tried against each anti-cheat's published rules before it ships.
 
 ## Alongside: an installer Windows trusts

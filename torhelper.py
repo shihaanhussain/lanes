@@ -12,9 +12,8 @@ CELLS = 216
 want, held, saved = {}, {}, {}  # by key: the wanted pieces, the handle, where its progress is kept
 wire = sys.stdout.buffer
 listen = sys.argv[1] if len(sys.argv) > 1 else ""
-ses = lt.session({"listen_interfaces": listen or "0.0.0.0:0,[::]:0", "enable_upnp": False, "enable_natpmp": False, "enable_lsd": False,
-                  "enable_dht": not listen, "alert_mask": lt.alert.category_t.error_notification | lt.alert.category_t.storage_notification
-                  | lt.alert.category_t.status_notification, "active_downloads": -1, "active_seeds": -1, "active_limit": -1})
+ses = None
+proxied = False
 
 
 def until(kinds, key, seconds):
@@ -44,6 +43,25 @@ def keep(key, seconds=5):
 
 
 F_SAVE = lt.save_resume_flags_t.flush_disk_cache
+
+
+def road(host="", port=0, user="", word=""):
+    """Before any torrent: straight to the others, or everything through one SOCKS5 proxy. With a proxy nothing here is asked
+    of or told to anyone directly: no DHT, and names are looked up by the proxy."""
+    global ses, proxied
+    if ses is not None:
+        raise ValueError("Route already set")
+    proxied = bool(host)
+    settings = {"listen_interfaces": "" if host else listen or "0.0.0.0:0,[::]:0",
+                "enable_upnp": False, "enable_natpmp": False, "enable_lsd": False, "enable_dht": not (host or listen),
+                "alert_mask": lt.alert.category_t.error_notification | lt.alert.category_t.storage_notification
+                | lt.alert.category_t.status_notification, "active_downloads": -1, "active_seeds": -1, "active_limit": -1}
+    if host:
+        settings.update(proxy_type=int(lt.proxy_type_t.socks5_pw if user else lt.proxy_type_t.socks5),
+                        proxy_hostname=host, proxy_port=port, proxy_username=user, proxy_password=word,
+                        proxy_hostnames=True, proxy_peer_connections=True, proxy_tracker_connections=True,
+                        anonymous_mode=True, enable_incoming_tcp=False, enable_incoming_utp=False)
+    ses = lt.session(settings)
 
 
 def limits(down, up, peers):
@@ -95,6 +113,9 @@ def add(key, folder, progress, magnet="", source="", files=None, placed=None, pe
             if fs.file_size(i):
                 pieces.update(range(fs.file_offset(i) // size, (fs.file_offset(i) + fs.file_size(i) - 1) // size + 1))
         want[key] = sorted(pieces)
+    if proxied:
+        p.flags |= F.override_web_seeds
+        p.url_seeds, p.http_seeds = [], []
     p.save_path = folder
     p.max_connections = peers
     p.flags &= ~(F.auto_managed | F.paused)
@@ -186,14 +207,15 @@ def main():
             lines.put(line)
         lines.put(None)
     threading.Thread(target=read, daemon=True).start()
-    todo = dict(limits=limits, add=add, place=place, drop=drop, state=state, meta=meta, hello=lambda: lt.__version__)
+    todo = dict(road=road, limits=limits, add=add, place=place, drop=drop, state=state, meta=meta, hello=lambda: lt.__version__)
     kept = time.monotonic()
     while True:
         try:
             line = lines.get(timeout=5)
         except queue.Empty:
             line = b""
-        ses.pop_alerts()
+        if ses is not None:
+            ses.pop_alerts()
         if line is None:
             break
         if line:
@@ -205,7 +227,7 @@ def main():
             except OSError as e:
                 reply = dict(ok=False, why="exists" if e.errno in (17, 80, 183) else "full" if e.errno in (28, 112) else "disk")
             except Exception as e:
-                reply = dict(ok=False, why="bad", detail=type(e).__name__ + ": " + str(e)[:200])
+                reply = dict(ok=False, why="bad")
             wire.write(json.dumps(reply | {"id": ask["id"]}).encode() + b"\n")
             wire.flush()
         if time.monotonic() - kept > 60:  # so a power cut loses a minute at most

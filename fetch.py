@@ -7,7 +7,7 @@ the part files stay when Lanes closes, so downloads carry on the next time it op
 
 ffmpeg (joining the best picture and sound, making MP3) and Deno or Node (some YouTube videos) are used when the PC
 has them; without them the simpler choices still work."""
-import hashlib, json, mimetypes, os, re, shutil, subprocess, sys, threading, time, uuid
+import contextlib, hashlib, json, mimetypes, os, re, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -111,6 +111,8 @@ def plain_error(msg):
     """yt-dlp's message in plain words."""
     m = re.sub(r"\x1b\[[0-9;]*m", "", str(msg)).strip()
     m = re.sub(r"^(ERROR:\s*)?(\[[^\]]+\]\s*)?([\w-]{6,20}:\s+)?", "", m)
+    if re.search(r"(?i)https?://[^/\s]+@|proxy-authorization", m) or os.environ.get("LANES_PROXY") and "proxy" in m.lower():
+        return "Check the download proxy."
     low = m.lower()
     for words, say in (
             (("certificate",), "The site's security certificate isn't valid, so Lanes didn't download from it."),
@@ -141,6 +143,8 @@ def options(job, tell):
          "retries": 5, "fragment_retries": 5, "windowsfilenames": True, "overwrites": False, "cachedir": False,
          "outtmpl": {"default": "%(title).150B [%(id).40B].%(ext)s"}, "js_runtimes": {n: {"path": p} for n, p in have["js"].items()},
          "paths": {"home": job["work"]}, "updatetime": False, "progress_hooks": [tell]}
+    if proxy := os.environ.get("LANES_PROXY"):
+        o.update(proxy=proxy, hls_prefer_native=True)
     if job.get("ref"):
         o["http_headers"] = {"Referer": job["ref"]}
     if have["ffmpeg"]:
@@ -253,10 +257,31 @@ def _download(job, pace):
     _say(done=True, title=(i.get("title") or "")[:200], file=files[-1] if files else None)
 
 
+def _only_relay(proxy):
+    """In this worker only, refuse direct Python lookups and connections, even on retries."""
+    port = urlsplit(proxy).port
+
+    def check(event, args):
+        if event in ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr"):
+            if args[0] != "127.0.0.1":
+                raise OSError("Use the download proxy.")
+        elif event in ("socket.connect", "socket.sendto"):
+            if args[1] != ("127.0.0.1", port):
+                raise OSError("Use the download proxy.")
+        elif event == "subprocess.Popen":
+            # A media helper may ignore HTTP_PROXY. Only let it work on local files.
+            if re.search(r"(?i)\b(?:https?|ftp|rt[msp]p?s?|udp|tcp|srt)://", str(args[1])):
+                raise OSError("That stream needs a direct connection.")
+
+    sys.addaudithook(check)
+
+
 def worker_main():
     """A download's process: one job as JSON on its input, then speed limits; progress as JSON lines on its output."""
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
+    if proxy := os.environ.get("LANES_PROXY"):
+        _only_relay(proxy)
     job = json.loads(sys.stdin.readline())
     pace = filedl.Pace(job.get("limit") or 0)
 
@@ -287,9 +312,14 @@ def worker_main():
 
 
 # ---------- the queue, from Lanes' side ----------
+road = [dict]  # Lanes puts proxies.env here: which way a download's process goes to the internet
+
+
 def _start(job):
     cmd = [sys.executable, "--fetch"] if getattr(sys, "frozen", False) else [sys.executable, "-B", os.path.abspath(__file__), "--fetch"]
     env = {**os.environ, "YTDLP_NO_PLUGINS": "1"}
+    env.pop("LANES_PROXY", None)
+    env.update(road[0]())
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8",
                          creationflags=NOWIN | 0x4000, env=env)
     p.stdin.write(json.dumps(job) + "\n")
@@ -313,9 +343,36 @@ def _end(p):
             pass
 
 
+_checking = 0
+DIRECT_ONLY = "This check needs a direct connection. Paste the file link instead."
+
+
+@contextlib.contextmanager
+def checking():
+    global _checking
+    with _LOCK:
+        _checking += 1
+    try:
+        yield
+    finally:
+        with _LOCK:
+            _checking -= 1
+
+
+def proxied():
+    try:
+        return bool(road[0]().get("HTTPS_PROXY"))
+    except OSError:
+        return True
+
+
+@checking()
 def _ask(job, limit):
     """One short question to a worker: its last answer, or {}."""
-    p, out = _start(job), {}
+    try:
+        p, out = _start(job), {}
+    except OSError:
+        return {"error": "Couldn't start the download. Check the proxy."}
     t = threading.Timer(limit, _end, [p])
     t.start()
     try:
@@ -338,6 +395,13 @@ def trial(lib):
     return ".".join(str(int(x)) for x in v.split(".")) if out.get("ok") and re.fullmatch(r"\d+(\.\d+)+", v) else ""
 
 
+@checking()
+def _post(url):
+    if proxied():
+        raise ValueError(DIRECT_ONLY)
+    return reddit.find(url)
+
+
 def probe(url):
     """What is behind a link: a file {file, title, size}, a video {title, by, secs, heights} or a list {title, items}.
     {"error"} if nothing."""
@@ -348,7 +412,7 @@ def probe(url):
     title = ""
     if reddit.ours(u):
         try:
-            found = [(check_url(a), t) for a, t in reddit.find(u)]
+            found = [(check_url(a), t) for a, t in _post(u)]
         except ValueError as e:
             return {"error": str(e)}
         if len(found) > 1:
@@ -362,12 +426,15 @@ def probe(url):
     return {**out, "url": u}
 
 
+@checking()
 def watch(url):
     """Show a page until the user closes it, then what it played: {url, title, items: [{url, title, type}], total}, or {"error"}."""
     try:
         u = check_url(url)
     except ValueError as e:
         return {"error": str(e)}
+    if proxied():
+        return {"error": DIRECT_ONLY}
     if not opener_ready():
         return {"error": "Open Lanes' window first."}
     seen, items = siteview.opener[0](u), []
@@ -446,7 +513,7 @@ def start():
         _manage()
 
 
-def add(url, kind="best", title="", fmt="", subs="", tags=True, at=0, auto=False, ref=""):
+def add(url, kind="best", title="", fmt="", subs="", tags=True, at=0, auto=False, ref="", *, approved=None, destination=None):
     """Queue one download. "" when added, else why not. fmt: one of formats(kind), or "" for the usual one.
     at: when to start, in seconds since 1970, 0 for now. auto: if the link is a plain file, save that file."""
     _load()
@@ -465,17 +532,21 @@ def add(url, kind="best", title="", fmt="", subs="", tags=True, at=0, auto=False
     if at and not time.time() - 60 < at < time.time() + 8 * 86400:
         return "Pick a time within the next week."
     if reddit.ours(u):  # a post added without a look at it first, as with a list of links
+        if approved:
+            return "That link is not available."
         try:
-            why = [add(a, kind, t, fmt, subs, tags, at, auto) for a, t in reddit.find(u)]
+            why = [add(a, kind, t, fmt, subs, tags, at, auto) for a, t in _post(u)]
         except ValueError as e:
             return str(e)
         return "" if "" in why else why[0]
     auto = auto or u.startswith("https://i.redd.it/")  # a picture is a plain file
     with _LOCK:
+        if approved and not approved():
+            return "That request changed."
         if any(j["url"] == u and j["kind"] == kind and j["fmt"] == fmt and j["state"] in LIVE for j in JOBS):
             return "It's already in the list."
         JOBS.append({"id": uuid.uuid4().hex[:12], "url": u, "title": str(title or u)[:200], "kind": kind, "fmt": fmt, "subs": str(subs or ""), "tags": bool(tags),
-                     "auto": bool(auto), "ref": ref, "at": float(at or 0), "folder": folder(), "state": "waiting", "pct": None, "speed": None, "eta": None, "size": 0,
+                     "auto": bool(auto), "ref": ref, "at": float(at or 0), "folder": destination or folder(), "state": "waiting", "pct": None, "speed": None, "eta": None, "size": 0,
                      "resume": True, "file": None, "error": None, "t": time.time()})
         old = [j for j in JOBS if j["state"] not in LIVE]
         for j in old[:max(0, len(old) - KEEP)]:
@@ -732,11 +803,11 @@ def _one(job):
             job.update(state="failed", error=end.get("error") or "The download stopped before it was finished.")
 
 
-def _leave(job_id, state, frm):
+def _leave(job_id, state, frm, approved=None):
     """Move a job out of the queue. False when it isn't in one of the states in frm."""
     with _LOCK:
         j = next((x for x in JOBS if x["id"] == job_id), None)
-        if not j or j["state"] not in frm:
+        if not j or j["state"] not in frm or approved and not approved():
             return False
         j.update(state=state, speed=None, eta=None)
         p, going = _RUN["procs"].get(job_id), job_id in _RUN["threads"]
@@ -748,19 +819,21 @@ def _leave(job_id, state, frm):
     return True
 
 
-def pause(job_id):
-    return _leave(job_id, "paused", ("waiting", "running"))
+def pause(job_id, *, approved=None):
+    return _leave(job_id, "paused", ("waiting", "running"), approved)
 
 
 def cancel(job_id):
     return _leave(job_id, "cancelled", LIVE)
 
 
-def resume(job_id):
+def resume(job_id, *, approved=None):
     """Carry on with a paused or failed download, start a cancelled one again, or start a later one now."""
     with _LOCK:
         j = next((x for x in JOBS if x["id"] == job_id), None)
         if not j or j["state"] not in ("paused", "failed", "cancelled", "waiting"):
+            return False
+        if approved and not approved():
             return False
         j.update(state="waiting", at=0.0, error=None)
         _manage()
@@ -793,6 +866,13 @@ def stop():
         t.join(max(0, end - time.monotonic()))
     if _RUN["loaded"]:
         _save()
+
+
+def ai_jobs():
+    """Queue metadata only. Don't probe files, tools or power settings for AI."""
+    _load()
+    with _LOCK:
+        return [dict(j) for j in reversed(JOBS)]
 
 
 def state():

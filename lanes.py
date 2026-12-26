@@ -2166,6 +2166,11 @@ def watch(pid):
         monitors.release_layers()
     except Exception as e:
         log(f"watch screens: {e!r}")
+    try:  # Windows' own proxy setting, or no browser would find the internet
+        import proxies
+        proxies.recover()
+    except Exception as e:
+        log(f"watch proxy: {e!r}")
     recover_panel()  # panel pauses are undone even if the engine was stopped when Lanes died
     old = load(STATE, {})
     if not isinstance(old, dict):

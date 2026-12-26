@@ -12,6 +12,7 @@ KEY, BIN = HOME / "cli.key", HOME / "bin"
 LIMIT = 1 << 16   # one request
 ASK_S = 120       # a question in Lanes waits this long
 QUIET_S = 60      # after a no, no new question for this long
+IO_S = 5
 HELP = """Lanes commands (Lanes has to be open)
 
   lanes status                       mode, game, processor, RAM and graphics
@@ -54,29 +55,75 @@ def _connect(side=""):
     end = time.monotonic() + 5
     while True:
         try:
+            if side == "ai" and os.name == "nt":
+                # Never let a program squatting on the pipe impersonate the client.
+                return _pipe_file(pipe_name(side))
             return open(pipe_name(side), "r+b", buffering=0)
         except OSError as e:
-            if time.monotonic() > (end if e.errno == 22 else end - 4.5):  # 22: every seat is taken for a moment
+            if time.monotonic() > (end if e.errno == 22 or getattr(e, "winerror", None) == 231 else end - 4.5):  # 22: every seat is taken for a moment
                 raise Away from None
             time.sleep(0.05)
+
+
+def _pipe_file(path, create=False):
+    """Create a user-only key, or open a pipe with anonymous security QoS."""
+    import ctypes, msvcrt
+    from ctypes import wintypes as w
+    k, a = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("advapi32", use_last_error=True)
+
+    class SA(ctypes.Structure):
+        _fields_ = [("n", w.DWORD), ("sd", ctypes.c_void_p), ("inherit", w.BOOL)]
+    k.CreateFileW.restype = w.HANDLE
+    k.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, ctypes.POINTER(SA), w.DWORD, w.DWORD, w.HANDLE]
+    sd = ctypes.c_void_p()
+    if create:
+        sid = _sid(k, a)
+        if sid == "OW" or not a.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                f"D:P(A;;GA;;;{sid})", 1, ctypes.byref(sd), None):
+            raise OSError
+    try:
+        sa = SA(ctypes.sizeof(SA), sd, False)
+        h = k.CreateFileW(str(path), 0xC0000000, 0, ctypes.byref(sa) if create else None,
+                          1 if create else 3, 0x80 if create else 0x100000, None)
+        if h == w.HANDLE(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return os.fdopen(msvcrt.open_osfhandle(h, os.O_RDWR | os.O_BINARY), "r+b", buffering=0)
+    finally:
+        if sd:
+            k.LocalFree(sd)
+
+
+def new_ai_key(path):
+    path.unlink(missing_ok=True)  # never reuse or write through an old key or link
+    with (_pipe_file(path, True) if os.name == "nt" else
+          os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb")) as f:
+        key = os.urandom(32).hex().encode()
+        if f.write(key) != 64:
+            raise OSError
+    return key
 
 
 def ask(argv, side=""):
     """Send one command to Lanes and return its answer."""
     try:
-        key = key_file(side).read_bytes()
+        with key_file(side).open("rb") as f:
+            key = f.read(65)
+        if len(key) != 64:
+            raise Away
     except OSError:
         raise Away from None
     with _connect(side) as f:
         try:
             nonce = json.loads(_line(f))["n"]
+            if not re.fullmatch("[0-9a-f]{32}", nonce):
+                raise Away
             body, mine = json.dumps(argv), os.urandom(16).hex()
             f.write(json.dumps({"b": body, "c": mine, "m": _sign(key, "ask", nonce, mine, body)}).encode() + b"\n")
-            r = json.loads(_line(f, 1 << 24))
+            r = json.loads(_line(f, LIMIT if side == "ai" else 1 << 24))
             if not hmac.compare_digest(r["m"], _sign(key, "answer", nonce, mine, r["b"])):
                 raise Away
             return json.loads(r["b"])
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
             raise Away from None
 
 
@@ -133,15 +180,16 @@ class Serve:
         self.threading = threading
 
     # -- the pipe
-    def start(self):
+    def start(self, key=None):
         if self.on:
             return
+        self.key = key or key_file(self.side).read_bytes()
         self.on, self.error = True, ""
-        self.key = key_file(self.side).read_bytes()
         ready = self.threading.Event()
         self.thread = self.threading.Thread(target=self._loop, args=(ready,), daemon=True, name="commands")
         self.thread.start()
-        ready.wait(5)
+        if not ready.wait(5):
+            self.on, self.error = False, "The private channel is unavailable."
 
     def stop(self):
         self.on = False
@@ -151,7 +199,7 @@ class Serve:
         t, self.thread = self.thread, None
         while t and t.is_alive():
             try:
-                open(pipe_name(self.side), "r+b", buffering=0).close()  # wakes the loop so it can end
+                (_pipe_file(pipe_name(self.side)) if self.side == "ai" else open(pipe_name(self.side), "r+b", buffering=0)).close()  # wakes the loop so it can end
             except OSError:
                 pass
             t.join(0.2)
@@ -165,12 +213,15 @@ class Serve:
             _fields_ = [("n", w.DWORD), ("sd", ctypes.c_void_p), ("inherit", w.BOOL)]
         k.CreateNamedPipeW.restype = w.HANDLE
         k.CreateNamedPipeW.argtypes = [w.LPCWSTR] + [w.DWORD] * 6 + [ctypes.POINTER(SA)]
+        k.FlushFileBuffers.argtypes = [w.HANDLE]
         k.ConnectNamedPipe.argtypes = [w.HANDLE, ctypes.c_void_p]
         k.CloseHandle.argtypes = [w.HANDLE]
         k.LocalFree.argtypes = [ctypes.c_void_p]
+        k.CancelIoEx.argtypes = [w.HANDLE, ctypes.c_void_p]
         a.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [w.LPCWSTR, w.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
         sd = ctypes.c_void_p()
-        if not a.ConvertStringSecurityDescriptorToSecurityDescriptorW(f"D:P(A;;GA;;;{_sid(k, a)})", 1, ctypes.byref(sd), None):
+        sid = _sid(k, a)
+        if sid == "OW" or not a.ConvertStringSecurityDescriptorToSecurityDescriptorW(f"D:P(A;;GA;;;{sid})", 1, ctypes.byref(sd), None):
             self.error, self.on = "Windows didn't allow the private channel.", False
             return ready.set()
         sa, first = SA(ctypes.sizeof(SA), sd, False), 0x00080000  # the first one also makes sure nobody else owns the name
@@ -188,25 +239,67 @@ class Serve:
                 k.CloseHandle(h)
                 continue
             f = os.fdopen(msvcrt.open_osfhandle(h, os.O_RDWR | os.O_BINARY), "r+b", buffering=0)
-            self.threading.Thread(target=self._client, args=(f, k, msvcrt), daemon=True).start()
+            self.threading.Thread(target=self._client, args=(f, k, msvcrt, self.key), daemon=True).start()
         k.LocalFree(sd)
         ready.set()
 
-    def _client(self, f, k, msvcrt):
+    def _client(self, f, k, msvcrt, key=None):
+        key = key or self.key
+        # Bound both the initial read and the final write/flush, even for a silent peer.
+        done = self.threading.Event()
+        deadline = time.monotonic() + IO_S
+        def extend():
+            nonlocal deadline
+            deadline = time.monotonic() + IO_S
+
+        def watchdog():
+            import ctypes
+            handle = ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno()))
+            while not done.wait(max(.05, deadline - time.monotonic())):
+                if time.monotonic() >= deadline:
+                    k.CancelIoEx(handle, None)
+        guard = self.side == "ai" and os.name == "nt"
+        with f:
+            if guard:
+                watcher = self.threading.Thread(target=watchdog, daemon=True)
+                watcher.start()
+            try:
+                self._exchange(f, k, msvcrt, key, extend)
+            finally:
+                done.set()
+                if guard:
+                    watcher.join()
+
+    def _exchange(self, f, k, msvcrt, key, extend):
         try:
-            with f:
-                nonce = os.urandom(16).hex()
-                f.write(json.dumps({"n": nonce}).encode() + b"\n")
-                q = json.loads(_line(f))
-                if not hmac.compare_digest(str(q["m"]), _sign(self.key, "ask", nonce, str(q["c"]), str(q["b"]))):
-                    return
-                argv = json.loads(q["b"])
-                if not isinstance(argv, list) or not argv or not all(isinstance(x, str) for x in argv):
-                    return
+            nonce = os.urandom(16).hex()
+            f.write(json.dumps({"n": nonce}).encode() + b"\n")
+            q = json.loads(_line(f))
+            if not re.fullmatch("[0-9a-f]{32}", q["c"]) or not hmac.compare_digest(q["m"], _sign(key, "ask", nonce, q["c"], q["b"])):
+                return
+            argv = json.loads(q["b"])
+            if not isinstance(argv, list) or not argv or not all(isinstance(x, str) for x in argv):
+                return
+            if key != self.key or not self.on:
+                return
+            if self.side == "ai":
+                def connected():
+                    if os.name != "nt":
+                        return True
+                    import ctypes
+                    h = ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno()))
+                    return bool(k.PeekNamedPipe(h, None, 0, None, None, None))
+                r = json.dumps(self.run(argv, key=key, connected=connected))
+            else:
                 r = json.dumps(self.run(argv))
-                f.write(json.dumps({"b": r, "m": _sign(self.key, "answer", nonce, q["c"], r)}).encode() + b"\n")
-                k.FlushFileBuffers(msvcrt.get_osfhandle(f.fileno()))  # wait until it was read
-        except (OSError, ValueError, KeyError, TypeError):
+            extend()
+            packet = json.dumps({"b": r, "m": _sign(key, "answer", nonce, q["c"], r)}).encode() + b"\n"
+            if self.side == "ai" and len(packet) > LIMIT:
+                r = json.dumps(_no("Too much to show. Try a narrower search."))
+                packet = json.dumps({"b": r, "m": _sign(key, "answer", nonce, q["c"], r)}).encode() + b"\n"
+            f.write(packet)
+            k.FlushFileBuffers(msvcrt.get_osfhandle(f.fileno()))
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
             pass
 
     # -- the commands
@@ -235,7 +328,7 @@ class Serve:
         d = {"version": self.version, "mode": lanes.ACTIVE, "game": bool(self.in_game()), "active": bool(self.api.running() and st.get("profile")),
              "cpu_percent": round(psutil.cpu_percent(0.2)), "ram_percent": round(vm.percent), "ram_free_gb": round(vm.available / 2 ** 30, 1),
              "gpu": {x: v for x, v in g.items() if isinstance(v, (int, float, str))},
-             "downloads_running": sum(j["state"] == "running" for j in fetch.state()["jobs"])}
+             "downloads_running": 0 if self.side == "ai" else sum(j["state"] == "running" for j in fetch.state()["jobs"])}
         mode = f"{d['mode']}{'' if d['active'] else ' (waiting)'}" if d["mode"] else "off"
         return _yes(f"Mode: {mode}\nProcessor: {d['cpu_percent']}%\nRAM: {d['ram_percent']}% used, {d['ram_free_gb']} GB free"
                     + (f"\nGraphics: {g['load']:.0f}%" if isinstance(g.get("load"), (int, float)) else "") + f"\nDownloads running: {d['downloads_running']}", d)

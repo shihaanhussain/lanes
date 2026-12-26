@@ -290,7 +290,11 @@ def _public_link(url):
             or not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}", host) or host.endswith((".local", ".lan", ".internal", ".localhost", ".home", ".arpa"))):
         return False
     try:
-        ips = [ipaddress.ip_address(ip) for ip in _addresses(host)]
+        import fetch
+        with fetch.checking():
+            if fetch.proxied():  # phone links need a local public-address check
+                return False
+            ips = [ipaddress.ip_address(ip) for ip in _addresses(host)]
     except OSError:
         return False
     return bool(ips) and all(ip.is_global and not ip.is_multicast for ip in ips)
@@ -501,6 +505,9 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             _require(value is None or value in _modes())
             api.activate(value)
         elif action == "add":
+            import fetch
+            if fetch.proxied():
+                return {"why": "Downloads go through a proxy, so add this link on the PC."}
             _require(_public_link(value))
             why = api.dl_add(value, "best", auto=True)
             return {"why": str(why or "")[:200]}

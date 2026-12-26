@@ -2,9 +2,18 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.68.0
+
+- AI and Proxies pages. The owner picked AI 2 (three lanes) and Proxies C (wires) on 26 December 2026, with every other layout as a choice in Settings, Page layouts (`Layouts` in `web/ai.js`).
+- `aihelp.py`: the AI app starts it and speaks MCP over its input and output. It reaches Lanes through a private pipe with its own key. `Control` inside Lanes checks the lanes, asks and runs. No answer in 25 seconds is a no.
+- `proxies.py`: a relay on 127.0.0.1 carries Windows' apps and Lanes' downloads. Torrents go from their engine straight to a SOCKS5 proxy. What Windows had before is noted first and put back on closing, by the crash watcher, at the next sign-in or at the next start.
+- A chosen proxy that fails never falls back to direct. While downloads use one, Reddit links, page inspection and links from a phone are refused, because they'd need a direct connection.
+- `tests/hardening_test.py` came from a Codex review of both engines.
+- Tried with the real torrent library and a stand-in SOCKS5 proxy. Not tried: Windows' real proxy setting, a paid proxy, a real AI app.
+
 # Lanes 1.67.0
 
-- Phone page, design C ("two ways"), picked by the owner on 26 December 2026. `phone.py` is the engine and its safety rules, `qr.py` draws the code, `web/phone.js` is the PC's page and `web/onphone.html` the phone's.
+- Phone page, design C ("two ways"), picked by the owner on 25 December 2026. `phone.py` is the engine and its safety rules, `qr.py` draws the code, `web/phone.js` is the PC's page and `web/onphone.html` the phone's.
 - It uses the phone's browser instead of LocalSend, so there is no app to install. The certificate is made on this PC, so the phone warns once.
 - It listens on one private address, port 47653, and only while the page is on and Windows calls the network Private. Admin modes aren't offered on the phone, and nothing new starts while a game runs.
 - A phone's key is kept as a fingerprint only. The page's own key is sealed for this Windows user in `phone-key.bin`.
