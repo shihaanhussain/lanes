@@ -1,0 +1,149 @@
+/* Proxies: what goes through which one. Three layouts of the same choices, picked in Settings. */
+const PX = { s: null, sel: "", work: "", edit: "", got: null, busy: new Set() };
+const PX_USE = { apps: ["net", "Browsers and most apps", "Those that follow Windows' setting"], downloads: ["download", "Lanes downloads", "Files and videos"], torrents: ["magnet", "Torrents", "Need SOCKS5"] };
+const PX_NOTE = `<p class="u-note">A proxy hides your address from the sites you visit. It isn't a VPN: whoever runs it can see which sites you open. Some apps and most games don't use it. It works while Lanes is open, and closing Lanes puts Windows' own setting back.</p>`;
+const pxOf = i => PX.s.proxies.find(p => p.id === i), pxKind = p => p.kind === "http" ? "HTTP" : "SOCKS5";
+const pxName = i => pxOf(i)?.name || (i ? "Missing proxy" : "Direct");
+const pxLand = c => { try { return c ? new Intl.DisplayNames(["en"], { type: "region" }).of(c) : ""; } catch { return ""; } };
+const pxIn = p => Object.keys(PX_USE).filter(u => PX.s.use[u] === p.id);
+const pxSpeed = p => PX.busy.has(p.id) ? "testing…" : p.stuck || (p.said && !p.said.ok) ? "didn't answer" : p.said ? `${p.said.ms} ms` : "not tested yet";
+const pxFoot = more => `<div class="u-foot">${more}<span class="spacer"></span>${aiTxt("layout", "Layout")}</div>`;
+function pxTop() {  // what needs the user, above every layout
+  const s = PX.s, stuck = Object.keys(PX_USE).map(u => pxOf(s.use[u])).find(p => p?.stuck);
+  return s.lost ? `<div class="u-tell"><p>Another program changed Windows' proxy setting, so your apps don't go through ${esc(pxName(s.use.apps))} now.</p>${aiBtn("again", `Use ${esc(pxName(s.use.apps))} again`)}${aiBtn("direct", "Leave it", "ghost")}</div>`
+    : stuck ? `<div class="u-tell"><p>${esc(stuck.name)}: ${esc(stuck.stuck)} Nothing gets out through it until it answers.</p>${aiBtn("test", "Test", "", stuck.id)}${aiBtn("direct", "Everything direct", "ghost")}</div>`
+      : s.other ? `<p class="u-say">Windows already uses a proxy that something else set up. Lanes notes it, and puts it back when you turn yours off.</p>` : "";
+}
+const pxGoes = u => { return `<button class="u-pick" data-pick="${u}" aria-haspopup="menu" aria-label="${PX_USE[u][1]}: ${esc(pxName(PX.s.use[u]))}"><span class="el">${esc(pxName(PX.s.use[u]))}</span>${icon("chev")}</button>`; };
+const PX_PAGE = {
+  route() {
+    const s = PX.s, p = pxOf(s.use.apps), ip = p?.said?.ip;
+    return `${pxTop()}<div class="px-route"><div><div><h2>${p ? `Going through ${esc(p.name)}` : "Going direct"}</h2><small>Browsers and most apps</small></div><span class="spacer"></span>${aiSwitch("apps", !!p, "Browsers and most apps use a proxy")}</div>
+      <div class="px-way${p ? " on" : ""}"><i></i><div><span>${icon("monitor")}</span><b>This PC</b><small>${p ? "Your address stays here" : "Sites see your address"}</small></div>${p ? `<div class="mid"><span>${icon("server")}</span><b class="el">${esc(p.name)}</b><small>${pxSpeed(p)}</small></div>` : ""}<div><span>${icon("net")}</span><b>The internet</b><small>${p ? ip ? `Sees ${esc(ip)}` : "Sees the proxy's address" : "No proxy between"}</small></div></div></div>
+      <div class="px-also">${["downloads", "torrents"].map(u => `<div><span>${PX_USE[u][1]}</span>${pxGoes(u)}</div>`).join("")}</div>
+      <section class="px-list"><h2>Your proxies</h2>${s.proxies.map(x => `<div class="u-row"><span class="ap-ic">${icon("server")}</span><div><b class="el">${esc(x.name)}${x === p ? "<em>In use</em>" : ""}</b><small class="el">${pxKind(x)}, ${esc(x.host)}, ${pxSpeed(x)}</small></div>${x === p ? "" : aiTxt("use", "Use this", x.id)}${aiTxt("test", "Test", x.id)}${aiTxt("edit", "Change", x.id)}</div>`).join("")}</section>${pxFoot(aiBtn("add", "Add a proxy"))}${PX_NOTE}`;
+  },
+  columns() {
+    const s = PX.s, p = pxOf(PX.sel) || pxOf(s.use.apps) || s.proxies[0]; PX.sel = p.id;
+    return `${pxTop()}<div class="px-cols"><nav aria-label="What goes through ${esc(p.name)}"><h3>Use ${esc(p.name)} for</h3>${Object.entries(PX_USE).map(([u, [i, name]]) => { const no = u === "torrents" && p.kind !== "socks5"; return `<label class="${no ? "off" : ""}"${no ? ` title="Torrents need SOCKS5"` : ""}>${icon(i)}<span>${name}</span>${aiSwitch("for-" + u, s.use[u] === p.id, name, no, "span")}</label>`; }).join("")}<h3>Always direct</h3><p>Your home network</p>${aiTxt("direct", "Everything direct")}</nav>
+      <div><button class="px-drop" data-do="add">${icon("plus")}<span>Add a proxy</span></button>${s.proxies.map(x => `<button class="px-it" data-do="sel" data-id="${x.id}" aria-pressed="${x === p}"><span class="ap-ic">${icon("server")}</span><span><b class="el">${esc(x.name)}</b><small class="el">${pxIn(x).length ? "In use, " : ""}${pxKind(x)}</small></span><small>${pxSpeed(x)}</small></button>`).join("")}</div>
+      <aside aria-label="About this proxy"><h2 class="el">${esc(p.name)}</h2><small>${pxIn(p).length ? "In use for " + aiList(pxIn(p).map(u => ({ apps: "most apps", downloads: "downloads", torrents: "torrents" })[u]), "and") : "Not in use"}</small><div class="px-acts">${aiBtn("test", "Test", "primary", p.id)}${aiBtn("edit", "Change", "", p.id)}${aiBtn("remove", "Remove", "ghost", p.id)}</div>
+      <dl class="px-kv">${[["Kind", pxKind(p)], ["Address", p.host], ["Port", p.port], ["Sign-in", p.user ? p.locked ? `${p.user}, password kept` : p.user : "None"], ["Speed", pxSpeed(p)], ["Sites see", p.said?.ok ? [p.said.ip, pxLand(p.said.land)].filter(Boolean).join(", ") : "Test it to find out"]].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>${p.said && !p.said.ok ? `<p class="u-say">${esc(p.said.why)}</p>` : ""}</aside></div>${pxFoot("")}${PX_NOTE}`;
+  },
+  wires() {
+    const s = PX.s, left = (i, name, what, u) => `<${u ? `button data-pick="${u}" aria-haspopup="menu" aria-label="${name}: ${esc(pxName(s.use[u]))}"` : "div"} class="px-from"><span class="ap-ic">${icon(i)}</span><span><b class="el">${name}</b><small class="el">${what}</small></span><i data-end="${u || i}"></i></${u ? "button" : "div"}>`;
+    return `${pxTop()}<div class="px-wires"><div>${Object.entries(PX_USE).map(([u, [i, n, w]]) => left(i, n, w, u)).join("")}${left("home", "Your home network", "Always direct")}</div><div></div><div><div class="px-to${Object.values(s.use).includes("") ? "" : " idle"}" data-node="">${icon("net")}<span><b>Direct</b><small>No proxy</small></span></div>${s.proxies.map(p => `<button class="px-to${pxIn(p).length ? " on" : ""}" data-node="${p.id}" data-more="${p.id}" aria-haspopup="menu">${icon("server")}<span><b class="el">${esc(p.name)}</b><small class="el">${pxKind(p)}, ${pxSpeed(p)}</small></span></button>`).join("")}</div><svg aria-hidden="true"></svg></div>
+      ${pxFoot(aiBtn("add", "Add a proxy") + aiBtn("direct", "Everything direct", "ghost") + `<small>Drag a line to another place, or click what it starts from</small>`)}${PX_NOTE}`;
+  },
+  form() {
+    const p = pxOf(PX.edit), first = !PX.s.proxies.length;
+    const form = `<form class="px-form" autocomplete="off"><label class="lbl">Address and port<input class="field" id="px-at" required spellcheck="false" placeholder="proxy.example.com:1080" value="${p ? esc(p.host.includes(":") ? `[${p.host}]:${p.port}` : `${p.host}:${p.port}`) : ""}"></label><p class="u-note">You can paste a whole link, or address:port:name:password.</p>
+      <div class="lbl">Kind<div class="px-kind" role="radiogroup" aria-label="Kind">${[["http", "HTTP"], ["socks5", "SOCKS5"]].map(([k, n]) => `<label><input type="radio" name="px-kind" value="${k}"${(p?.kind || "http") === k ? " checked" : ""}><span>${n}</span></label>`).join("")}</div></div>
+      <label class="lbl">Name<input class="field" id="px-name" maxlength="30" placeholder="London" value="${esc(p?.name || "")}"></label><div class="px-two"><label class="lbl">Sign-in name, if it has one<input class="field" id="px-user" spellcheck="false" autocomplete="off" value="${esc(p?.user || "")}"></label><label class="lbl">Password<input class="field" id="px-word" type="password" autocomplete="new-password" placeholder="${p?.locked ? "Kept. Type to change it" : ""}"></label></div>
+      <p class="u-say" id="px-why" role="alert" hidden></p><div class="u-foot"><button class="btn primary" type="submit">Save and test</button>${first ? "" : aiBtn("back", "Back", "ghost").replace("<button", `<button type="button"`)}${p ? `<span class="spacer"></span>${aiBtn("remove", "Remove", "ghost", p.id).replace("<button", `<button type="button"`)}` : ""}</div>
+      <p class="u-note">Windows locks the password to your account on this PC. The test asks a Cloudflare page which address it sees.</p></form>`;
+    return first ? `<div class="u-first"><div><h1>Go out through another address</h1><p>Send your browser, your downloads or your torrents through a proxy you have, each through a different one if you like.</p><p>Lanes doesn't come with proxies. Use one from a provider you trust or from your work, or run your own.</p>${PX_NOTE}</div><div>${form}</div></div>` : form;
+  },
+  done() {
+    const p = pxOf(PX.edit), t = p.said, use = Object.entries(PX_USE).filter(([u]) => u !== "torrents" || p.kind === "socks5");
+    if (PX.busy.has(p.id) || !t) return `<div class="px-done"><div class="px-ok wait">${icon("net")}<div><b>Testing ${esc(p.name)}…</b><small>This can take a few seconds</small></div></div></div>`;
+    return `<div class="px-done"><div class="px-ok${t.ok ? "" : " bad"}">${icon(t.ok ? "net" : "x")}<div><b>${t.ok ? `It works, ${t.ms} ms` : "It doesn't work yet"}</b><small>${t.ok ? `Sites see ${esc(t.ip)}${pxLand(t.land) ? `, ${esc(pxLand(t.land))},` : ""} instead of your own address` : esc(t.why)}</small></div></div>
+      ${t.ok ? `<h2>Use it for</h2>${use.map(([u, [i, n]]) => `<label class="px-for"><span>${n}</span><span class="switch"><input type="checkbox" data-for="${u}"${PX.s.use[u] === p.id || u === "apps" && !PX.s.use.apps ? " checked" : ""}><span></span></span></label>`).join("")}<div class="u-foot">${aiBtn("start", "Done", "primary")}${aiBtn("later", "Not now", "ghost")}</div>`
+        : `<div class="u-foot">${aiBtn("edit", "Change it", "primary", p.id)}${aiBtn("test", "Test again", "", p.id)}${aiBtn("later", "Keep it for later", "ghost")}</div>`}</div>`;
+  },
+};
+function pxDraw() {
+  if (!PX.s) return;
+  const s = PX.s; if (PX.edit && !pxOf(PX.edit)) PX.edit = PX.work = "";
+  const work = PX.work === "done" ? "done" : !s.proxies.length || PX.work === "form" ? "form" : Layouts.get("px"), el = $("#px-body");
+  if (tab === "proxies") $("#place-title").textContent = work === "form" && s.proxies.length ? PX.edit ? `Change ${pxOf(PX.edit).name}` : "Add a proxy" : work === "done" ? pxOf(PX.edit).name : "Proxies";
+  const key = work + PX.edit;
+  if ((work === "form" || work === "done" && PX.got === "asked") && el.dataset.key === key && el.dataset.v !== "") return;  // what is typed or ticked stays
+  const on = document.activeElement, keep = el.contains(on) && ["pick", "more", "do", "sw"].map(k => on.dataset[k] && `[data-${k}="${CSS.escape(on.dataset[k])}"]${on.dataset.id ? `[data-id="${on.dataset.id}"]` : ""}`).find(Boolean);
+  setVal(el, PX_PAGE[work]());
+  if (el.dataset.key !== key) { el.dataset.key = key; $("#v-proxies").scrollTop = 0; if (work === "form" && s.proxies.length) $("#px-at").focus({ preventScroll: true }); }
+  PX.got = work === "done" && pxOf(PX.edit).said && !PX.busy.size ? "asked" : null;
+  if (keep && !el.contains(document.activeElement)) $(keep, el)?.focus({ preventScroll: true });
+  if (work === "wires") pxLines();
+}
+// ---------- wires ----------
+const pxAt = (el, box, side) => { const r = el.getBoundingClientRect(); return [(side ? r.right : r.left) - box.left, r.top + r.height / 2 - box.top]; };
+const pxCurve = ([a, b], [c, d]) => `M${a} ${b}C${(a + c) / 2} ${b} ${(a + c) / 2} ${d} ${c} ${d}`;
+function pxLines(held, to) {
+  const box = $(".px-wires"), svg = box && $(":scope > svg", box); if (!svg) return;
+  const b = box.getBoundingClientRect(), near = $$(".px-to", box);
+  setVal(svg, [...Object.keys(PX_USE), "home"].map(u => {
+    const from = pxAt($(`[data-end="${u}"]`, box), b, true), i = PX.s.use[u] || "", node = near.find(n => n.dataset.node === i);
+    return `<path class="${held === u ? "held" : i ? "on" : ""}" d="${pxCurve(from, held === u ? to : node ? pxAt(node, b) : [from[0] + 60, from[1]])}"/>`;
+  }).join(""));
+}
+new ResizeObserver(() => { if (tab === "proxies") pxLines(); }).observe($("#px-body"));
+let pxPull = null;
+$("#v-proxies").addEventListener("pointerdown", e => { const f = e.button === 0 && e.target.closest(".px-from[data-pick]"); if (f) pxPull = { u: f.dataset.pick, x: e.clientX, y: e.clientY, id: e.pointerId, on: false }; });
+addEventListener("pointermove", e => {
+  if (!pxPull || e.pointerId !== pxPull.id) return;
+  if (!pxPull.on && Math.hypot(e.clientX - pxPull.x, e.clientY - pxPull.y) < 6) return;
+  const box = $(".px-wires"); if (!box) { pxPull = null; return; }
+  pxPull.on = true; box.classList.add("pulling"); e.preventDefault();
+  const n = document.elementFromPoint(e.clientX, e.clientY)?.closest(".px-to"), b = box.getBoundingClientRect(), ok = n && pxFits(pxPull.u, n.dataset.node);
+  $$(".px-to", box).forEach(x => { x.classList.toggle("near", x === n && ok); x.classList.toggle("no", !pxFits(pxPull.u, x.dataset.node)); });
+  pxPull.to = ok ? n.dataset.node : null;
+  pxLines(pxPull.u, ok ? pxAt(n, b) : [e.clientX - b.left, e.clientY - b.top]);
+});
+const pxDrop = e => {
+  const p = pxPull; pxPull = null; if (!p?.on) return;
+  $(".px-wires")?.classList.remove("pulling"); $$(".px-to").forEach(x => x.classList.remove("near", "no"));
+  const eat = x => { x.stopPropagation(); x.preventDefault(); };  // the click that ends a drag isn't a click
+  addEventListener("click", eat, { capture: true, once: true }); setTimeout(() => removeEventListener("click", eat, true), 0);
+  if (e.type === "pointerup" && p.to != null) pxUse(p.u, p.to); else pxLines();
+};
+addEventListener("pointerup", pxDrop); addEventListener("pointercancel", pxDrop);
+const pxFits = (u, i) => !(u === "torrents" && i && pxOf(i)?.kind !== "socks5");
+// ---------- doing it ----------
+const loadProxies = pagePoll("proxies", 3000, () => call("px_state"), s => { PX.s = s; if (!pxPull?.on) pxDraw(); return Object.values(s.use).some(Boolean); });
+async function pxUse(u, i, quiet) {
+  const old = PX.s.use[u], why = await call("px_use", u, i);
+  if (why) toast(why, 5000);
+  else if (!quiet && old !== i) toast(`${PX_USE[u][1]}: ${pxOf(i)?.name || "direct"}. ${{ apps: "Pages that are open may need loading again.", downloads: "", torrents: i ? "They only find people through trackers now." : "" }[u]}`, 5000);
+  await loadProxies();
+  return !why;
+}
+const pxPick = (b, u) => popMenu(b, [{ head: PX_USE[u][1] }, { label: "Direct", on: !PX.s.use[u], run: () => pxUse(u, "") }, ...PX.s.proxies.map(p => ({ label: pxFits(u, p.id) ? p.name : `${p.name}: needs SOCKS5`, on: PX.s.use[u] === p.id, off: !pxFits(u, p.id), run: () => pxUse(u, p.id) }))]);
+async function pxTest(i) {
+  if (PX.busy.has(i)) return;
+  PX.busy.add(i); pxDraw();
+  try { const t = await call("px_test", i), p = pxOf(i); if (p) { p.said = t; if (t.ok) p.stuck = ""; if (PX.work !== "done") toast(t.ok ? `${p.name}: ${t.ms} ms. Sites see ${t.ip}.` : `${p.name}: ${t.why}`, 5000); } } finally { PX.busy.delete(i); PX.got = null; pxDraw(); }
+}
+const pxDo = {
+  layout: b => Layouts.menu("px", b), add: () => { PX.work = "form"; PX.edit = ""; }, back: () => { PX.work = PX.edit = ""; }, later: () => { PX.work = PX.edit = ""; }, sel: b => { PX.sel = b.dataset.id; }, edit: b => { PX.edit = b.dataset.id; PX.work = "form"; },
+  use: b => pxUse("apps", b.dataset.id), again: () => pxUse("apps", PX.s.use.apps, true), test: b => pxTest(b.dataset.id),
+  direct: async () => { for (const u in PX_USE) if (PX.s.use[u] && !await pxUse(u, "", true)) return; toast("Everything goes direct."); },
+  start: async () => { for (const e of $$("#px-body [data-for]")) { const u = e.dataset.for, want = e.checked ? PX.edit : PX.s.use[u] === PX.edit ? "" : PX.s.use[u]; if (want !== PX.s.use[u] && !await pxUse(u, want, true)) return; } PX.work = PX.edit = ""; },
+  async remove(b) { const p = pxOf(b.dataset.id), on = pxIn(p).length; if (!await modal({ title: `Remove ${p.name}?`, body: on ? "What goes through it goes direct from now on, with your own address." : "Its saved password goes too.", ok: "Remove", danger: true })) return; const why = await call("px_remove", p.id); if (why) return toast(why, 5000); PX.work = PX.edit = ""; },
+};
+$("#v-proxies").addEventListener("click", e => {
+  const b = e.target.closest("[data-do]"), pick = e.target.closest("[data-pick]"), more = e.target.closest("[data-more]");
+  if (pick) return pxPick(pick, pick.dataset.pick);
+  if (more) { const p = pxOf(more.dataset.more); return popMenu(more, [{ head: p.said?.ok ? `Sites see ${p.said.ip}` : p.name }, { label: "Test", run: () => pxTest(p.id) }, { label: "Use it for most apps", on: PX.s.use.apps === p.id, run: () => pxUse("apps", p.id) }, { label: "Change", run: () => { pxDo.edit({ dataset: { id: p.id } }); pxDraw(); } }, "-", { label: "Remove", run: () => pxDo.remove({ dataset: { id: p.id } }).then(loadProxies) }]); }
+  if (!b) return;
+  const d = b.dataset.do;
+  if (d === "layout") return pxDo.layout(b);
+  if (["add", "back", "later", "sel", "edit"].includes(d)) { pxDo[d](b); return pxDraw(); }
+  busy(b, async () => { await pxDo[d](b); await loadProxies(); pxDraw(); });
+});
+$("#v-proxies").addEventListener("change", e => {
+  const w = e.target.dataset.sw; if (!w) return;
+  if (w === "apps") return pxUse("apps", e.target.checked ? (pxOf(PX.last) || PX.s.proxies[0]).id : (PX.last = PX.s.use.apps, ""));
+  pxUse(w.slice(4), e.target.checked ? PX.sel : "");
+});
+$("#v-proxies").addEventListener("input", e => { if (e.target.id !== "px-at") return; const k = /^\s*(socks5|http)[a-z]*:/i.exec(e.target.value); if (k) $(`#px-body [value="${k[1].toLowerCase()}"]`).checked = true; });
+$("#v-proxies").addEventListener("submit", e => {
+  e.preventDefault();
+  busy($("[type=submit]", e.target), async () => {
+    const p = pxOf(PX.edit), word = $("#px-word").value;
+    const r = await call("px_save", $("#px-name").value, $("[name=px-kind]:checked").value, $("#px-at").value, $("#px-user").value, p?.locked && !word ? null : word, PX.edit);
+    const why = $("#px-why"); why.hidden = !r.error; why.textContent = r.error || "";
+    if (r.error) return $("#px-at").focus();
+    PX.edit = r.id; PX.work = "done"; PX.got = null; PX.busy.add(r.id); await loadProxies(); PX.busy.delete(r.id); pxTest(r.id);
+  });
+});

@@ -21,11 +21,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, weather, shots, recorder, apphub, torrents, phone, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink, filekit, filer, papers, convert, nextup
+import lanes, store, weather, shots, recorder, apphub, torrents, phone, aihelp, proxies, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink, filekit, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.67.0"
+VERSION = "1.68.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -451,8 +451,12 @@ class Api(controls.Controls):
             threading.Thread(target=cli_switch, daemon=True, name="command line").start()
         if store.get("browser_link"):
             threading.Thread(target=browser_switch, daemon=True, name="browser button").start()
+        fetch.road[0], torrents.ROAD[0], proxies.changed[:] = proxies.env, proxies.for_torrents, [torrents._WAKE.set]
+        if why := proxies.start():
+            lanes.log(why)
         fetch.start()
         torrents.start()
+        threading.Thread(target=AI.switch, daemon=True, name="ai apps").start()
         phone.start(*self._phone)
         temps.start()  # a temperature reading every minute while Lanes runs, for the PC tab's history
         if store.get("mouse_dpi") and not store.get("desktop_mouse_restore"):
@@ -1122,6 +1126,41 @@ class Api(controls.Controls):
 
     def torrents_game(self, value):
         return fetch.set_prefs(fetch.prefs()["limit"], value)
+
+    # -- ai apps --------------------------------------------------------------------------
+    def ai_state(self):
+        return {**AI.state(), "game": bool(in_game())}
+
+    def ai_switch(self, on):
+        return AI.switch(on is True)
+
+    def ai_connect(self, app, name=""):
+        return AI.connect(str(app), str(name))
+
+    def ai_lane(self, app, action, level):
+        return AI.lane(app, action, level)
+
+    def ai_forget(self, app):
+        return AI.forget(app)
+
+    def ai_answer(self, i, yes):
+        return AI.answer(i, yes)
+
+    # -- proxies --------------------------------------------------------------------------
+    def px_state(self):
+        return proxies.state()
+
+    def px_save(self, name, kind, address, user="", word="", i=""):
+        return proxies.save(name, kind, address, user, word, i)
+
+    def px_remove(self, i):
+        return proxies.remove(i)
+
+    def px_use(self, what, i):
+        return proxies.choose(what, i)
+
+    def px_test(self, i):
+        return proxies.test(i)
 
     # -- phone ----------------------------------------------------------------------------
     @property
@@ -2597,6 +2636,12 @@ def cli_ask(q):
     API._window.evaluate_js(f"window.cliAsk({json.dumps(q)})")
 
 
+def ai_asks(q):
+    """An AI app wants something that needs the user's yes."""
+    show_window()
+    API._window.evaluate_js(f"window.aiAsk({json.dumps(q)})")
+
+
 def phone_asks():
     """A phone wants to join or send something: bring Lanes forward, where the question is."""
     show_window()
@@ -2709,6 +2754,8 @@ def quit_all():
         attempt("convert", convert.stop)
         attempt("apps", apphub.stop)
         attempt("torrents", torrents.stop)
+        attempt("proxies", proxies.stop)
+        attempt("ai apps", AI.stop)
         attempt("phone", phone.stop)
         attempt("recording", recorder.stop)
         attempt("stills", recorder.stop_scenes)
@@ -2744,6 +2791,7 @@ def quit_all():
 
 
 COMMANDS = cli.Serve(API, in_game, cli_ask, VERSION)
+AI = aihelp.Control(API, in_game, ai_asks)
 BROWSER, BROWSER_BUSY = browserlink.Link(add_link), threading.Lock()
 CLI_BUSY, CLI_KIND = threading.Lock(), [""]
 QUITTING = [False]
@@ -3160,6 +3208,13 @@ def selftest():
             check("Torrents says what to know first", until(lambda: js("!!TR.s && !document.getElementById('tr-work').hidden && document.querySelectorAll('.tr-first li').length===3 && !!document.querySelector('#tr-work [data-do=start]')"), 10))
             js("showTab('phone')")
             check("Phone says what to know first", until(lambda: js("!!PH.s && !PH.s.on && document.querySelectorAll('#ph-work li').length===3 && !!document.querySelector('#ph-work [data-do=on]')"), 10))
+            js("showTab('ai')")
+            check("AI offers the apps to connect", until(lambda: js("!!AI.s && !AI.s.on && document.querySelectorAll('#ai-body [data-do=connect]').length===3"), 10))
+            js("showTab('proxies')")
+            check("Proxies asks for an address", until(lambda: js("!!PX.s && !PX.s.lost && !!document.querySelector('#px-at')"), 10))
+            js("Layouts.set('px','route'); Layouts.set('ai','words')")
+            check("page layouts are kept", js("Layouts.get('px')==='route' && JSON.parse(localStorage['lanes-ui-layouts']).ai==='words' && document.querySelectorAll('.lay button').length===6"))
+            js("Layouts.set('px','wires'); Layouts.set('ai','lanes')")
             js("showTab('convert')")
             time.sleep(.5)
             check("Convert is ready for files", js("!!CV.s && !!document.getElementById('cv-drop').onclick && typeof filesDropped==='function'"))
@@ -3483,6 +3538,8 @@ if __name__ == "__main__":
         finder.index_main(sys.argv[2:])
     elif sys.argv[1:2] == ["--fetch"]:
         fetch.worker_main()
+    elif sys.argv[1:2] == ["--proxy-undo"]:
+        proxies.recover()
     elif sys.argv[1:2] == ["--shots"]:
         shots.worker_main()
     elif sys.argv[1:2] == ["--boxes"]:

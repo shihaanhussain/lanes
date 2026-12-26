@@ -54,6 +54,10 @@
   <symbol id="palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C21.97 6.01 17.46 2 12 2z"/></symbol>
   <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
   <symbol id="apps" viewBox="0 0 24 24"><rect x="4" y="4" width="6.500" height="6.500" rx="1.800"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.800"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.800"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.800"/></symbol>
+  <symbol id="ai" viewBox="0 0 24 24"><path d="M5 4.500h14a1.500 1.500 0 0 1 1.500 1.500v9.500a1.500 1.500 0 0 1-1.500 1.500h-7l-4.500 3.500V17H5a1.500 1.500 0 0 1-1.500-1.500V6A1.500 1.500 0 0 1 5 4.500z"/><path d="M8 8.500l2.500 2.250L8 13M12.500 13H16"/></symbol>
+  <symbol id="route" viewBox="0 0 24 24"><circle cx="5.500" cy="17.500" r="2"/><circle cx="18.500" cy="6.500" r="2"/><path d="M7.500 17.500H12a3 3 0 0 0 3-3v-5a3 3 0 0 1 1.500-3"/></symbol>
+  <symbol id="server" viewBox="0 0 24 24"><rect x="4" y="4.500" width="16" height="6.500" rx="2"/><rect x="4" y="13" width="16" height="6.500" rx="2"/><path d="M7.500 7.750h.01M7.500 16.250h.01"/></symbol>
+  <symbol id="home" viewBox="0 0 24 24"><path d="M4 11l8-6.500 8 6.500v7.500a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/></symbol>
   <symbol id="phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.500"/><path d="M11 18h2"/></symbol>
   <symbol id="image" viewBox="0 0 24 24"><rect x="3.500" y="5" width="17" height="14" rx="2.500"/><path d="M4 16l4.500-4 4 3.500 3-2.500 4.500 4"/><circle cx="15.500" cy="9.500" r="1.200"/></symbol>
   <symbol id="magnet" viewBox="0 0 24 24"><path d="M5.500 4v8.500a6.500 6.500 0 0 0 13 0V4h-4v8.500a2.500 2.500 0 0 1-5 0V4zM5.500 8h4M14.500 8h4"/></symbol>
@@ -109,6 +113,8 @@
       <button data-v="apps"><svg class="i"><use href="#apps"/></svg>Apps</button>
       <button data-v="torrents"><svg class="i"><use href="#magnet"/></svg>Torrents</button>
       <button data-v="phone"><svg class="i"><use href="#phone"/></svg>Phone</button>
+      <button data-v="ai"><svg class="i"><use href="#ai"/></svg>AI</button>
+      <button data-v="proxies"><svg class="i"><use href="#route"/></svg>Proxies</button>
       <button data-v="convert"><svg class="i"><use href="#swap"/></svg>Convert</button>
       <button data-v="shots"><svg class="i"><use href="#crop"/></svg>Screenshots</button>
       <button data-v="record"><svg class="i"><use href="#rec"/></svg>Screen recorder</button>
@@ -446,6 +452,8 @@
         <h2 class="ph-t">Phones</h2><div id="ph-list"></div><div class="ph-foot"><button class="btn ghost" data-do="add">Add a phone</button><span class="spacer"></span><button class="btn ghost" data-do="clear">Clear the lists</button><button class="btn ghost" data-do="off">Turn off</button></div></div>
       <div id="ph-work" hidden></div>
     </div></div>
+    <div class="view" id="v-ai"><div class="stack"><div id="ai-body"></div></div></div>
+    <div class="view" id="v-proxies"><div class="stack"><div id="px-body"></div></div></div>
     <div class="view" id="v-convert"><div class="stack">
       <button class="cv-drop" id="cv-drop"><b>Drop files here</b><span>or choose them: pictures, video, sound and documents. Nothing is uploaded, and your originals stay.</span></button>
       <div class="dl-need" id="cv-need" hidden><span>Sound and video need ffmpeg, a free tool Lanes doesn't come with.</span><button class="btn sm" id="cv-get">Get ffmpeg…</button></div>
@@ -803,6 +811,9 @@
         <div class="setting"><div class="txt"><div>Admin tweaks</div><div>Lets modes pause Windows Update, clear cached memory and measure frame rate. Windows asks you once; Lanes can then do only those things as admin.</div></div>
           <span class="pill" id="s-admin-pill"></span><button class="btn sm" id="s-admin"></button></div>
       </div>
+      <div class="card" id="layouts-card"><div class="card-head"><h2>Page layouts</h2><span class="sub">The same choices, drawn your way</span></div>
+        <div class="lay"><span>AI</span><div id="lay-ai" role="group" aria-label="Layout of the AI page"></div></div>
+        <div class="lay"><span>Proxies</span><div id="lay-px" role="group" aria-label="Layout of the Proxies page"></div></div></div>
       <div class="card"><div class="card-head"><h2>Keep RAM free</h2></div>
         <div class="setting"><div class="txt"><div>Free RAM when it runs low</div><div>Asks background apps to give back memory they aren't using. Nothing is closed. Modes do this themselves when they start.</div></div>
           <select class="field" id="rk-pct" style="width:auto" aria-label="How low"><option value="5">Under 5% left</option><option value="10">Under 10% left</option><option value="15">Under 15% left</option><option value="20">Under 20% left</option></select>
@@ -1029,6 +1040,8 @@
 <script src="apps.js"></script>
 <script src="torrents.js"></script>
 <script src="phone.js"></script>
+<script src="ai.js"></script>
+<script src="proxies.js"></script>
 <script src="shots.js"></script>
 <script src="browser.js"></script>
 <script src="look.js"></script>
