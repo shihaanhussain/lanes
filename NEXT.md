@@ -2,6 +2,15 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.67.0
+
+- Phone page, design C ("two ways"), picked by the owner on 26 December 2026. `phone.py` is the engine and its safety rules, `qr.py` draws the code, `web/phone.js` is the PC's page and `web/onphone.html` the phone's.
+- It uses the phone's browser instead of LocalSend, so there is no app to install. The certificate is made on this PC, so the phone warns once.
+- It listens on one private address, port 47653, and only while the page is on and Windows calls the network Private. Admin modes aren't offered on the phone, and nothing new starts while a game runs.
+- A phone's key is kept as a fingerprint only. The page's own key is sealed for this Windows user in `phone-key.bin`.
+- `tests/phone_test.py` runs the real engine on 127.0.0.1.
+- Not tried: a real phone, the Windows Firewall question, and a PC with Smart App Control on.
+
 # Lanes 1.66.0
 
 - Torrents page, design B (columns), picked by the owner on 25 December 2026, who also chose libtorrent over aria2. `torrents.py` holds the list and the checks, `torhelper.py` runs under the engine's own Python 3.13, `web/torrents.js` is the page.
