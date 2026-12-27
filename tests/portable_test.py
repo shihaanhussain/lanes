@@ -70,12 +70,39 @@ class Setup(unittest.TestCase):
                 reg.assert_not_called()
             self.assertFalse(exe.exists())
 
+    def test_first_run(self):
+        import disks, startup
+        with patch.object(disks,"_ps",return_value=[dict(id=0,letters=["Q:"])]):
+            self.assertEqual(disks.drives()[0]["letters"],["Q:"])
+        with patch.object(startup,"apps",return_value=[dict(id="HKCU|Run|Demo",locked=False)]), patch.object(startup,"winreg") as reg:
+            reg.QueryValueEx.return_value=(b"wrong",0)
+            self.assertFalse(startup.set_enabled("HKCU|Run|Demo",True))
+            reg.QueryValueEx.return_value=(b"\x02"+bytes(11),0)
+            self.assertTrue(startup.set_enabled("HKCU|Run|Demo",True))
+        with tempfile.TemporaryDirectory() as d:
+            home=Path(d)
+            with patch.multiple(store,HOME=home,DB=home/"lanes.db",_ready=False):
+                self.assertEqual(store.sessions(),[])
+                store.put("theme","dark")
+                self.assertEqual(store.get("theme"),"dark")
+
+    def test_old_history(self):
+        with tempfile.TemporaryDirectory() as d:
+            home=Path(d)
+            with patch.multiple(store,HOME=home,DB=home/"lanes.db",_ready=False):
+                (home/"sessions.jsonl").write_bytes(b'{"start":1}\n{"game":[]}\n{"start":2}\n{"title":"\xe2')
+                self.assertEqual([r["start"] for r in store.sessions()],[1,2])
+
     def test_private_fields(self):
         from contextlib import ExitStack
         with ExitStack() as ctx:
             def stub(module,name,value):
                 ctx.enter_context(patch.object(module,name,new=Mock(return_value=value)))
-            stub(machine,"identify",dict(maker="Example",model="Model",gpus=[dict(name="GPU",id="private")],cpu="CPU",laptop=True))
+            import graphics_cards,endpoint_tools
+            stub(graphics_cards,"readings",[])
+            stub(endpoint_tools,"tone",dict(rows=[]))
+            stub(endpoint_tools,"bluetooth",[])
+            stub(machine,"identify",dict(maker="Example",model="Model",gpus=[],cpu="CPU",laptop=True,battery_present=True))
             stub(machine,"peripherals",[dict(name="private",kind="mouse")])
             stub(sound_modes,"audio",nullcontext(None))
             stub(sound_modes,"devices",[dict(name="private",kind=1)])
@@ -90,7 +117,7 @@ class Setup(unittest.TestCase):
             ctx.enter_context(patch.object(local_tools,"sensors",side_effect=OSError("private")))
             report=pc_check.summary("1",lambda:False)
             self.assertNotIn("private",report)
-            for expected in ("Required before installation","Could not check","Example CLI","1 with brightness","1 LE"):
+            for expected in ("Graphics   |   Not reported","Battery or UPS   |   Detected","Required before installation","Could not check","Example CLI","1 with brightness","1 LE"):
                 self.assertIn(expected,report)
 
 unittest.main(argv=sys.argv[:1])

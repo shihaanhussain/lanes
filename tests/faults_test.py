@@ -446,6 +446,7 @@ class Faults(unittest.TestCase):
             self.assertFalse(lanes.JOBS_HELD)
 
     def test_mode_retry(self):
+        self.p.create_time.return_value = 1
         stop = Mock()
         stop.is_set.side_effect = [False, False, False, True]
         self.p.resume.side_effect = [lanes.psutil.AccessDenied(55), None]

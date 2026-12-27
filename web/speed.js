@@ -2,6 +2,7 @@
 const SP = { s: null };
 const spNum = n => n >= 100 ? Math.round(n).toLocaleString() : (n || 0).toFixed(n >= 10 ? 0 : 1);
 const loadSpeed = pagePoll("speed", 150, () => call("speed_state"), s => {
+  if (!s) return false;
   SP.s = s;
   drawSpeed();
   return s.running;

@@ -174,12 +174,11 @@ boxes._spawn = real_spawn
 store.put("boxes", {"on": True, "list": [{"id": "z", "kind": "clock", "title": "Clock", "pos": {}}]})
 boxes._GAMING[0] = False; boxes._TRIES.clear(); boxes.push()
 proc = boxes._PROC[0]
-time.sleep(1.5)
-check("the real process runs", proc.poll() is None)
+check("the real process runs", proc.ready.wait(30) and proc.poll() is None)
 t0 = time.monotonic(); boxes.stop()
 check("and ends when asked", proc.poll() == 0 and time.monotonic() - t0 < 3, proc.poll())
-proc = real_spawn({"boxes": store.get("boxes")["list"]}); time.sleep(1); proc.stdin.close()
-check("and by itself when Lanes is gone", proc.wait(5) == 0)
+proc = real_spawn({"boxes": store.get("boxes")["list"]}); proc.stdout.readline(); proc.stdin.close()  # it says when it's ready
+check("and by itself when Lanes is gone", proc.wait(15) == 0)
 check("a trial shows nothing and passes", boxes.trial())
 import re, lanelook
 css = [dict(re.findall(r"--([\w-]+): (#\w+)", part)) for part in (Path(sys.argv[1]) / "web" / "style.css").read_text(encoding="utf8").split("--page:")[1:3]]

@@ -12,11 +12,29 @@ const ControlsV2 = (() => {
 
   let driverBase = null;
   let writingSlot = false;
+  const revs = {}, busyBtns = new WeakSet();
+  const nextRev = k => (revs[k] = (revs[k] || 0) + 1);
+  const isCur = (k, n) => revs[k] === n;
+  const once = (btn, fn) => async (...a) => {
+    if (!btn || btn.disabled || busyBtns.has(btn)) return;
+    const focused = document.activeElement === btn;
+    busyBtns.add(btn);
+    btn.disabled = true;
+    try { return await fn(...a); }
+    finally {
+      busyBtns.delete(btn);
+      if (btn.dataset.v2Off !== "1") btn.disabled = false;
+      if (focused && document.activeElement === document.body && !btn.disabled) btn.focus({ preventScroll: true });
+    }
+  };
+  const setDis = (el, off) => { if (!el) return; el.dataset.v2Off = off ? "1" : ""; el.disabled = !!off || busyBtns.has(el); };
 
   // --- 1.41 Hardware controls -----------------------------------------------
   async function loadHardware() {
+    const mine = nextRev("hw");
     try {
       const s = await call("hardware_summary");
+      if (!isCur("hw", mine)) return;
       const ch = s.charge || {};
       const chStatus = byId("hw-charge-status");
       if (chStatus) {
@@ -25,14 +43,14 @@ const ControlsV2 = (() => {
           : "Firmware charge controls unavailable on this PC.";
       }
       for (const id of ["hw-charge-normal", "hw-charge-cons", "hw-charge-rapid"]) {
-        const b = byId(id); if (b) b.disabled = !ch.supported;
+        setDis(byId(id), !ch.supported);
       }
       const chUndo = byId("hw-charge-undo"); if (chUndo) chUndo.hidden = !ch.undo;
 
       const kb = s.keyboard_light || {};
       const kl = byId("hw-kbd-level");
       if (kl) { kl.max = kb.max_level || 0; kl.disabled = !kb.supported; if (kb.supported) kl.value = kb.level; }
-      const ka = byId("hw-kbd-apply"); if (ka) ka.disabled = !kb.supported;
+      setDis(byId("hw-kbd-apply"), !kb.supported);
       const ku = byId("hw-kbd-undo"); if (ku) ku.hidden = !kb.undo;
       msg("hw-kbd-status", kb.supported ? `Level ${kb.level} of ${kb.max_level}` : "Keyboard brightness not available on this PC.");
 
@@ -46,13 +64,13 @@ const ControlsV2 = (() => {
           + (last ? (last.ok ? " · The switch was applied." : " · The firmware did not apply the last switch.") : ""));
       const gm = byId("hw-gpu-mode");
       if (gm) { gm.disabled = !gs.supported; if (gs.supported) gm.value = mux ? "d" : "h" + (gs.igpu ?? 0); }
-      const ga = byId("hw-gpu-apply"); if (ga) ga.disabled = !gs.supported;
+      setDis(byId("hw-gpu-apply"), !gs.supported);
       const gu = byId("hw-gpu-undo"); if (gu) gu.hidden = !gs.undo;
 
       const fn = s.fan || {};
       const fm = byId("hw-fan-mode");
       if (fm) { fm.disabled = !fn.supported; if (fn.supported) fm.value = String(fn.mode); }
-      const fma = byId("hw-fan-mode-apply"); if (fma) fma.disabled = !fn.supported;
+      setDis(byId("hw-fan-mode-apply"), !fn.supported);
       const fmu = byId("hw-fan-mode-undo"); if (fmu) fmu.hidden = !fn.mode_undo;
       msg("hw-fan-status", fn.supported ? `${fn.mode_label} mode` : (fn.reason || "Firmware fan control is not available."));
       const box = byId("hw-fan-levels");
@@ -68,17 +86,17 @@ const ControlsV2 = (() => {
           });
         }
       }
-      const fa = byId("hw-fan-apply"); if (fa) fa.disabled = !(fn.supported && fn.custom);
+      setDis(byId("hw-fan-apply"), !(fn.supported && fn.custom));
       const fu = byId("hw-fan-undo"); if (fu) fu.hidden = !fn.undo;
 
       const gf = s.gpu_fan || {};
       msg("hw-gpufan-status", gf.supported
         ? `${gf.fans} desktop GPU fan(s) · current ${gf.speed ?? "—"}%`
         : (gf.reason || "Desktop GPU fan control unavailable."));
-      const gfBtn = byId("hw-gpufan-apply"); if (gfBtn) gfBtn.disabled = !gf.supported;
+      setDis(byId("hw-gpufan-apply"), !gf.supported);
       const gfUndo = byId("hw-gpufan-undo"); if (gfUndo) gfUndo.hidden = !gf.undo;
     } catch (e) {
-      msg("hw-charge-status", errText(e));
+      if (isCur("hw", mine)) msg("hw-charge-status", errText(e));
     }
   }
 
@@ -145,13 +163,15 @@ const ControlsV2 = (() => {
 
   // --- 1.42 Mouse & keyboard programming ------------------------------------
   async function loadMouseButtons() {
+    const mine = nextRev("mouseBtn");
     try {
       const r = await call("mouse_buttons");
+      if (!isCur("mouseBtn", mine)) return;
       const box = byId("remap-list");
       if (!box) return;
       box.replaceChildren();
       if (!r.supported || !r.buttons.length) {
-        box.textContent = "No HID++ remappable mouse buttons reported.";
+        box.textContent = "This mouse doesn't report remappable buttons to Lanes.";
         return;
       }
       for (const b of r.buttons) {
@@ -173,19 +193,19 @@ const ControlsV2 = (() => {
           }
           const btn = document.createElement("button");
           btn.className = "btn sm"; btn.textContent = "Apply";
-          btn.onclick = async () => {
+          btn.onclick = once(btn, async () => {
             try {
               await call("mouse_buttons", b.cid, parseInt(sel.value, 10), false);
               await loadMouseButtons();
             } catch (e) { msg("remap-status", errText(e)); }
-          };
+          });
           row.append(sel, btn);
         }
         box.append(row);
       }
       msg("remap-status", `${r.buttons.length} button(s) read.`);
     } catch (e) {
-      msg("remap-status", errText(e));
+      if (isCur("mouseBtn", mine)) msg("remap-status", errText(e));
     }
   }
 
@@ -212,8 +232,10 @@ const ControlsV2 = (() => {
   }
 
   async function refreshMacros() {
+    const mine = nextRev("macros");
     try {
       const data = await call("lanes_macros");
+      if (!isCur("macros", mine)) return;
       const box = byId("macro-list");
       if (!box) return;
       box.replaceChildren();
@@ -229,26 +251,26 @@ const ControlsV2 = (() => {
         lbl.textContent = `${name} (${data[name].length} step${data[name].length === 1 ? "" : "s"})`;
         const runBtn = document.createElement("button");
         runBtn.className = "btn sm"; runBtn.textContent = "Run";
-        runBtn.onclick = async () => {
+        runBtn.onclick = once(runBtn, async () => {
           try {
             const ran = await call("run_lanes_macro", name);
             msg("macro-status", `Ran "${name}": ${ran.join(", ") || "done"}.`);
           } catch (e) { msg("macro-status", errText(e)); }
-        };
+        });
         const delBtn = document.createElement("button");
         delBtn.className = "link"; delBtn.textContent = "Delete";
-        delBtn.onclick = async () => {
+        delBtn.onclick = once(delBtn, async () => {
           try {
             await call("lanes_macros", name, null, true);
             msg("macro-status", `Deleted macro "${name}".`);
             await refreshMacros();
           } catch (e) { msg("macro-status", errText(e)); }
-        };
+        });
         row.append(lbl, runBtn, delBtn);
         box.append(row);
       }
     } catch (e) {
-      msg("macro-list", errText(e));
+      if (isCur("macros", mine)) msg("macro-list", errText(e));
     }
   }
 
@@ -279,8 +301,10 @@ const ControlsV2 = (() => {
 
   // --- 1.43 System-wide audio DSP -------------------------------------------
   async function loadAudioDSP() {
+    const mine = nextRev("dsp");
     try {
       const s = await call("audio_dsp_status");
+      if (!isCur("dsp", mine)) return;
       const encoders = (s.windows_spatial || []).map(x => x.name).join(", ") || "None detected";
       msg("dsp-status", s.apo_installed
         ? `Equalizer APO found (${s.config_dir}) · Playback include: ${s.playback_attached ? "attached" : "detached"} · Capture include: ${s.capture_attached ? "attached" : "detached"} · Windows Spatial: ${encoders}`
@@ -288,7 +312,7 @@ const ControlsV2 = (() => {
       const sp = byId("dsp-spatial"); if (sp && s.active_spatial) sp.value = s.active_spatial;
       const mc = byId("dsp-mic-mode"); if (mc && s.active_mic) mc.value = s.active_mic;
     } catch (e) {
-      msg("dsp-status", errText(e));
+      if (isCur("dsp", mine)) msg("dsp-status", errText(e));
     }
   }
 
@@ -326,13 +350,15 @@ const ControlsV2 = (() => {
 
   // --- 1.44 GPU multi-vendor, per-game tuning & driver verification ---------
   async function loadGPUVendors() {
+    const mine = nextRev("gpuV");
     try {
       const o = await call("gpu_vendors_overview");
+      if (!isCur("gpuV", mine)) return;
       const amd = o.amd?.available ? `AMD ADL ready (${o.amd.adapters.length})` : "AMD ADL unavailable";
       const intel = o.intel?.available ? `Intel IGCL ready (${o.intel.adapters.length})` : "Intel IGCL unavailable";
       msg("gpu-vendor-status", `${o.adapters.length} adapter(s) · ${amd} · ${intel}`);
     } catch (e) {
-      msg("gpu-vendor-status", errText(e));
+      if (isCur("gpuV", mine)) msg("gpu-vendor-status", errText(e));
     }
   }
 
@@ -381,7 +407,7 @@ const ControlsV2 = (() => {
       const pm = st.power_mode || {};
       const pmSel = byId("q-power-mode");
       if (pmSel) { if (pm.current) pmSel.value = pm.current; pmSel.disabled = !pm.supported; }
-      const pmApply = byId("q-power-apply"); if (pmApply) pmApply.disabled = !pm.supported;
+      const pmApply = byId("q-power-apply"); setDis(pmApply, !pm.supported);
       const pmUndo = byId("q-power-undo"); if (pmUndo) pmUndo.hidden = !pm.undo;
 
       const th = st.theme || {};
@@ -389,7 +415,7 @@ const ControlsV2 = (() => {
       if (thBtn) {
         thBtn.textContent = th.current === "dark" ? "Switch Windows to Light" : "Switch Windows to Dark";
         thBtn.dataset.next = th.current === "dark" ? "light" : "dark";
-        thBtn.disabled = false;
+        setDis(thBtn, false);
       }
       const thUndo = byId("q-theme-undo"); if (thUndo) thUndo.hidden = !th.undo;
 
@@ -405,7 +431,7 @@ const ControlsV2 = (() => {
         }
         rrSel.disabled = !rr.supported;
       }
-      const rrApply = byId("q-hz-apply"); if (rrApply) rrApply.disabled = !rr.supported;
+      setDis(byId("q-hz-apply"), !rr.supported);
       const rrUndo = byId("q-hz-undo"); if (rrUndo) rrUndo.hidden = !rr.undo;
 
       const dnd = st.dnd || {};
@@ -413,7 +439,7 @@ const ControlsV2 = (() => {
       if (dndBtn) {
         dndBtn.textContent = dnd.enabled ? "Turn Do Not Disturb off" : "Turn Do Not Disturb on";
         dndBtn.dataset.next = dnd.enabled ? "0" : "1";
-        dndBtn.disabled = !dnd.supported;
+        setDis(dndBtn, !dnd.supported);
       }
       msg("q-native-status", `Power: ${pm.current || "—"} · Theme: ${th.current || "—"} · Display: ${rr.current || "—"} Hz`);
     } catch (e) {
@@ -422,8 +448,10 @@ const ControlsV2 = (() => {
   }
 
   async function scanOrphanServices() {
+    const mine = nextRev("svc");
     try {
       const rows = await call("orphan_services");
+      if (!isCur("svc", mine)) return;
       const box = byId("svc-list");
       if (!box) return;
       box.replaceChildren();
@@ -439,37 +467,41 @@ const ControlsV2 = (() => {
         span.textContent = `${row.display || row.name} (${row.name}) — missing ${row.exe}`;
         const btn = document.createElement("button");
         btn.className = "btn sm"; btn.textContent = "Back up & remove";
-        btn.onclick = async () => {
+        btn.onclick = once(btn, async () => {
           try {
             const res = await call("orphan_services", tok);
             msg("svc-backup", `Removed ${res.removed}. Registry backup: ${res.backup}`);
             await scanOrphanServices();
           } catch (e) { msg("svc-backup", errText(e)); }
-        };
+        });
         div.append(span, btn);
         box.append(div);
       }
     } catch (e) {
-      msg("svc-backup", errText(e));
+      if (isCur("svc", mine)) msg("svc-backup", errText(e));
     }
   }
 
   // --- 1.46 AI provider verification & VRAM manager -------------------------
   async function loadAIProviders() {
+    const mine = nextRev("aiProv");
     try {
       const p = await call("ai_providers", true);
+      if (!isCur("aiProv", mine)) return;
       const o = p.ollama?.online ? `Ollama online (${p.ollama.models.length} models, ${p.ollama.vram_gb} GB VRAM)` : "Ollama offline";
       const l = p.lmstudio?.online ? `LM Studio online (${p.lmstudio.models.length} models)` : "LM Studio offline";
       const clis = (p.tools || []).filter(t => t.exe).map(t => t.label).join(", ") || "None found";
       msg("ai-provider-status", `${o} · ${l} · Detected: ${clis}`);
     } catch (e) {
-      msg("ai-provider-status", errText(e));
+      if (isCur("aiProv", mine)) msg("ai-provider-status", errText(e));
     }
   }
 
   async function loadAIVRAM() {
+    const mine = nextRev("aiVram");
     try {
       const b = await call("ai_vram_budget");
+      if (!isCur("aiVram", mine)) return;
       const lines = (b.adapters || []).map(a =>
         `${a.name}: ${a.usable_gb ?? "—"} GB usable / ${a.total_gb} GB total (load ${a.load_pct ?? "—"}%)`
       );
@@ -484,35 +516,37 @@ const ControlsV2 = (() => {
           lbl.textContent = `${m.name} (${m.vram_gb} GB VRAM)`;
           const btn = document.createElement("button");
           btn.className = "btn sm"; btn.textContent = "Unload from VRAM";
-          btn.onclick = async () => {
+          btn.onclick = once(btn, async () => {
             try {
               const r = await call("ai_unload_ollama", m.name);
               msg("ai-vram-status", r.unloaded ? `Unloaded ${r.model}.` : `Unload requested for ${r.model}.`);
               await loadAIVRAM();
             } catch (e) { msg("ai-vram-status", errText(e)); }
-          };
+          });
           row.append(lbl, btn);
           box.append(row);
         }
       }
     } catch (e) {
-      msg("ai-vram-status", errText(e));
+      if (isCur("aiVram", mine)) msg("ai-vram-status", errText(e));
     }
   }
 
   async function recommendGGUF() {
+    const mine = nextRev("gguf");
     try {
       const gb = parseFloat(byId("ai-rec-gb")?.value || "6");
       const layers = parseInt(byId("ai-rec-layers")?.value || "32", 10);
       const r = await call("ai_recommend_gguf", gb, layers, null, 1.5);
+      if (!isCur("gguf", mine)) return;
       msg("ai-rec-result", `${r.placement.toUpperCase()} (${r.gpu_layers} GPU layers) — ${r.reason}`);
     } catch (e) {
-      msg("ai-rec-result", errText(e));
+      if (isCur("gguf", mine)) msg("ai-rec-result", errText(e));
     }
   }
 
   function wire() {
-    const on = (id, fn) => { const el = byId(id); if (el) el.onclick = fn; };
+    const on = (id, fn) => { const el = byId(id); if (el) el.onclick = once(el, fn); };
     on("hw-refresh", loadHardware);
     on("hw-charge-normal", () => setCharge("normal"));
     on("hw-charge-cons", () => setCharge("conservation"));

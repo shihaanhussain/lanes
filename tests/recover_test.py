@@ -25,40 +25,35 @@ def check(name, ok, info=""):
     print(("PASS " if ok else "FAIL ") + name + (f"  ({info})" if info and not ok else ""))
 
 
-def ours():
-    out = []
-    for p in psutil.process_iter():
-        try:
-            if p.name().lower() == NAME:
-                out.append(p)
-        except psutil.Error:
-            pass
-    return out
+children = []
 
 
 def start():
-    seen = {p.pid for p in ours()}
     base = Path(sys.base_prefix)
     if not (WORK / NAME).exists():
         shutil.copy(base / "python.exe", WORK / NAME)
     for dll in list(base.glob("python3*.dll")) + list(base.glob("vcruntime140*.dll")):
         if not (WORK / dll.name).exists():
             shutil.copy(dll, WORK / dll.name)
-    subprocess.run(["cmd", "/c", "start", "", "/b", str(WORK / NAME), "-c", "import time; exec('while True: time.sleep(0.2)')"],
+    ready = WORK / "ready"
+    ready.unlink(missing_ok=True)
+    # Started through cmd, so it isn't Lanes' own child: Lanes never pauses those.
+    (WORK / "standin.py").write_text("import os,sys,time; t=sys.argv[1]; open(t+'.new','w').write(str(os.getpid())); os.replace(t+'.new',t); time.sleep(600)")
+    subprocess.run(["cmd", "/c", "start", "", "/b", str(WORK / NAME), "-B", str(WORK / "standin.py"), str(ready)],
                    env={**os.environ, "PYTHONHOME": str(base)}, creationflags=subprocess.CREATE_NO_WINDOW)
-    end = time.time() + 10
-    while time.time() < end:
-        new = [p for p in ours() if p.pid not in seen]
-        if new:
-            return new[0]
-        time.sleep(0.2)
-    raise RuntimeError("stand-in didn't start")
+    end = time.monotonic() + 30
+    while not ready.exists():
+        if time.monotonic() > end:
+            raise RuntimeError("stand-in didn't start")
+        time.sleep(0.1)
+    children.append(psutil.Process(int(ready.read_text())))
+    return children[-1]
 
 
 def frozen(p, want=True):
     """Is the process suspended? Windows takes a moment to show it either way."""
-    end = time.time() + 3
-    while time.time() < end:
+    end = time.monotonic() + 3
+    while time.monotonic() < end:
         if (p.status() == psutil.STATUS_STOPPED) == want:
             return want
         time.sleep(0.1)
@@ -95,6 +90,8 @@ try:
     check("a process changed just now is still 'ours'", lanes._ours(a.pid, time.time() + 1) is not None)
     check("a process that started after the change is not", lanes._ours(a.pid, a.create_time() - 60) is None)
     a.suspend()
+    if not frozen(a):
+        raise RuntimeError("the stand-in was never suspended")
     lanes.resume([a.pid], a.create_time() - 60)  # "paused" recorded before this process existed: a reused number
     check("resume leaves a reused process number alone", frozen(a))
     lanes.resume([a.pid], time.time())
@@ -152,9 +149,11 @@ try:
     check("another program with that number does not", not lanes._lanes_alive(a.pid, {"t": time.time()}))
     check("a dead number does not", not lanes._lanes_alive(999999, {"t": time.time()}))
 finally:
-    for p in ours():
+    for child in children:
         try:
-            p.resume(); p.kill()
+            child.resume()
+            child.kill()
+            child.wait(5)
         except psutil.Error:
             pass
 

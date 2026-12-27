@@ -628,6 +628,8 @@ def _work(todo, folder, move, taken):
         _JOB["said"] = "Stopped. What was finished stays where it is."
     except OSError as e:
         bad.append(("", _said(e)))
+    except Exception:
+        bad.append(("", "Lanes couldn't finish that."))
     if undo:
         _UNDO[:] = undo
     n = _JOB["files"]

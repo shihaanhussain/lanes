@@ -36,7 +36,7 @@ class Settings(unittest.TestCase):
 
     def test_live_owner(self):
         px.choose("apps", self.i)
-        with patch.object(px.os, "getpid", return_value=999999), patch.object(px.psutil, "Process") as proc:
+        with patch.object(px.os, "getpid", return_value=999999), patch("psutil.Process") as proc:
             proc.return_value.create_time.return_value = store.get("proxy_undo")["born"]
             self.win.reset_mock()
             px.start()

@@ -218,6 +218,7 @@ def _torrent(data):
         _require(tree and b"files" not in info and b"length" not in info)
         rows = [([root]+p, n) for p, n in tree]
     _require(0 < len(rows) <= 10000)
+    _require(sum((n + piece - 1) // piece for _, n in rows) <= MAX // 20 + len(rows))
     seen, dirs, files = set(), set(), []
     for i, (parts, size) in enumerate(rows, 1):
         path = "/".join(parts)
@@ -275,7 +276,7 @@ class Helper:
                                          stderr=subprocess.DEVNULL, creationflags=dltools.NOWIN | 0x4000)  # below normal priority
         except OSError:
             raise Problem(BLOCKED) from None
-        self.said, self.n = queue.Queue(), 0
+        self.said, self.n = queue.Queue(maxsize=2), 0
         threading.Thread(target=self._read, daemon=True).start()
         try:
             self.call("hello", wait=20)
@@ -284,9 +285,19 @@ class Helper:
             raise Problem(STOPPED if runs(exe) else BLOCKED) from None
 
     def _read(self):
-        for line in self.proc.stdout:
-            self.said.put(line)
-        self.said.put(None)
+        while True:
+            try:
+                line = self.proc.stdout.readline(MAX + 1)
+            except (OSError, ValueError):
+                line = None
+            if not line or len(line) > MAX:
+                line = None
+            try:
+                self.said.put_nowait(line)
+            except queue.Full:
+                return
+            if not line:
+                return
 
     def call(self, do, wait=75, **args):
         self.n += 1
@@ -296,12 +307,22 @@ class Helper:
             line = self.said.get(timeout=wait)
         except (OSError, ValueError, queue.Empty):
             line = None
-        reply = json.loads(line) if line else {}
-        if reply.get("id") != self.n:
+        try:
+            reply = json.loads(line) if line else None
+        except (ValueError, RecursionError):
+            raise Lost(STOPPED) from None
+        if (not isinstance(reply, dict) or type(reply.get("id")) != int or reply["id"] != self.n
+                or type(reply.get("ok")) != bool):
             raise Lost(STOPPED)
         if not reply["ok"]:
+            if not isinstance(reply.get("why"), str):
+                raise Lost(STOPPED)
             raise Problem({"exists": EXISTS, "full": FULL, "disk": FOLDER}.get(reply["why"], BAD))
-        return reply["value"]
+        value = reply.get("value")
+        if ("value" not in reply or do == "state" and not isinstance(value, dict)
+                or do == "hello" and not isinstance(value, str)):
+            raise Lost(STOPPED)
+        return value
 
     def close(self):
         try:
@@ -357,9 +378,21 @@ def _load():
     global _jobs
     if _jobs is None:
         try:
-            _jobs = json.loads(_queue.read_text(encoding="utf8")) if _queue.exists() else {}
-        except ValueError:  # damaged: keep it, start again
-            os.replace(_queue, _queue.with_name(f"torrents-damaged-{int(time.time())}.json"))
+            saved = json.loads(_queue.read_text(encoding="utf8")) if _queue.exists() else {}
+            if not isinstance(saved, dict):
+                raise ValueError
+            for key, j in saved.items():
+                if (not re.fullmatch("[0-9a-f]{24}",key) or not isinstance(j,dict) or j.get("id") != key
+                        or not isinstance(j.get("files"),builtins.list) or not isinstance(j.get("published"),dict)
+                        or not isinstance(j.get("hashes"),dict) or not j["hashes"]
+                        or not isinstance(j.get("selected"),builtins.list)
+                        or not all(type(i) is int and 1 <= i <= len(j["files"]) for i in j["selected"])
+                        or not all(isinstance(j.get(k),str) for k in ("state","folder","magnet","name","error"))
+                        or not all(type(j.get(k)) in (float,int) for k in ("size","completed","uploaded","shared","at"))):
+                    raise ValueError
+            _jobs = saved
+        except (ValueError, RecursionError):  # damaged: keep it, start again
+            os.replace(_queue, _queue.with_name(f"torrents-damaged-{time.time_ns()}.json"))
             _jobs = {}
         for j in _jobs.values():
             if j["state"] in ("running", "metadata", "sharing"):
@@ -639,7 +672,10 @@ def _checked(j):
 def _submit(j, v):
     work = _work(j)
     work.mkdir(exist_ok=True)
-    both = dict(key=j["id"], folder=str(work / "data"), progress=str(work / "progress"), peers=v["connections"])
+    for name in ("source.torrent", "progress", "progress.tmp"):
+        path = _safe(work, name)
+        _require(not path.exists() or path.is_file() and path.stat().st_nlink == 1)
+    both = dict(key=j["id"], folder=str(_safe(work, "data")), progress=str(work / "progress"), peers=v["connections"])
     if not j["files"]:
         _helper.call("add", magnet=j["magnet"], **both)
         j["state"] = "metadata"
@@ -666,7 +702,7 @@ def _place(j):
     _helper.call("place", key=j["id"], to={f["path"]: str(_safe(Path(j["folder"]), f["path"])) for f in _selected(j)})
     for f in _selected(j):
         p = _safe(Path(j["folder"]), f["path"])
-        _require(p.is_file() and p.stat().st_size == f["size"])
+        _require(p.is_file() and p.stat().st_nlink == 1 and p.stat().st_size == f["size"])
         try:
             Path(str(p)+":Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n", encoding="ascii")  # Windows warns as for any download
         except OSError:
@@ -675,6 +711,15 @@ def _place(j):
 
 
 def _poll(j, now, v):
+    if (not isinstance(now,dict) or not isinstance(now.get("error"),str)
+            or any(type(now.get(k)) is not bool for k in ("full","finished","checking"))
+            or type(now.get("info",False)) is not bool
+            or any(type(now.get(k)) is not int or not 0 <= now[k] < 2**63
+                   for k in ("size","given","down","up","people","done"))
+            or not isinstance(now.get("cells"),str) or not re.fullmatch("[012]{0,216}",now["cells"])):
+        raise Lost(STOPPED)
+    if now["done"] < now["size"]:
+        now["finished"] = False
     live = _live[j["id"]]
     t = time.monotonic()
     if j["state"] == "metadata":
@@ -769,10 +814,12 @@ def _round():
                 j.update(state="failed", error=stuck)
     if _live:
         said = _helper.call("state")
+        if not isinstance(said, dict) or said.keys() != _live.keys():
+            raise Lost(STOPPED)
         for key in tuple(_live):
             j = _jobs[key]
             try:
-                _poll(j, said.get(key, {"error": "gone", "full": False, "given": 0}), v)
+                _poll(j, said[key], v)
             except Lost:
                 raise
             except (Problem, OSError) as e:

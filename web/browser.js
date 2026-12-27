@@ -1,7 +1,9 @@
 /* Settings, Browser button: the right-click "Download with Lanes" and how to add it. Uses app.js' helpers. */
 const BL_STEPS = { Chrome: "chrome://extensions", Edge: "edge://extensions", Brave: "brave://extensions" };
+let blRev = 0;
 async function loadBrowser() {
-  const s = await call("browser_state");
+  const mine = ++blRev, s = await call("browser_state");
+  if (mine !== blRev) return;
   $("#bl-on").checked = s.wanted;
   const row = n => `<tr><td><b>${n}</b></td><td>${s.seen[n] ? `Working. Last used ${ago(s.seen[n])}.` : "Not heard from yet."}</td></tr>`;
   $("#bl-body").innerHTML = (s.error ? `<div class="small bad">${esc(s.error)}</div>` : "") + (!s.on ? "" : `
@@ -20,6 +22,7 @@ async function loadBrowser() {
 }
 $("#bl-on").onchange = async e => {
   e.target.disabled = true;
-  try { const why = await call("browser_set", e.target.checked); if (why) toast(why, 6000); } finally { e.target.disabled = false; }
-  loadBrowser();
+  try { const why = await call("browser_set", e.target.checked); if (why) toast(why, 6000); }
+  catch { /* call already showed the error */ }
+  finally { e.target.disabled = false; loadBrowser(); }
 };

@@ -134,8 +134,7 @@ def switch(old,new):
                     with suppress(Exception):
                         actual=panel.inspect(mouse)
                         if actual and actual["device"]==current["device"]:
-                            panel.select_profile(mouse,actual,current["mode"],current["slot"])
-                            store.delete("slot_restore")
+                            restore(mouse,actual,dict(before=current,after=target))
                     raise
             except Exception as e:
                 store.put("slot_notice","Check the mouse profile. "+str(e))

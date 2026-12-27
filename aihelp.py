@@ -551,7 +551,9 @@ class Control(cli.Serve):
             saved = store.get("dl_folder")
             if saved and not _folder_ok(saved):
                 return None
-            if fetch.check_url(value) == value and not reddit.ours(value) and _folder_ok(folder := fetch.folder()):
+            with fetch.checking():  # through a proxy, the proxy looks the name up
+                public = fetch.proxied() or fetch.outside(urlsplit(value).hostname)
+            if public and fetch.check_url(value) == value and not reddit.ours(value) and _folder_ok(folder := fetch.folder()):
                 return ("download a file", "Download it", (("Link", value), ("From", urlsplit(value).hostname), ("Into", folder))), folder
             return None
         matches = [j for j in fetch.ai_jobs() if j["id"] == value]

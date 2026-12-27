@@ -84,7 +84,8 @@ def snapshot():
                 report=store.get("last_power_result",""),alert=store.get("charge_alert",0),auto=store.get("unplug_saver",False))
 
 def refresh(plan):
-    return tweaks.power_get()[0]!=plan or tweaks.power_set(plan)
+    current=tweaks.power_get()[0]
+    return bool(current) and (current!=plan or tweaks.power_set(plan))
 
 def restore(record):
     with _lock:
@@ -95,7 +96,7 @@ def restore(record):
             return False
         ok=True
         changed=record.get("refresh",False)
-        for key,pair in record.get("changes",{}).items():
+        for key,pair in list(record.get("changes",{}).items()):
             if key not in _KEYS or not isinstance(pair,list) or len(pair)!=2:
                 ok=False
                 continue
@@ -106,7 +107,11 @@ def restore(record):
                     ok=False
                 elif current==target:
                     changed=True
-                    ok=write(plan,key,old) and ok
+                    if not write(plan,key,old):
+                        ok=False
+                        continue
+                if current is not None:
+                    del record["changes"][key]
             except (OSError,ValueError,TypeError):
                 ok=False
         if changed:

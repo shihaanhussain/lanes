@@ -33,6 +33,13 @@ class Tests(unittest.TestCase):
             api.run_lanes_macro("pause")
             play.assert_called_with("pause","sample")
 
+    def test_macro_quick(self):
+        import mouse_prog
+        api=controls.Controls(); api._window=Mock()
+        mouse_prog.macros("quick",[dict(kind="action",action="quick")])
+        api.run_lanes_macro("quick")
+        api._window.evaluate_js.assert_called_once_with("window.openQuick()")
+
     def test_polling(self):
         mouse=Mouse()
         with patch.object(polling.hid,"_mouse",return_value=mouse):

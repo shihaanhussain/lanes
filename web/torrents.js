@@ -1,6 +1,6 @@
 /* Torrents: groups and limits on the left, the list in the middle, one torrent on the right. Nothing starts before its files
    are chosen, and nothing at all before the first page about it has been read. */
-const TR = { s: null, place: "all", sel: "", files: {}, pick: null, after: "", busy: "" };
+const TR = { s: null, place: "all", sel: "", files: {}, pick: null, after: "", busy: "", pickSeq: 0, adding: false };
 const TR_IN = ["waiting", "metadata", "choose", "running", "paused", "failed"], TR_SPEED = [0, .5, 1, 2, 5, 10, 25, 50], TR_GIVE = { 0: "Nothing extra", .5: "Half", 1: "1 to 1", 2: "2 to 1" };
 const trGroups = { all: ["Everything", () => true], in: ["Getting", t => TR_IN.includes(t.state)], out: ["Sharing", t => t.state === "sharing"], done: ["Finished", t => t.state === "done"] };
 const trRows = () => TR.s.items.filter(trGroups[TR.place][1]), trNow = () => TR.s?.items.find(t => t.id === TR.sel);
@@ -34,27 +34,32 @@ const trKind = t => /\.(mkv|mp4|avi|mov|webm)$/i.test(t.name) ? "film" : /\.(iso
 function trList() {
   const rows = trRows(), had = $("#tr-list").contains(document.activeElement);
   if (!rows.some(t => t.id === TR.sel)) TR.sel = rows[0]?.id || "";
-  setVal($("#tr-list"), rows.map(t => `<button class="ap-r tr-r" data-t="${t.id}" ${t.id === TR.sel ? 'aria-current="true"' : ""}><span class="ap-ic">${icon(trKind(t))}</span><span class="n"><b>${esc(t.name)}</b><small>${esc(trSay(t))}</small>${["running", "paused"].includes(t.state) && t.size ? trStrip(t) : ""}</span></button>`).join("")
+  setVal($("#tr-list"), rows.map(t => `<button class="ap-r tr-r" data-t="${esc(t.id)}" ${t.id === TR.sel ? 'aria-current="true"' : ""}><span class="ap-ic">${icon(trKind(t))}</span><span class="n"><b>${esc(t.name)}</b><small>${esc(trSay(t))}</small>${["running", "paused"].includes(t.state) && t.size ? trStrip(t) : ""}</span></button>`).join("")
     || `<p class="ap-say">${TR.place === "all" ? "Nothing here yet. Paste a magnet link above, or choose a torrent file." : TR.place === "in" ? "Nothing is being downloaded." : TR.place === "out" ? "Nothing is being shared." : "Nothing has finished yet."}</p>`);
   if (had && !$("#tr-list").contains(document.activeElement)) $("#tr-list [aria-current]")?.focus({ preventScroll: true });
 }
 function trView() {
   const t = trNow(), v = $("#tr-view");
   if (!t) return setVal(v, "");
-  const live = ["waiting", "metadata", "running"].includes(t.state), b = (d, name, kind = "") => `<button class="btn ${kind}" data-do="${d}">${name}</button>`;
+  const live = ["waiting", "metadata", "running"].includes(t.state), b = (d, name, kind = "") => `<button class="btn ${kind}" data-do="${d}"${TR.busy === t.id + ":" + d ? " disabled" : ""}>${name}</button>`;
   const first = t.state === "choose" ? b("choose", "Choose files", "primary") : live ? b("pause", "Pause", "primary") : t.state === "paused" ? b("resume", "Resume", "primary") : t.state === "failed" ? b("resume", "Try again", "primary") : b("show", "Show in folder", "primary");
   const facts = [["Arrived", t.size && !trWhole(t) ? `${fmtB(t.completed)} of ${fmtB(t.size)}` : ""], ["Size", trWhole(t) ? fmtB(t.size) : ""], ["Speed", t.state === "running" && t.down > 1000 ? trPer(t.down) : ""], ["Left", t.state === "running" ? trLeft(t).replace(" left", "") : ""],
     ["Given back", t.size ? fmtB(t.uploaded) : ""], ["Giving", t.up > 1000 ? trPer(t.up) : ""], ["People", t.people || ""], ["Saves to", t.folder.split("\\").filter(Boolean).pop() || t.folder]].filter(f => f[1]);
   const files = (TR.files[t.id]?.files || []).filter(f => f.on), pct = t.size ? Math.floor(t.completed / t.size * 100) : 0;
+  const had = v.contains(document.activeElement) ? document.activeElement.dataset.do : "";
   setVal(v, `${t.size ? trMap(t) : `<span class="ap-ic">${icon(trKind(t))}</span>`}<h2>${esc(t.name)}</h2><p>${t.state === "running" && pct ? `${pct}% is here, in no fixed order.` : esc(trSay(t))}</p>
     <div class="ap-acts">${first}${t.state === "sharing" ? b("finish", "Stop sharing", "ghost") : ""}${b("remove", "Remove", "ghost")}</div>
     <dl>${facts.map(([k, x]) => `<dt>${k}</dt><dd ${k === "Saves to" ? `data-tip="${esc(t.folder)}"` : ""}>${esc(x)}</dd>`).join("")}</dl>
     ${files.length ? `<div class="tr-fl">${files.slice(0, 40).map(f => `<div><span data-tip="${esc(f.path)}">${esc(f.path.split("/").pop())}</span><span>${fmtB(f.size)}</span></div>`).join("")}${files.length > 40 ? `<p>And ${files.length - 40} more.</p>` : ""}</div>` : ""}`);
+  if (had && !v.contains(document.activeElement)) $$("[data-do]", v).find(b => b.dataset.do === had)?.focus({ preventScroll: true });
 }
 async function trFiles(t) {  // asked once: what was chosen doesn't change
   if (!t || TR.files[t.id] || ["metadata", "choose"].includes(t.state) || !t.size) return;
   TR.files[t.id] = { files: [] };
-  TR.files[t.id] = await call("torrents_files", t.id); trView();
+  try {
+    const r = await call("torrents_files", t.id);
+    if (r) { TR.files[t.id] = r; trView(); } else delete TR.files[t.id];
+  } catch { delete TR.files[t.id]; }
 }
 function trFirst() {
   const r = TR.s.ready, busy = r.busy;
@@ -69,7 +74,7 @@ function trChoose() {
   const p = TR.pick, on = p.files.filter(f => p.on.has(f.index)), size = on.reduce((n, f) => n + f.size, 0), short = size > p.free;
   const box = $("#tr-work .tr-files"), top = box ? $("#tr-work").scrollTop : 0;
   if (!box || box.dataset.id !== p.id) {
-    $("#tr-work").innerHTML = `<p>Choose what you want. Nothing downloads until you press Get.</p><div class="tr-files" data-id="${p.id}">${p.files.map(f => `<label class="tr-f"><input type="checkbox" data-f="${f.index}" ${p.on.has(f.index) ? "checked" : ""}><span class="ap-ic">${icon(f.risk ? "shield" : trSort(f)[0])}</span><span class="n"><b>${esc(f.path.split("/").pop())}</b><small>${f.risk ? "Can run as a program. Only choose it if you trust who made it." : esc([trSort(f)[1], ...f.path.split("/").slice(1, -1)].join(", "))}</small></span><span class="q">${fmtB(f.size)}</span></label>`).join("")}</div>
+    $("#tr-work").innerHTML = `<p>Choose what you want. Nothing downloads until you press Get.</p><div class="tr-files" data-id="${esc(p.id)}">${p.files.map(f => `<label class="tr-f"><input type="checkbox" data-f="${f.index}" ${p.on.has(f.index) ? "checked" : ""}><span class="ap-ic">${icon(f.risk ? "shield" : trSort(f)[0])}</span><span class="n"><b>${esc(f.path.split("/").pop())}</b><small>${f.risk ? "Can run as a program. Only choose it if you trust who made it." : esc([trSort(f)[1], ...f.path.split("/").slice(1, -1)].join(", "))}</small></span><span class="q">${fmtB(f.size)}</span></label>`).join("")}</div>
       <div class="tr-save"><small>Saves to</small><span class="tr-to"></span><button class="btn sm ghost" data-do="folder">Change</button><span class="spacer"></span><small class="tr-free"></small></div>
       <div class="ap-go"><button class="btn primary" data-do="get"></button><button class="btn ghost" data-do="back">Back</button><button class="btn ghost" data-do="drop">Remove</button><span class="spacer"></span><button class="btn sm ghost" data-do="all"></button></div><p class="tr-note">Other people in a torrent can see your internet address.</p>`;
   }
@@ -95,37 +100,48 @@ const loadTorrents = pagePoll("torrents", 1000, () => call("torrents_state"), s 
   return s.ready.busy || s.items.some(x => ["waiting", "metadata", "running", "sharing"].includes(x.state));
 });
 async function trPick(id) {
-  const t = TR.s.items.find(x => x.id === id), r = await call("torrents_files", id);
-  if (!r.files.length) return;
+  const mine = ++TR.pickSeq, t = TR.s.items.find(x => x.id === id), r = await call("torrents_files", id);
+  if (mine !== TR.pickSeq || tab !== "torrents" || !r?.files?.length) return;
   $("#tr-work").innerHTML = "";
   TR.pick = { id, name: t?.name || "Torrent", ...r, on: new Set(r.files.filter(f => !f.risk).map(f => f.index)) };
   trDraw(); $("#tr-work [data-do=get]")?.focus({ preventScroll: true });
 }
 async function trAdd(text) {
-  text = String(text || "").trim(); if (!text) return;
+  text = String(text || "").trim(); if (!text || TR.adding) return;
   if (TR.s && !(TR.s.ready.agreed && TR.s.ready.engine)) return toast("Read this first, then add your torrent.");
-  const r = await call("torrents_add", text);
-  if (r.error) return toast(r.error, 6000);
-  $("#tr-add").value = ""; TR.place = "all"; TR.sel = TR.after = r.id;
-  await loadTorrents();
+  TR.adding = true;
+  try {
+    const r = await call("torrents_add", text);
+    if (r.error) return toast(r.error, 6000);
+    $("#tr-add").value = ""; TR.place = "all"; TR.sel = TR.after = r.id;
+    await loadTorrents();
+  } finally { TR.adding = false; }
 }
 const trDo = {
   async start() { if (!TR.s.ready.engine) { const why = await call("torrents_get"); if (why) toast(why); } else await call("torrents_agree"); await loadTorrents(); if (TR.s.ready.engine && TR.s.ready.agreed) $("#tr-add").focus(); },
   later: () => goTab("overview"),
-  back: () => { TR.pick = null; trDraw(); },
-  drop: async () => { const id = TR.pick.id; TR.pick = null; await call("torrents_remove", id, false); loadTorrents(); },
+  back: () => { ++TR.pickSeq; TR.pick = null; trDraw(); },
+  drop: async () => { ++TR.pickSeq; const id = TR.pick.id; TR.pick = null; await call("torrents_remove", id, false); loadTorrents(); },
   all: () => { const p = TR.pick; p.on = new Set(p.on.size === p.files.length ? [] : p.files.map(f => f.index)); $$("#tr-work [data-f]").forEach(e => { e.checked = p.on.has(+e.dataset.f); }); trChoose(); },
-  async folder() { const f = await call("pick_folder"); if (f) { TR.pick.folder = f; TR.pick.free = await call("torrents_room", f); trChoose(); } },
+  async folder() { const p = TR.pick, f = await call("pick_folder"); if (f && TR.pick === p) { p.folder = f; const free = await call("torrents_room", f); if (TR.pick === p) { p.free = free; trChoose(); } } },
   async get() { const p = TR.pick, why = await call("torrents_choose", p.id, [...p.on], p.folder); if (why) return toast(why, 6000); TR.pick = null; TR.sel = p.id; delete TR.files[p.id]; loadTorrents(); },
   choose: () => trPick(TR.sel),
   async remove(b) {
-    const t = trNow(), go = async all => { const why = await call("torrents_remove", t.id, all); if (why) toast(why, 6000); delete TR.files[t.id]; loadTorrents(); };
+    const t = trNow(); if (!t) return;
+    const go = async all => { const why = await call("torrents_remove", t.id, all); if (why) toast(why, 6000); delete TR.files[t.id]; loadTorrents(); };
     if (t.here) return popMenu(b, [{ label: "Take it off this list", run: () => go(false) }, { label: "Also move its files to the Recycle Bin", run: () => go(true) }]);
-    if (t.completed && !await modal({ title: `Remove ${t.name}?`, body: "What has arrived so far goes to the Recycle Bin.", ok: "Remove", danger: true })) return;
-    go(false);
+    return busy(b, async () => {
+      if (t.completed && !await modal({ title: `Remove ${t.name}?`, body: "What has arrived so far goes to the Recycle Bin.", ok: "Remove", danger: true })) return;
+      await go(false);
+    });
   },
 };
-for (const k of ["pause", "resume", "finish", "show"]) trDo[k] = async () => { const why = await call("torrents_" + k, TR.sel); if (why) toast(why, 6000); await loadTorrents(); };
+for (const k of ["pause", "resume", "finish", "show"]) trDo[k] = async () => {
+  const id = TR.sel; if (!id || TR.busy === id + ":" + k) return;
+  TR.busy = id + ":" + k; trView();
+  try { const why = await call("torrents_" + k, id); if (why) toast(why, 6000); }
+  finally { TR.busy = ""; await loadTorrents(); }
+};
 $("#v-torrents").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   const d = b.dataset, l = TR.s?.limits;
@@ -141,7 +157,7 @@ $("#v-torrents").addEventListener("click", e => {
 $("#v-torrents").addEventListener("change", e => { const f = e.target.dataset.f; if (f && TR.pick) { TR.pick.on[e.target.checked ? "add" : "delete"](+f); trChoose(); } });
 $("#tr-add").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); trAdd(e.target.value); } else if (e.key === "ArrowDown") { e.preventDefault(); $("#tr-list .ap-r")?.focus(); } });
 $("#tr-add").addEventListener("paste", () => setTimeout(() => /^magnet:\?/i.test($("#tr-add").value.trim()) && trAdd($("#tr-add").value)));
-$("#tr-file").onclick = async () => { const p = await call("torrents_pick"); if (p) trAdd(p); };
+$("#tr-file").onclick = e => busy(e.currentTarget, async () => { const p = await call("torrents_pick"); if (p) await trAdd(p); });
 $("#tr-list").addEventListener("keydown", e => {
   if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
   const all = $$(".ap-r", $("#tr-list")), i = all.indexOf(document.activeElement), to = all[i + (e.key === "ArrowDown" ? 1 : -1)];

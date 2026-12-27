@@ -196,6 +196,8 @@ def _installers(scan):
     entries = []
     for folder in (d, d / "Installers"):  # Lanes' own tidying puts them there
         try:
+            if folder != d and cleaner._junction(folder):
+                continue  # a junction inside Downloads is not Downloads
             entries += os.scandir(folder)
         except OSError:
             pass
@@ -271,6 +273,10 @@ def recycle(kind, path):
     if not os.path.lexists(p):
         _S[kind]["items"].remove(x)
         return "It isn't there any more."
+    if kind == "installers":
+        parent = os.path.dirname(p)
+        if tobin.norm(parent) != tobin.norm(str(downloads())) and cleaner._junction(parent):
+            return "It's a link to somewhere else, so Lanes left it."
     if not (is_junk(p) if kind == "projects" else is_installer(p)):
         return "It changed since the search, so Lanes left it."
     size, files, newest, why = tobin.measure(p)

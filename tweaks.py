@@ -21,7 +21,7 @@ NOWIN = 0x08000000  # CREATE_NO_WINDOW
 
 
 def _run(*cmd, timeout=20):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, creationflags=NOWIN)
+    return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, creationflags=NOWIN)
 
 
 # --- power plan ----------------------------------------------------------
@@ -341,21 +341,23 @@ def admin(cmd, wait=15, _cancel=False, **args):
         return None  # the helper reads requests only from ~/.lanes: a test's own folder would wait for nothing
     ADMIN_Q.mkdir(parents=True, exist_ok=True)
     stamp = time.time()
-    f = ADMIN_Q / f"{stamp:.6f}.json"
+    # The wall clock can jump between a change and its undo.
+    request = f"q{time.monotonic_ns():020d}-{os.urandom(6).hex()}"
+    f = ADMIN_Q / f"{request}.json"
     tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"cmd": cmd, "t": stamp, **args}))
+    tmp.write_text(json.dumps({"cmd": cmd, "t": stamp, "request": request, **args}))
     os.replace(tmp, f)  # the task never sees half a file
     _run("schtasks", "/run", "/tn", TASK)  # ignored if it's already running: it reads the queue until it's empty
-    end, kick = time.time() + wait, time.time() + 5
-    while time.time() < end:
+    end, kick = time.monotonic() + wait, time.monotonic() + 5
+    while time.monotonic() < end:
         try:
-            res = json.loads(ADMIN_STATE.read_text()).get("results", {}).get(f"{stamp:.6f}")
+            res = json.loads(ADMIN_STATE.read_text()).get("results", {}).get(request)
             if res:
                 return res
-        except (OSError, ValueError):
+        except (OSError, ValueError, AttributeError, RecursionError):
             pass
-        if time.time() > kick:  # the task may have been finishing as we queued: start it again if it stopped
-            kick = time.time() + 5
+        if time.monotonic() > kick:  # the task may have been finishing as we queued: start it again if it stopped
+            kick = time.monotonic() + 5
             if f.exists() and not _task_busy():
                 _run("schtasks", "/run", "/tn", TASK)
         time.sleep(0.25)
@@ -458,14 +460,26 @@ def _admin_queue():
                 _admin_do(req)
 
 
+def _save_admin(state):
+    for path, data in ((ADMIN_STATE,state),(ADMIN_STATE.with_suffix(".undo"),{"stopped":state.get("stopped",[])})):
+        tmp = path.with_suffix("." + os.urandom(8).hex() + ".tmp")
+        with tmp.open("x") as f:
+            json.dump(data,f)
+        os.replace(tmp,path)
+
+
 def _admin_do(req):
     """One request. A change asked for over 5 minutes ago is dropped (the mode it was for has moved on);
     putting things back always runs."""
     state = {}
-    try:
-        state = json.loads(ADMIN_STATE.read_text())
-    except (OSError, ValueError):
-        pass
+    for path in (ADMIN_STATE, ADMIN_STATE.with_suffix(".undo")):
+        try:
+            saved = json.loads(path.read_text())
+            if isinstance(saved,dict) and isinstance(saved.get("stopped",[]),list) and isinstance(saved.get("results",{}),dict):
+                state = saved
+                break
+        except (ValueError,RecursionError,FileNotFoundError):
+            pass
     cmd, res = req.get("cmd"), {"t": req.get("t"), "ok": True}
     stale = cmd not in UNDO_CMDS and time.time() - float(req.get("t") or 0) > 300
     try:
@@ -475,8 +489,13 @@ def _admin_do(req):
             if _svc_running("TrustedInstaller"):  # an update is installing right now: never interrupt that
                 res.update(ok=False, why="an update is installing")
             else:
-                stopped = [s for s in UPDATE_SERVICES if _svc_running(s) and _run("sc", "stop", s).returncode == 0]
-                state["stopped"] = sorted(set(state.get("stopped", [])) | set(stopped))
+                stopped = []
+                for s in UPDATE_SERVICES:
+                    if _svc_running(s):
+                        state["stopped"] = sorted(set(state.get("stopped", [])) | {s})
+                        _save_admin(state)
+                        if _run("sc", "stop", s).returncode == 0:
+                            stopped.append(s)
                 res["stopped"] = stopped
         elif cmd == "updates_on":
             back = [s for s in state.get("stopped", []) if s in UPDATE_SERVICES]  # the file is user-writable
@@ -546,9 +565,12 @@ def _admin_do(req):
         res.update(ok=False, why=repr(e))
     state["result"] = res
     results = state.get("results", {})
-    results[f"{float(req.get('t') or 0):.6f}"] = res
-    state["results"] = dict(sorted(results.items())[-30:])
-    ADMIN_STATE.write_text(json.dumps(state))
+    request = req.get("request")
+    if not isinstance(request, str) or not re.fullmatch("q[0-9]{20}-[a-f0-9]{12}", request):
+        request = f"{float(req.get('t') or 0):.6f}"
+    results[request] = res
+    state["results"] = dict(list(results.items())[-30:])
+    _save_admin(state)
     try:  # a short line per request (no scan tables); the log keeps its last 500 lines
         if ADMIN_LOG.exists() and ADMIN_LOG.stat().st_size > 200_000:
             ADMIN_LOG.write_text("".join(ADMIN_LOG.read_text(errors="replace").splitlines(True)[-500:]))
@@ -723,7 +745,7 @@ def apply(prof, rec=None, keep=None):
             rec["power"] = {"old": old, "old_name": old_name, "new": best,
                             "new_name": power_plans().get(best, "High performance")}
             keep()
-            if not power_set(best):
+            if not power_set(best) and power_get()[0] == old:  # keep the note unless it surely didn't change
                 rec.pop("power")
     if prof.get("power_policy"):
         import power_policy
@@ -740,7 +762,7 @@ def apply(prof, rec=None, keep=None):
         if old is not None and old != 2:
             rec["dnd"] = {"old": old}
             keep()
-            if not dnd_set(2):
+            if not dnd_set(2) and dnd_get() == old:
                 rec.pop("dnd")
     if prof.get("pause_updates"):
         rec["updates"] = {"stopped": [], "asked": admin_ready(), "why": "still starting"}
@@ -801,12 +823,14 @@ def undo(rec, pending=None):
                 ok = quick.restore_saver(change)
             elif key == "power_policy":
                 import power_policy
+                change = dict(change, changes=dict(change.get("changes", {})))
                 ok = power_policy.mode_restore(change)
             elif key == "power":
                 now = power_get()[0]
-                ok = not change.get("old") or (change.get("new") and now not in (None, change["new"])) or power_set(change["old"])
+                ok = not change.get("old") or bool(now and (now != change.get("new") or power_set(change["old"])))
             elif key == "dnd":
-                ok = change.get("old") is None or dnd_get() not in (2, None) or dnd_set(change["old"])
+                now = dnd_get()
+                ok = change.get("old") is None or bool(now is not None and (now != 2 or dnd_set(change["old"])))
             else:
                 # The helper may finish after the original request timed out.
                 if not (change.get("asked") or change.get("stopped" if key == "updates" else "apps")):

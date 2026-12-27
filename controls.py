@@ -29,7 +29,10 @@ def meter_values():
 
 
 def meter_loop(w):
-    w.events.loaded.wait(12)
+    if not w.events.loaded.wait(12):
+        if _meter is w:
+            close_meter()
+        return
     while _meter is w:
         try:
             w.evaluate_js("draw("+json.dumps(meter_values())+")")
@@ -476,9 +479,11 @@ ConvertTo-Json -InputObject $d -Compress
     def run_lanes_macro(self,name):
         import mouse_prog
         def step(act):
-            if act=="show":
+            if act in ("show","quick"):
                 w=getattr(self,"_window",None)
-                if w: w.show()
+                if w:
+                    w.show()
+                    if act=="quick": w.evaluate_js("window.openQuick()")
             elif act in ("media","next","previous"):
                 player=self.playback()
                 if not player.get("available"):
