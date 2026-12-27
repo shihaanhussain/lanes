@@ -2,6 +2,7 @@
 import io, ipaddress, json, os, queue, sys, threading, time, unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
+os.environ.setdefault("LANES_HOME",str(Path(sys.argv[2])/"home"))  # run on its own, it must not touch the real profile
 sys.path.insert(0,sys.argv[1])
 import phone as p, qr, torrents as t, store
 
