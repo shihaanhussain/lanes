@@ -1,12 +1,35 @@
 # Lanes
 
-A Windows 11 desktop & laptop control hub that tunes your PC only while you need it — gaming, coding, rendering, streaming, or local AI — and restores every setting cleanly when you stop.
+**A free Windows 11 app that sets up your PC for what you're doing, then puts every setting back when you stop.**
+
+Pick a mode for gaming, coding, rendering, streaming or local AI. Gaming mode can turn on by itself when a game starts: it pauses heavy background apps, frees memory, switches to the fastest power plan and turns on Do Not Disturb. When the game closes, your PC goes back to how it was.
+
+![Lanes' Home screen: Gaming mode off, then on](docs/lanes-home.gif)
+
+<sub>Home in version 1.68.0, with sample readings.</sub>
+
+- **15 modes, and your own.** Each one changes only what that job needs.
+- **Safe with anti-cheat.** Nothing is injected into games, Lanes adds no kernel driver of its own, and Vanguard, FACEIT, EAC and BattlEye are left alone.
+- **See if it helped.** Baseline mode measures your frame rate and changes nothing, so you can compare it with Gaming.
+- **Fans, power, mouse and sound.** Fan curves, laptop charge limits, mouse acceleration and an equalizer, on hardware that supports them.
+- **Everyday tools too.** Files, downloads, torrents, converting, screenshots, cleanup, and sending files to your phone.
+
+[Everything it does](#highlights-v1680-development-source) · [Install](#install-lanes) · [Report a problem](https://github.com/shihaanhussain/lanes/issues)
+
+## Get Lanes
+
+| | |
+|---|---|
+| **[Download the Setup file](https://github.com/shihaanhussain/lanes/releases/latest)** | Double-click to install, no Python needed. It can be older than the version shown here. |
+| **[Install with Python](#the-python-way)** | Five short steps. Gives you the newest version, and works where Windows blocks the Setup file. |
+
+The Setup file isn't signed yet, so Smart App Control blocks it on some PCs. If that happens, leave Smart App Control on and install with Python.
 
 ## Install Lanes
 
 Lanes runs on **64-bit Windows 11**. It installs for your account only and needs no administrator.
 
-Lanes isn't signed yet, so on some PCs Windows blocks the double-click installer. The Python way below works on those too, because Windows trusts the signed Python that runs Lanes. Nothing in Windows' security has to be turned off.
+The Python way works on PCs that block the Setup file, because Windows trusts the signed Python that runs Lanes. Nothing in Windows' security has to be turned off.
 
 ### Which way is mine?
 
