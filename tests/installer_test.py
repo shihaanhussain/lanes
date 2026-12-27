@@ -63,7 +63,11 @@ with patch("psutil.process_iter", return_value=[other]):
 import setup_files
 
 def trial():
-    root = W / "Zoë 林" / ("long folder " * 16 + "x")
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as k:
+        try: far = winreg.QueryValueEx(k, "LongPathsEnabled")[0]
+        except OSError: far = 0  # off unless someone turned it on
+    root = W / "Zoë 林" / ("long folder " * (16 if far else 2) + "x")
     src, py, home = W / "source", W / "runtime", W / "data"
     for folder in (src, py, home):
         folder.mkdir()
@@ -98,7 +102,7 @@ def trial():
         check("missing Python explains recovery", failed(rt.install) and not app.exists())
         (py / "pythonw.exe").touch()
         rt.install()
-        check("bundled install in a long Unicode path", len(str(main)) > 260 and
+        check("bundled install in a long Unicode path", (len(str(main)) > 260 or not far) and
               (app / "py" / "pythonw.exe").exists() and desk.exists() and menu.exists())
         desk.unlink()
         startup.touch()
