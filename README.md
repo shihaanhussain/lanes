@@ -28,7 +28,7 @@ There are 15 modes like that, for coding, rendering, streaming, meetings, batter
 
 You need **64-bit Windows 11**. Lanes installs for your account only and doesn't need an administrator.
 
-| | |
+| Install | Good to know |
 |---|---|
 | **[With Python](#the-python-way)** | Five steps to paste. Gives you the newest version, and works where Windows blocks the Setup file. |
 | **[Setup file](https://github.com/shihaanhussain/lanes/releases/latest)** | Double-click `Lanes-Setup-<version>.exe`. No Python needed, but it can be an older version. |
