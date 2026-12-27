@@ -22,6 +22,7 @@ for name in tests:
             output,code=((exc.stdout or b"")+(exc.stderr or b"")).decode("utf8","replace")+"\nTIMED OUT after 150 s",1
         if code or any(line.startswith("FAIL") for line in output.splitlines()):
             failed.append(name)
+            print("\n".join(line for line in output.splitlines() if line.startswith("FAIL")))  # the cut below can drop them
             print(output[-1800:])
         print(name,"FAILED" if name in failed else "passed",flush=True)
 if failed:

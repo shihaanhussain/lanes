@@ -286,8 +286,13 @@ def run():
         assert adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(buf, 1, 4, ctypes.byref(out), None)
         acl = ctypes.wstring_at(out)
         ctypes.windll.kernel32.LocalFree(out)
+        # Windows writes some accounts by a short name (the built-in Administrator is LA), so read the account's ID back.
+        psid, sid, who = ctypes.c_void_p(), ctypes.c_void_p(), acl.rsplit(";", 1)[-1].rstrip(")")
+        assert adv.ConvertStringSidToSidW(who, ctypes.byref(psid)) and adv.ConvertSidToStringSidW(psid, ctypes.byref(sid))
         check("protected DACL grants only this account", acl.startswith("D:P") and acl.count("(") == 1
-              and cli._sid(ctypes.windll.kernel32, adv) in acl, acl)
+              and ctypes.wstring_at(sid) == cli._sid(ctypes.windll.kernel32, adv), acl)
+        ctypes.windll.kernel32.LocalFree(psid)
+        ctypes.windll.kernel32.LocalFree(sid)
         with patch.object(cli, "IO_S", .25), cli._connect("ai") as silent:
             assert json.loads(cli._line(silent))["n"]
             time.sleep(.6)
