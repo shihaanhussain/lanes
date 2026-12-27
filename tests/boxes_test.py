@@ -130,6 +130,7 @@ run(0.5)
 check("all four are drawn", len(desk.boxes) == 4 and all(b.win.winfo_viewable() for b in desk.boxes.values()))
 check("without taking the keyboard from anyone", boxes.ctypes.windll.user32.GetForegroundWindow() == front or os.environ.get("CI"))
 check("the folder shows its files and logos", [i[0] for i in f.items] == ["inner", "A", "b.txt"] and desk.pic(".txt") is not None)
+run(3, lambda: c.time["text"] == boxes.clock()[0])  # the minute may have just changed
 check("the clock shows the time", c.time["text"] == boxes.clock()[0] and c.date["text"] != "")
 f.open(f.items[2][1]); run(0.3)
 check("a file opens the way Windows opens it", opened == [str(folder / "b.txt")])
