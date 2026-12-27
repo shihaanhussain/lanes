@@ -29,6 +29,7 @@ for name in tests:
             print(output)
         if code or any(line.startswith("FAIL") for line in output.splitlines()):
             failed.append(name)
+            print("\n".join(line for line in output.splitlines() if line.startswith("FAIL")))  # the cut below can drop them
             print(output if name=="busy_pc" else output[-1800:])
         print(name,"FAILED" if name in failed else "passed",flush=True)
 if failed:
