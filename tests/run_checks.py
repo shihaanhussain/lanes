@@ -3,7 +3,7 @@ import os, sys, tempfile, subprocess, time
 from pathlib import Path
 
 src = Path(__file__).resolve().parents[1]
-tests = ["faults","storeone","weather","shots","recorder","filer","convert","apphub", "torrents", "phone", "aihelp", "proxies", "hardening", "kinds", "papers", "office", "filekit","nextup","activity_mouse","upgrade","paths","explorer","validation","sessions","driver_tray","firmware_audio","rules","integration","desktop","power","hardware","portable","devices","local","media","modes","machine","universal","controls","quick","security","mousedpi","mousecurve","monitors","modelook","now","hardware_controls","mouse_prog","audio_dsp","gpu_vendors","native_cleanup","ai_manager","spectrum","installer","tobin","finder","fetch","ramkeep","winapps","filedl","tune","boxes","tidy","cli","appreport","pages","reddit","siteview","speed","browserlink","engine_faults","more_faults","next_faults","busy_faults", "engine_faults","busy_pages","lanes_pages","switches","transfer","light"]
+tests = ["faults","storeone","weather","shots","recorder","filer","convert","apphub", "torrents", "phone", "aihelp", "proxies", "hardening", "kinds", "papers", "office", "filekit","nextup","activity_mouse","upgrade","paths","explorer","validation","sessions","driver_tray","firmware_audio","rules","integration","desktop","power","hardware","portable","devices","local","media","modes","machine","universal","controls","quick","security","mousedpi","mousecurve","monitors","modelook","now","hardware_controls","mouse_prog","audio_dsp","gpu_vendors","native_cleanup","ai_manager","spectrum","installer","tobin","finder","fetch","ramkeep","winapps","filedl","tune","boxes","tidy","cli","appreport","pages","reddit","siteview","speed","speed_bench","speed_page","browserlink","engine_faults","more_faults","next_faults","busy_faults", "engine_faults","busy_pages","lanes_pages","switches","transfer","light"]
 # Older stand-in suites that read this PC (battery report, event log, installed apps): local runs only.
 if "--all" in sys.argv:
     tests+=["apps","battery","clean","disks","fps","hogs","panel","pc","pctab","rawaccel_built_in","recover","results","storage","taskman","taskman2","vibease","vibrance"]
@@ -15,7 +15,7 @@ for name in tests:
         path=src/"tests"/(name+"_test.py")
         args=[str(root/"scratch")] if name=="security" else [str(src),str(root/"scratch")]
         env={**os.environ,"LANES_HOME":str(root/"profile"),"LANES_DB":str(root/"profile"/"lanes.db"),"PYTHONUTF8":"1"}
-        timeout=315 if name in ("busy_pc","kinds") else 150
+        timeout=315 if name in ("busy_pc","kinds","speed") else 150
         if "LANES_CHECK_END" in env:
             timeout=min(timeout, max(0, float(env["LANES_CHECK_END"])-time.monotonic()))
             if not timeout:

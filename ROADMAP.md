@@ -251,13 +251,17 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 
 - Fixes only: a fault hunt over every page and engine, Setup and the updater, and the privacy and code signing policy.
 
-## 1.69: The same Lanes on every PC
+## 1.69: Looks and a better speed test (built 27 December 2026)
+
+- Styles, themes, colours and fonts for the whole app, a speed test after Blip, and Memory as a page.
+
+## 1.70: The same Lanes on every PC
 
 - Sync settings and modes through a folder the user already has, such as OneDrive. No Lanes account and no server.
   The search index, history and anything private stay on each PC.
 - A real cloud account needs a paid server and someone to run it, so it waits for the owner's decision.
 
-## 1.70: VPN
+## 1.71: VPN
 
 - WireGuard (open source) through its own signed Windows program, which the user chooses to install. Lanes imports a provider's or the user's own server file, then connects, disconnects and switches place.
 - Destinations need servers in those countries. Lanes has none and doesn't pretend to: they come from the user's VPN provider or own server. No bundled free servers and no public proxy lists, as whoever runs them can watch the traffic.

@@ -54,6 +54,7 @@ class FakeEl {
     hidden("style", {
       _props: {},
       setProperty(k, v) { this._props[k] = String(v); },
+      removeProperty(k) { delete this._props[k]; },
       getPropertyValue(k) { return this._props[k] || ""; },
     });
     hidden("dataset", new Proxy({}, {
@@ -727,7 +728,7 @@ async function test(id, name, fn) {
     for (const [file, html, fnCall] of [
       ["boxes.js", `<input type="checkbox" id="bx-on"><span id="bx-sub"></span><div id="bx-body"></div>`, "loadBoxes()"],
       ["winapps.js", `<div id="wa-card"><span id="wa-sub"></span><button id="wa-safe"></button><div id="wa-body"></div><div id="wa-bar"></div></div>`, "loadWinApps()"],
-      ["speed.js", `<span id="sp-num"></span><span id="sp-unit"></span><div id="sp-what"></div><button id="sp-go"></button><svg id="sp-line"><path/></svg><div id="sp-cells"></div><div id="sp-log"></div>`, "loadSpeed()"],
+      ["speed.js", readWeb("index.html").match(/<div class="view" id="v-speed">[\s\S]*?(?=<div class="view" id="v-search">)/)[0], "loadSpeed()"],
       ["tidy.js", `<div id="td-card"><div id="td-roots"></div><div id="td-plan"></div><div id="td-mode"></div><div id="td-says"></div><div id="td-rules"></div><div id="td-past"></div><div id="td-log"></div></div>`, "loadTidy()"],
     ]) {
       const d = new FakeDoc(); d.body.innerHTML = html;
@@ -735,6 +736,7 @@ async function test(id, name, fn) {
         document: d, window: null, tab: "clean", $: (s, e = d) => e.querySelector(s), $$: (s, e = d) => [...e.querySelectorAll(s)],
         esc: escFn, icon: () => "", setVal: (e, v) => { e.innerHTML = v; }, fmtB: () => "", ago: () => "", seg() {},
         pagePoll: (_v, _d, read, paint) => async () => { const v = await read(); paint(v); },
+        localStorage: { getItem: () => null, setItem() {} },
         toast() {}, modal: async () => null, busy: busyFn(d), call: async () => null,
       };
       c.window = c; vm.createContext(c); vm.runInContext(readWeb(file), c);

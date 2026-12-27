@@ -273,6 +273,7 @@ const Look = (() => {
   const set = (k, list, cls = "") => `<div class="set ${cls}">${list.map(v => `<button data-k="${k}" data-v="${v}">${v}</button>`).join("")}</div>`;
   const sw = (k, name) => `<button class="sw" role="switch" data-s="${k}">${name}<i></i></button>`;
   panel.innerHTML = `<h2>Look and feel</h2><button class="x" aria-label="Close">${icon("x")}</button>
+    <button class="lstyles" id="look-styles"><b>Styles and themes</b><span>Terminal, Pixel, Glass and more</span></button>
     <div class="ltabs" role="tablist"><button role="tab" data-t="0" aria-selected="true">Look</button><button role="tab" data-t="1" aria-selected="false">Home</button></div>
     <section><h3>Light</h3><div class="set four" id="theme">${[["auto", "Windows"], ["light", "Light"], ["dark", "Dark"], ["black", "True black"]].map(([v, n]) => `<button data-v="${v}">${n}</button>`).join("")}</div>
       <h3>Theme</h3><div class="set th">${Object.entries(THEMES).map(([n, c]) => `<button data-k="theme" data-v="${n}" style="--c:${c}"><i></i>${n}</button>`).join("")}<label id="own"><input type="color" id="own-colour" aria-label="Your own colour"><i></i>Yours</label></div>
@@ -297,6 +298,7 @@ const Look = (() => {
     if (b.dataset.t) { $$("section", panel).forEach((s, i) => { s.hidden = i !== +b.dataset.t; }); $$("[data-t]", panel).forEach(x => x.setAttribute("aria-selected", x === b)); return; }
     if ("place" in b.dataset) return askPlace();
     if (b.id === "own-photo") return photo && L.back !== "Yours" ? (L.back = "Yours", apply(), save()) : $("#photo-file").click();
+    if (b.id === "look-styles") { open(false); window.shellGo("settings"); return window.openSection("Look"); }
     if (b.id === "look-dock") { open(false); return window.toolsOpen(true, true); }
     if (b.closest("#theme")) { localStorage.setItem("lanes-theme", b.dataset.v); call("set_theme", b.dataset.v); return apply(); }
     if (b.dataset.k === "mood" && b.dataset.v === "Live weather" && !weather?.place) { await readPlace(); if (!weather?.place && !await askPlace()) return; }

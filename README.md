@@ -144,7 +144,7 @@ Still stuck? [Open an issue](https://github.com/shihaanhussain/lanes/issues) wit
 - **Snapdragon and other ARM PCs:** not tested. Hardware controls may be missing.
 - **AMD and Intel graphics:** Lanes has support for them, but it's been tried on NVIDIA PCs only.
 
-## Highlights (`v1.68.1` development source)
+## Highlights (`v1.69.0` development source)
 
 - **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.
 - **Anti-Cheat Safe by Design**: Zero game injection, zero custom kernel drivers, never modifies Vanguard, FACEIT, EAC, or BattlEye. Crash watcher restores every paused process, power setting, mouse/audio profile, and desktop GPU fan target automatically.
@@ -218,3 +218,5 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 ## License
 
 MIT — see [`LICENSE`](LICENSE). The download also holds libtorrent (BSD) for Torrents, with [its own licence](build/libtorrent-license.txt).
+
+Internet speed uses [Blip](https://picogeeks.com/tools/blip/) by Soumitri Pattnaik, copyright 2026, under the [MIT licence](web/blip-license.txt). The fonts for the styles (Inter, VT323, Chakra Petch, Source Serif 4, Archivo and Manrope) are under the [Open Font License](web/fonts).

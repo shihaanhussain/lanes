@@ -30,7 +30,7 @@ import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies,
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.68.1"
+VERSION = "1.69.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -876,6 +876,9 @@ class Api(controls.Controls):
     def dl_state(self):
         return fetch.state()
 
+    def dl_live(self):
+        return fetch.live()
+
     def dl_probe(self, url):
         return fetch.probe(url)
 
@@ -1371,8 +1374,20 @@ class Api(controls.Controls):
     def speed_state(self):
         return speed.state()
 
-    def speed_start(self):
-        return speed.start()
+    def speed_start(self, seconds=8, lag=False, private=True, limit=0):
+        return speed.start(seconds, lag, private, limit)
+
+    def speed_delete(self, stamp):
+        return speed.delete(stamp)
+
+    def speed_export(self, kind):
+        import webview
+        if kind not in ("csv", "json"):
+            return None
+        choice = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename="Internet speed." + kind,
+                                                 file_types=(f"Speed history (*.{kind})",))
+        path = choice if isinstance(choice, str) else (choice[0] if choice else None)
+        return speed.export(path, kind) if path else None
 
     def speed_stop(self):
         speed.stop()
@@ -3290,6 +3305,14 @@ def selftest():
             js("Look.open(true)")
             check("look and feel opens", js("document.querySelectorAll('#look [aria-pressed=true]').length >= 6 && document.querySelector('.app').matches('.look-on')"))
             js("Look.open(false)")
+            js("showTab('memory')")
+            check("Memory is a page", until(lambda: js("!!document.querySelector('#v-memory .hogs tbody tr') && !document.querySelector('.modal-bg:not([hidden]) .hogs')"), 20), str(js("JSON.stringify([tab, document.hidden, !!document.querySelector('#v-memory .hogs'), document.querySelectorAll('#v-memory .hogs tbody tr').length, document.querySelectorAll('.modal-bg').length])")))
+            js("""window._looks = null; runTool('Settings'); openSection('Look'); (async () => { const bad = [], pick = (k, v) => [...document.querySelectorAll('#lv-look [data-lk=' + k + ']')].find(b => b.dataset.to === v).click();
+              for (const b of [...document.querySelectorAll('#lv-look [data-lk=theme]')]) { const to = b.dataset.to, want = to === 'Lanes'; pick('theme', to); for (let n = 0; n < 40 && !!document.documentElement.dataset.style === want; n++) await new Promise(r => setTimeout(r, 50)); if (!!document.documentElement.dataset.style === want) bad.push(to); }
+              for (const f of document.fonts) await f.load().catch(() => bad.push(f.family));
+              pick('theme', 'Lanes'); for (let n = 0; n < 40 && document.documentElement.dataset.style; n++) await new Promise(r => setTimeout(r, 50)); if (document.fonts.size < 8 || document.documentElement.dataset.style || document.documentElement.hasAttribute('data-font')) bad.push('Normal'); window._looks = bad.join(', ') || 'ok'; })()""")
+            check("every look and font loads, and Normal comes back", until(lambda: js("window._looks") is not None, 60) and js("window._looks") == "ok", str(js("window._looks")))
+            js("runTool('Home')")
             js("document.getElementById('k-cpu').click()")
             check("performance history chart",js("document.getElementById('inspector').open && !!document.getElementById('history-chart')"))
             js("document.getElementById('inspector-close').click(); document.getElementById('review-mode').click()")
