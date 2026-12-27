@@ -74,7 +74,7 @@ def backup_service_key(service_name):
         raise ValueError("Invalid service name.")
     bdir = lanes.HOME / "service_backups"
     bdir.mkdir(parents=True, exist_ok=True)
-    dest = bdir / f"{service_name}-{int(time.time())}.reg"
+    dest = bdir / f"{service_name}-{os.urandom(8).hex()}.reg"
     res = system_tools.ps(r"""
 $name=$env:LANES_SVC_NAME
 $dest=$env:LANES_SVC_BAK
@@ -96,6 +96,8 @@ def remove_orphan(selected_token):
         if not row or not eligible(row):
             raise ValueError("Service changed or is no longer eligible. Scan again.")
         backup_path = backup_service_key(row["name"])
+        if scan().get(selected_token) != row:
+            raise ValueError("Service changed during backup. Scan again.")
         # Re-verify still stopped before deletion
         res = system_tools.ps(r"""
 $name=$env:LANES_SVC_NAME

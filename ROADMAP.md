@@ -247,6 +247,10 @@ Asked for by the owner on 24 December 2026: 11 tabs with about 63 boxes feel cra
 - Still to check: a real AI app connected, a real paid proxy, and Windows' own proxy setting on a second PC.
 - Later, fast web steps: number the buttons and boxes on a page and let the model pick a number, instead of sending pictures of the screen. Prompted by jev-ultrafast (MIT), now part of browser-use. It needs the user's own AI account or a local model, asks before anything that sends, buys or deletes, and never gets past a site's human check.
 
+## 1.68.1: Ready to go public (built 26 December 2026)
+
+- Fixes only: a fault hunt over every page and engine, Setup and the updater, and the privacy and code signing policy.
+
 ## 1.69: The same Lanes on every PC
 
 - Sync settings and modes through a folder the user already has, such as OneDrive. No Lanes account and no server.

@@ -187,10 +187,12 @@ def run(url, work, say, pace):
         say(pct=round(min(99.0, got / total * 100), 1) if total else None, speed=speed, eta=(total - got) / speed if total and speed else None, size=total or got)
 
     if not i["ranges"] or not total:  # the site can only send it whole, on one connection
-        _room(work, total or 0)
+        _room(work, total or 1)
         got = 0
         with _open(i["url"]) as r, open(part, "wb", buffering=0) as f:
             while b := r.read1(1 << 17):
+                if total is None:
+                    _room(work, len(b))
                 f.write(b)
                 got += len(b)
                 pace.take(len(b))

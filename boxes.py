@@ -8,6 +8,7 @@ A folder box shows an ordinary folder. Nothing here moves, renames or deletes a 
 import ctypes, json, os, queue, subprocess, sys, threading, time, uuid
 from ctypes import wintypes as w
 
+import worker
 from lanelook import DARK, LIGHT, fonts, light, mark
 
 KINDS = {"folder": "Folder", "note": "Note", "todo": "To-do", "clock": "Clock"}
@@ -120,68 +121,121 @@ def _spawn(first):
     cmd = [sys.executable, "--boxes"] if getattr(sys, "frozen", False) else [sys.executable, "-B", os.path.abspath(__file__), "--boxes"]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8",
                          creationflags=0x08000000 | 0x4000)  # no console, below normal priority
-    p.stdin.write(json.dumps(first) + "\n")
-    p.stdin.flush()
-    return p
+    return worker.send_first(p, first)
 
 
 def _listen(p):
     for line in p.stdout:
         try:
-            heard(json.loads(line))
+            m = json.loads(line)
+            if m.get("ready") is True:
+                p.ready.set()
+            else:
+                heard(m)
         except (ValueError, AttributeError, TypeError):
             pass
 
 
+_SENDING = _AGAIN = False
+_GENERATION = 0
+
+
 def push():
-    """Make what is on the desktop match what is saved."""
+    """One sender at a time. A slow pipe must not block edits or Stop."""
+    global _SENDING, _AGAIN
+    with _LOCK:
+        if _SENDING:
+            _AGAIN = True
+            return
+        _SENDING = True
+    try:
+        while True:
+            with _LOCK:
+                _AGAIN = False
+                generation = _GENERATION
+            _push(generation)
+            with _LOCK:
+                if not _AGAIN:
+                    _SENDING = False
+                    return
+    except BaseException:
+        with _LOCK:
+            _SENDING = False
+        raise
+
+
+def _push(generation):
     with _LOCK:
         d, p = _read(), _PROC[0]
         want = d["on"] and d["list"] and not _GAMING[0]
         if p and p.poll() is not None:
             p = _PROC[0] = None
-        if want and p:
-            try:
-                p.stdin.write(json.dumps({"boxes": d["list"]}) + "\n")
-                p.stdin.flush()
-                return
-            except OSError:
-                p = _PROC[0] = None
-        if want:
-            now = time.monotonic()
-            _TRIES[:] = [t for t in _TRIES if now - t < 300]
-            if len(_TRIES) >= 3:  # it keeps ending by itself: say so instead of starting it for ever
-                ERROR[0] = "The boxes keep closing on this PC. Turn them off and on to try again."
-                return
-            _TRIES.append(now)
-            try:
-                p = _PROC[0] = _spawn({"boxes": d["list"]})
-            except OSError as e:
-                ERROR[0] = f"Windows didn't let the boxes start ({e})."
-                return
+        if not want:
+            _PROC[0] = None
+    if not want:
+        if p:
+            _close(p)
+        return
+    if p:
+        try:
+            p.stdin.write(json.dumps({"boxes": d["list"]}) + "\n")
+            p.stdin.flush()
+            return
+        except (OSError, ValueError):
+            worker.end(p)
+            with _LOCK:
+                if _PROC[0] is p:
+                    _PROC[0] = None
+    with _LOCK:
+        if generation != _GENERATION:
+            return
+        now = time.monotonic()
+        _TRIES[:] = [t for t in _TRIES if now - t < 300]
+        if len(_TRIES) >= 3:
+            ERROR[0] = "The boxes keep closing on this PC. Turn them off and on to try again."
+            return
+        _TRIES.append(now)
+    try:
+        p = _spawn({"boxes": d["list"]})
+    except OSError as e:
+        ERROR[0] = f"Windows didn't let the boxes start ({e})."
+        return
+    p.ready = threading.Event()
+    with _LOCK:
+        if generation == _GENERATION:
+            _PROC[0] = p
             p.reader = threading.Thread(target=_listen, args=(p,), daemon=True)
             p.reader.start()
             return
-    if p:
-        stop()
+    worker.end(p)  # Stop arrived during launch
 
 
-def stop():
-    """Close the boxes. They hand over anything just typed first."""
-    with _LOCK:
-        p, _PROC[0] = _PROC[0], None
-    if not p:
-        return
+def _close(p):
     try:
-        p.stdin.write('{"quit": true}\n')
-        p.stdin.close()
+        p.stdin.close()  # EOF asks the desktop to flush edits and quit
     except (OSError, ValueError):
         pass
     try:
         p.wait(4)
     except subprocess.TimeoutExpired:
-        p.kill()
+        worker.end(p)
     p.reader.join(2)
+
+
+def stop():
+    """Close the boxes. They hand over anything just typed first."""
+    global _GENERATION, _AGAIN
+    with _LOCK:
+        _GENERATION += 1
+        _AGAIN = False
+        p, _PROC[0] = _PROC[0], None
+        sending = _SENDING
+    if p:
+        if sending:
+            worker.end(p)  # closing a pipe another thread is writing can block
+            p.reader.join(2)
+        else:
+            _close(p)
 
 
 def tick(gaming):
@@ -200,11 +254,16 @@ def trial():
     """Can this copy of Lanes draw boxes at all? Nothing is shown."""
     p = _spawn({"trial": True})
     try:
-        out, _ = p.communicate(timeout=20)
+        p.wait(60)  # one short line; a very busy PC is slow to start it
     except subprocess.TimeoutExpired:
-        p.kill()
+        worker.end(p)
+    try:
+        return json.loads(p.stdout.readline()).get("ready") is True
+    except (ValueError, AttributeError, OSError):
         return False
-    return '"ready"' in out
+    finally:
+        p.stdin.close()
+        p.stdout.close()
 
 
 # ---------- where a box goes: plain sums, no windows ----------
@@ -314,10 +373,28 @@ def hidden_root(tk):
     return root
 
 
+_HELPER = [False]  # True in the process that draws; tests run the boxes in their own
+
+
 def worker_main():
+    _HELPER[0] = True
     for s in (sys.stdin, sys.stdout):
         s.reconfigure(encoding="utf-8")
     first = json.loads(sys.stdin.readline())
+    inbox, started = queue.Queue(), [None]
+
+    def hear():
+        try:
+            for line in sys.stdin:
+                try:
+                    inbox.put(("lanes", json.loads(line)))
+                except ValueError:
+                    pass
+        finally:
+            inbox.put(("lanes", {"quit": True}))  # Lanes ended
+            if started[0] is None:
+                os._exit(0)  # still starting: leave at once
+    threading.Thread(target=hear, daemon=True).start()
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except (AttributeError, OSError):
@@ -329,7 +406,9 @@ def worker_main():
         print(json.dumps({"ready": True}), flush=True)
         root.destroy()
         return
-    Desk(root, tk).run(first)
+    desk = Desk(root, tk)
+    started[0] = desk
+    desk.run(first, inbox)
 
 
 class Desk:
@@ -340,17 +419,21 @@ class Desk:
         self.probe = root  # never seen: tells whether "Show desktop" has put the desktop over everything
         root.report_callback_exception = lambda *a: None  # one bad click never closes the boxes
 
-    def run(self, first):
-        def hear():
-            for line in sys.stdin:
-                try:
-                    self.inbox.put(("lanes", json.loads(line)))
-                except ValueError:
-                    pass
-            self.inbox.put(("lanes", {"quit": True}))  # Lanes ended
+    def run(self, first, inbox=None):
+        if inbox is not None:
+            self.inbox = inbox
+        else:
+            def hear():
+                for line in sys.stdin:
+                    try:
+                        self.inbox.put(("lanes", json.loads(line)))
+                    except ValueError:
+                        pass
+                self.inbox.put(("lanes", {"quit": True}))  # Lanes ended
+            threading.Thread(target=hear, daemon=True).start()
         self.sync(first["boxes"])
-        threading.Thread(target=hear, daemon=True).start()
         self.root.after(100, self.tick)
+        self.root.after_idle(lambda: self.say(ready=True))
         self.root.mainloop()
 
     def say(self, **m):
@@ -406,6 +489,12 @@ class Desk:
                     if m.get("quit"):
                         for b in self.boxes.values():
                             b.flush()
+                        if _HELPER[0]:  # the notes are handed over, and closing tkinter can hang
+                            try:
+                                sys.stdout.flush()
+                            except (OSError, ValueError):
+                                pass
+                            os._exit(0)
                         self.root.destroy()
                         return
                     self.sync(m.get("boxes") or [])

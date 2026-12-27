@@ -8,12 +8,10 @@ Windows' own proxy setting is noted before it is changed, and put back when the 
 crash watcher, at the next sign-in after a power cut, or at the next start, whichever comes first. If another program has
 changed it since, it is left alone. Torrents go straight from their engine to a SOCKS5 proxy, without the relay.
 """
-import asyncio, base64, contextlib, ctypes, ipaddress, os, re, sqlite3, ssl, sys, threading, time
+import base64, contextlib, ctypes, ipaddress, os, re, sqlite3, sys, threading, time
 from ctypes import wintypes
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
-
-import psutil
 
 import store
 
@@ -137,6 +135,7 @@ def save(name, kind, address, user="", word="", i=""):
         with _reroute(i and i == _use()["torrents"] and {**old, "name": name} != row):
             store.put("proxies", [row if p["id"] == i else p for p in _all()] if old else [*_all(), row])
         _said.pop(row["id"], None)
+        _trouble.pop(row["id"], None)
         _cut(row["id"])
     _changed()
     return {"id": row["id"]}
@@ -150,6 +149,7 @@ def remove(i):
             return why
         store.put("proxies", [p for p in _all() if p["id"] != i])
         _said.pop(i, None)
+        _trouble.pop(i, None)
         _cut(i)
     _changed()
     return ""
@@ -209,6 +209,7 @@ def _commit(use, windows, switching):
         _cut("downloads")
     if not any(use[u] for u in ("apps", "downloads")):
         _trouble.clear()
+        _relay.stop()
     return ""
 
 
@@ -223,6 +224,7 @@ _said = {}  # what each proxy's last test said
 _trouble = {}  # what is stuck, by proxy: (why, when)
 
 
+@store.one()
 def state():
     use = _use()
     now = time.monotonic()
@@ -328,12 +330,13 @@ def _owns(note, now):
 def _ours():
     note = store.get("proxy_undo")
     try:
-        return bool(_relay.port and _owns(note, WIN.read()) and note["ours"] == f"127.0.0.1:{_relay.port}")
+        return bool(_relay.port and _relay.thread and _relay.thread.is_alive() and _owns(note, WIN.read()) and note["ours"] == f"127.0.0.1:{_relay.port}")
     except OSError:
         return False
 
 
 def _alive(note):
+    import psutil
     try:
         return psutil.Process(note["pid"]).create_time() == note["born"]
     except psutil.NoSuchProcess:
@@ -365,6 +368,7 @@ def _write(setting):
 
 def _apply():
     """Called under _guard. Save a durable way back before pointing Windows at the relay."""
+    import psutil
     _relay.start()
     ours, now, note = f"127.0.0.1:{_relay.port}", WIN.read(), store.get("proxy_undo")
     was = note["was"] if _owns(note, now) else now
@@ -465,6 +469,7 @@ def for_torrents():
 # ---------- the way through a proxy ----------
 async def _dial(p, host, port):
     """A connection to host:port through this proxy. The proxy looks the name up, so it isn't asked for here."""
+    import asyncio
     word = _secret(p)
     try:
         r, w = await asyncio.wait_for(asyncio.open_connection(p["host"], p["port"]), 10)
@@ -599,6 +604,7 @@ class Relay:
         self.port = 0
         self.key = os.urandom(16).hex()  # only Lanes' own downloads know it, so nothing else can choose a proxy by name
         self.loop = self.thread = None
+        self.cancelled = threading.Event()
         self.open = {}  # task: (what asked, proxy id)
 
     def start(self):
@@ -606,11 +612,14 @@ class Relay:
             self._start()
 
     def _start(self):
+        import asyncio
         if self.thread and self.thread.is_alive():
             if not self.port:
                 raise OSError("The relay isn't ready.")
             return
         up, fail = threading.Event(), []
+        self.cancelled.clear()
+        self.loop = None
 
         async def main():
             try:
@@ -622,7 +631,9 @@ class Relay:
                 return
             finally:
                 up.set()
-            await self.end.wait()
+            if not self.cancelled.is_set():
+                await self.end.wait()
+            self.port = 0
             server.close()
             for t in list(self.open):
                 t.cancel()
@@ -631,6 +642,7 @@ class Relay:
         self.thread = threading.Thread(target=lambda: asyncio.run(main()), daemon=True, name="proxies")
         self.thread.start()
         if not up.wait(10) or fail:
+            self._stop()
             raise fail[0] if fail else OSError("the relay didn't start")
 
     def stop(self):
@@ -639,7 +651,10 @@ class Relay:
 
     def _stop(self):
         if self.thread and self.thread.is_alive():
-            self.loop.call_soon_threadsafe(self.end.set)
+            self.cancelled.set()
+            if self.loop:
+                with contextlib.suppress(RuntimeError):
+                    self.loop.call_soon_threadsafe(self.end.set)
             self.thread.join(5)
             if self.thread.is_alive():
                 self.port = 0
@@ -648,10 +663,11 @@ class Relay:
 
     def cut(self, who):
         """End what is open for "apps" or through one proxy, so nothing carries on along the old road."""
-        if self.thread and self.thread.is_alive():
+        if self.port and self.thread and self.thread.is_alive():
             self.loop.call_soon_threadsafe(lambda: [t.cancel() for t, x in list(self.open.items()) if who in x])
 
     async def _client(self, r, w):
+        import asyncio
         me, up = asyncio.current_task(), None
         if len(self.open) >= OPEN_MOST:
             w.close()
@@ -738,6 +754,7 @@ class Relay:
         return "downloads", ""
 
     async def _both(self, r, w, ur, up, plain=None):
+        import asyncio
         async def back():
             if not plain:
                 return await _pump(ur, w, touch)
@@ -790,6 +807,7 @@ def _cut(who):
 
 # ---------- the test ----------
 async def _look(p):
+    import asyncio, ssl
     host, port, path = WHERE
     r, w = await _dial(p, host, port)
     try:
@@ -815,16 +833,21 @@ async def _look(p):
 
 def test(i):
     """How long a site takes to answer through this proxy, and which address it sees."""
+    import asyncio
     p = _find(i)
     if not p:
         return {"ok": False, "why": "That proxy isn't here any more."}
     try:
         out = asyncio.run(_look(p))
-        _trouble.pop(i, None)
     except Problem as e:
         out = {"ok": False, "why": str(e)}
-    _said[i] = {**out, "at": time.time()}
-    return _said[i]
+    with _LOCK:
+        if _find(i) != p:
+            return {"ok": False, "why": "That proxy changed. Try again."}
+        if out["ok"]:
+            _trouble.pop(i, None)
+        _said[i] = {**out, "at": time.time()}
+        return _said[i]
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["--proxy-undo"]:  # the line at sign-in

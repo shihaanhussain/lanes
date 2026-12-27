@@ -38,7 +38,9 @@ def keep(key, seconds=5):
     if isinstance(a, lt.save_resume_data_alert):
         path = Path(saved[key])
         tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(lt.write_resume_data_buf(a.params))
+        tmp.unlink(missing_ok=True)
+        with tmp.open("xb") as f:
+            f.write(lt.write_resume_data_buf(a.params))
         tmp.replace(path)
 
 
@@ -111,7 +113,11 @@ def add(key, folder, progress, magnet="", source="", files=None, placed=None, pe
         fs, size, pieces = t.files(), t.piece_length(), set()
         for i in chosen:
             if fs.file_size(i):
-                pieces.update(range(fs.file_offset(i) // size, (fs.file_offset(i) + fs.file_size(i) - 1) // size + 1))
+                first = fs.file_offset(i) // size
+                last = (fs.file_offset(i) + fs.file_size(i) - 1) // size
+                if last - first > 430000 or len(pieces) + last - first > 450000:
+                    raise ValueError("piece count")
+                pieces.update(range(first, last + 1))
         want[key] = sorted(pieces)
     if proxied:
         p.flags |= F.override_web_seeds
@@ -124,8 +130,16 @@ def add(key, folder, progress, magnet="", source="", files=None, placed=None, pe
 
 def names(t):
     fs = t.files()
-    return {fs.file_path(i).replace("\\", "/"): (i, fs.file_size(i)) for i in range(fs.num_files())
-            if not fs.file_flags(i) & lt.file_storage.flag_pad_file}
+    index, seen = {}, set()
+    for i in range(fs.num_files()):
+        if fs.file_flags(i) & lt.file_storage.flag_pad_file:
+            continue
+        path = fs.file_path(i).replace("\\", "/")
+        if path.casefold() in seen or ":" in path or any(p in ("", ".", "..") for p in path.split("/")):
+            raise ValueError("file list")
+        seen.add(path.casefold())
+        index[path] = i, fs.file_size(i)
+    return index
 
 
 def place(key, to):

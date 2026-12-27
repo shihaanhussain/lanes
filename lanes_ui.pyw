@@ -822,6 +822,7 @@ class App:
             lanes.STOP.set()
             self.thread.join(timeout=5)
         else:
+            lanes.STOP.clear()
             self.thread = threading.Thread(target=self.run_daemon, daemon=True)
             self.thread.start()
 
@@ -1106,7 +1107,7 @@ class App:
         if where != "running":
             messagebox.showinfo("Lanes", "That job hasn't started yet.")
             return
-        pids = [p.pid for p in lanes.tree(job["pid"])]
+        pids = [p.pid for p in lanes.job_tree(job)]
         if pause:
             lanes.pause(pids); self.manual.add(job["id"])
         else:
@@ -1119,7 +1120,7 @@ class App:
         if where == "queued":
             lanes.cancel(job["id"])
         elif messagebox.askyesno("Lanes", f"End {job['kind']} (pid {job['pid']})? Unsaved work in it will be lost."):
-            procs = lanes.tree(job["pid"])
+            procs = lanes.job_tree(job)
             lanes.resume([p.pid for p in procs])  # a frozen process can't exit cleanly
             lanes.apply(procs, lambda p: p.kill())
             self.manual.discard(job["id"])

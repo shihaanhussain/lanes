@@ -22,13 +22,24 @@ DONE = {"install": "Lanes is installed", "update": "Lanes is updated", "repair":
         "uninstall": "Lanes is removed"}
 
 
+def failure(exc):
+    if getattr(exc, "winerror", None) == 4551:
+        return "Windows blocked Lanes. Keep Smart App Control on and ask the publisher for a trusted version."
+    if exc.errno == 28:
+        return "The disk is full. Free some space and try again."
+    if isinstance(exc, PermissionError):
+        return "Windows denied access. Quit Lanes, close its folder, check write access and try again."
+    return str(exc)
+
+
 class Setup:
     def __init__(self, root, only=None):
         import tkinter as tk
         self.tk, self.root, self.events, self.busy = tk, root, queue.SimpleQueue(), False
         self.c, self.f = look.LIGHT if look.light() else look.DARK, look.fonts(root)
         self.px = lambda v: round(root.winfo_fpixels("1i") / 96 * v)
-        self.new, self.found = rt.read_version(rt.app_source() / "lanes_app.pyw"), rt.installed()
+        self.found = rt.installed()
+        self.new = "unknown" if only == "uninstall" else rt.read_version(rt.app_source() / "lanes_app.pyw")
         root.title("Lanes Setup")
         root.configure(bg=self.c["bg"])
         root.resizable(False, False)
@@ -41,7 +52,8 @@ class Setup:
         self.pane = tk.Frame(root, bg=self.c["bg"], padx=self.px(30), pady=self.px(18))
         self.pane.pack(fill="both", expand=True)
         self.buttons = {}
-        if only == "uninstall" and self.found:
+        self.only = only
+        if only == "uninstall":
             self.confirm_uninstall()
         else:
             self.menu()
@@ -157,9 +169,10 @@ class Setup:
         def job():
             try:
                 self.events.put((True, rt.uninstall(wipe) if name == "uninstall" else rt.install(name)))
-            except PermissionError:
-                self.events.put((False, "Windows is still using Lanes' files. Quit Lanes, close its folder if it is "
-                                        "open, and try again. Nothing was changed."))
+            except subprocess.TimeoutExpired:
+                self.events.put((False, "Lanes took too long to start. Close other setup windows and retry."))
+            except OSError as exc:
+                self.events.put((False, failure(exc)))
             except Exception as exc:  # shown to the user, who can try again
                 self.events.put((False, str(exc) or type(exc).__name__))
         threading.Thread(target=job, daemon=True).start()
@@ -192,12 +205,18 @@ class Setup:
         self.button("close", "Close", self.close, row)
 
     def again(self):
+        if self.only == "uninstall":
+            return self.confirm_uninstall()
         self.found = rt.installed()
         self.menu()
 
     def launch(self, result):
-        subprocess.Popen([result["pythonw"], "-B", str(rt.APP_DIR / "lanes_app.pyw")], cwd=rt.APP_DIR)
-        self.close()
+        try:
+            subprocess.Popen([result["pythonw"], "-B", str(rt.APP_DIR / "lanes_app.pyw")], cwd=rt.APP_DIR)
+        except OSError as exc:
+            self.body.configure(text=failure(exc))
+        else:
+            self.close()
 
     def close(self):
         if not self.busy:  # never half-way through replacing files

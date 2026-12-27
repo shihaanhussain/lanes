@@ -1,7 +1,7 @@
 "use strict";
 const Dashboard=(()=>{
   const pins=new Set();
-  let metric=null,revision=0;
+  let metric=null,revision=0,opener=null;
   function remember(key,value){
     try{localStorage.setItem("lanes-ui-"+key,JSON.stringify(value));}
     catch{toast("This preference will last until Lanes closes.");}
@@ -37,6 +37,7 @@ const Dashboard=(()=>{
     }
   }
   function show(title){
+    if(!$("#inspector").open)opener=document.activeElement;
     $("#inspector-title").textContent=title;
     $("#inspector-body").replaceChildren();
     if(!$("#inspector").open)$("#inspector").showModal();
@@ -93,7 +94,7 @@ const Dashboard=(()=>{
     };
     $("#review-mode").onclick=review;
     $("#inspector-close").onclick=()=>$("#inspector").close();
-    $("#inspector").onclose=()=>{if(!$("#inspector").open){metric=null;revision++;}};
+    $("#inspector").onclose=()=>{if(!$("#inspector").open){metric=null;revision++;const back=opener;opener=null;back?.focus?.({preventScroll:true});}};
     for(const key of ["cpu","gpu","ram","fps"]){
       const card=$("#k-"+key),title=$(".top span",card).textContent+" history";
       card.setAttribute("role","button");card.setAttribute("aria-haspopup","dialog");

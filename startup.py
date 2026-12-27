@@ -75,9 +75,9 @@ def set_enabled(id_, on, elevated=False):
     ft = int((time.time() + 11644473600) * 10_000_000)  # when it was switched off, as Windows records it
     data = struct.pack("<I", 2) + bytes(8) if on else struct.pack("<IQ", 3, ft)
     try:
-        with winreg.CreateKeyEx(HK[hive], rf"{APPROVED}\{sub}", 0, winreg.KEY_SET_VALUE) as k:
+        with winreg.CreateKeyEx(HK[hive], rf"{APPROVED}\{sub}", 0, winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE) as k:
             winreg.SetValueEx(k, name, 0, winreg.REG_BINARY, data)
-        return True
+            return winreg.QueryValueEx(k, name)[0] == data
     except OSError:
         return False
 

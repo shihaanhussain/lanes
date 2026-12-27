@@ -8,7 +8,7 @@ import os, re, shutil, subprocess, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import filer, finder, papers, recorder
+import filer, papers, recorder
 
 NOWIN, GENTLE = 0x08000000, 0x4000  # no window; below normal, so the PC stays quick
 MOST = 1000
@@ -269,20 +269,28 @@ $e.SetSoftwareBitmap($b);$null=$n.Invoke($null,@($e.FlushAsync())).Wait(-1);$w.D
 """
 
 
+def _communicate(p, timeout):
+    import worker
+    _S["procs"].add(p)
+    try:
+        if _S["stop"]:
+            worker.end(p)
+            raise Stopped
+        return p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        worker.end(p)
+        return "", b""
+    finally:
+        _S["procs"].discard(p)
+
+
 def _by_windows(src, to):
     import system_tools
     ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     to.touch()
     p = subprocess.Popen([str(ps), "-NoProfile", "-NonInteractive", "-Command", WIN_PS], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                          creationflags=NOWIN | GENTLE, env={**system_tools.ps_env(), "LANES_FROM": str(src), "LANES_TO": str(to)})
-    _S["procs"].add(p)
-    try:
-        said = p.communicate(timeout=180)[0]
-    except subprocess.TimeoutExpired:
-        p.kill()
-        said = ""
-    finally:
-        _S["procs"].discard(p)
+    said = _communicate(p, 180)[0]
     if _S["stop"]:
         raise Stopped
     if (said or "").strip() != "ok":
@@ -367,10 +375,10 @@ def _to_srgb(im):
 
 def _about(tool, src):
     """{"secs", "v", "a", "cover", "hdr", "pix"} from what ffmpeg says about a file."""
-    try:
-        t = subprocess.run([tool, "-hide_banner", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", str(src)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NOWIN, timeout=60).stderr.decode("utf-8", "replace")
-    except subprocess.TimeoutExpired:
-        t = ""
+    p = subprocess.Popen([tool, "-hide_banner", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", str(src)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NOWIN)
+    t = _communicate(p, 60)[1].decode("utf-8", "replace")
+    if _S["stop"]:
+        raise Stopped
     d = re.search(r"Duration: (\d+):(\d+):([\d.]+)", t)
     vs = re.findall(r"Stream #.*?Video: (.*)", t)
     film = [v for v in vs if "attached pic" not in v]
@@ -447,7 +455,11 @@ def _film(tool, src, part, r, q, side=0, clean=False):
                     r["pct"] = min(99, int(int(m[1]) / i["secs"] / 10000))
                 if _S["stop"]:
                     p.kill()
-            p.wait()
+            try:
+                p.wait(5)  # no more progress output
+            except subprocess.TimeoutExpired:
+                import worker
+                worker.end(p)
             t.join(5)
         finally:
             _S["procs"].discard(p)

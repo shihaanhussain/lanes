@@ -1,9 +1,9 @@
 """Local and CI smoke suite. Each test gets a fresh, independent Lanes profile."""
-import os, sys, tempfile, subprocess
+import os, sys, tempfile, subprocess, time
 from pathlib import Path
 
 src = Path(__file__).resolve().parents[1]
-tests = ["faults","storeone","weather","shots","recorder","filer","convert","apphub", "torrents", "phone", "aihelp", "proxies", "hardening", "kinds", "papers", "office", "filekit","nextup","activity_mouse","upgrade","paths","explorer","validation","sessions","driver_tray","firmware_audio","rules","integration","desktop","power","hardware","portable","devices","local","media","modes","machine","universal","controls","quick","security","mousedpi","mousecurve","monitors","modelook","now","hardware_controls","mouse_prog","audio_dsp","gpu_vendors","native_cleanup","ai_manager","spectrum","installer","tobin","finder","fetch","ramkeep","winapps","filedl","tune","boxes","tidy","cli","appreport","pages","reddit","siteview","speed","browserlink"]
+tests = ["faults","storeone","weather","shots","recorder","filer","convert","apphub", "torrents", "phone", "aihelp", "proxies", "hardening", "kinds", "papers", "office", "filekit","nextup","activity_mouse","upgrade","paths","explorer","validation","sessions","driver_tray","firmware_audio","rules","integration","desktop","power","hardware","portable","devices","local","media","modes","machine","universal","controls","quick","security","mousedpi","mousecurve","monitors","modelook","now","hardware_controls","mouse_prog","audio_dsp","gpu_vendors","native_cleanup","ai_manager","spectrum","installer","tobin","finder","fetch","ramkeep","winapps","filedl","tune","boxes","tidy","cli","appreport","pages","reddit","siteview","speed","browserlink","engine_faults","more_faults","next_faults","busy_faults", "engine_faults","busy_pages","lanes_pages","switches","transfer","light"]
 # Older stand-in suites that read this PC (battery report, event log, installed apps): local runs only.
 if "--all" in sys.argv:
     tests+=["apps","battery","clean","disks","fps","hogs","panel","pc","pctab","rawaccel_built_in","recover","results","storage","taskman","taskman2","vibease","vibrance"]
@@ -15,15 +15,22 @@ for name in tests:
         path=src/"tests"/(name+"_test.py")
         args=[str(root/"scratch")] if name=="security" else [str(src),str(root/"scratch")]
         env={**os.environ,"LANES_HOME":str(root/"profile"),"LANES_DB":str(root/"profile"/"lanes.db"),"PYTHONUTF8":"1"}
+        timeout=315 if name in ("busy_pc","kinds") else 150
+        if "LANES_CHECK_END" in env:
+            timeout=min(timeout, max(0, float(env["LANES_CHECK_END"])-time.monotonic()))
+            if not timeout:
+                sys.exit("Load check deadline reached.")
         try:
-            r=subprocess.run([sys.executable,"-B",str(path),*args],cwd=root,env=env,capture_output=True,timeout=150)
+            r=subprocess.run([sys.executable,"-B",str(path),*args],cwd=root,env=env,capture_output=True,timeout=timeout)
             output,code=(r.stdout+r.stderr).decode("utf8","replace"),r.returncode
         except subprocess.TimeoutExpired as exc:  # a hung suite fails; the suites after it still run
-            output,code=((exc.stdout or b"")+(exc.stderr or b"")).decode("utf8","replace")+"\nTIMED OUT after 150 s",1
+            output,code=((exc.stdout or b"")+(exc.stderr or b"")).decode("utf8","replace")+f"\nTIMED OUT after {timeout:g} s",1
+        if name=="busy_pc" and not code:
+            print(output)
         if code or any(line.startswith("FAIL") for line in output.splitlines()):
             failed.append(name)
             print("\n".join(line for line in output.splitlines() if line.startswith("FAIL")))  # the cut below can drop them
-            print(output[-1800:])
+            print(output if name=="busy_pc" else output[-1800:])
         print(name,"FAILED" if name in failed else "passed",flush=True)
 if failed:
     sys.exit("Failed tests: "+", ".join(failed))

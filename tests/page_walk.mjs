@@ -1,0 +1,540 @@
+// node tests/page_walk.mjs  (Node 22+ and installed Edge, no driver)
+import {spawn, execFileSync} from "node:child_process";
+import {createServer} from "node:http";
+import {existsSync, mkdtempSync, mkdirSync, readFileSync, cpSync, rmSync} from "node:fs";
+import {join, resolve} from "node:path";
+import {setTimeout as wait} from "node:timers/promises";
+
+const root = resolve(import.meta.dirname, ".."), start = Date.now();
+const scratch = mkdtempSync(join(root, ".walk-")), site = join(scratch, "site"), profile = join(scratch, "edge");
+Object.assign(process.env, {TEMP:scratch, TMP:scratch, LANES_HOME:join(scratch,"home")});
+mkdirSync(process.env.LANES_HOME);
+const host = "127.0.0.1", builder = join(root,"demo","make_demo.py");
+const problems = new Set(), errors = new Set();
+const fail = msg => problems.add(msg);
+let edge, socket, base, serial = 0, closed = false;
+const server = createServer((req,res) => {
+  const name = req.url.split("?")[0].slice(1) || "index.html";
+  const type = {js:"text/javascript", css:"text/css", html:"text/html", png:"image/png"}[name.split(".").pop()];
+  res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; form-action 'none'");
+  if (req.method === "POST") { res.writeHead(403); return res.end(); }
+  if (type && /^[a-z0-9_.-]+$/i.test(name)) {
+    try {
+      const data = readFileSync(join(site,name));
+      res.setHeader("Content-Type",type);
+      return res.end(data);
+    } catch {}
+  }
+  res.writeHead(404); res.end();
+});
+const pending = new Map();
+function send(method, params = {}) {
+  return new Promise((done, reject) => {
+    const id = ++serial;
+    pending.set(id, {done,reject});
+    socket.send(JSON.stringify({id, method, params}));
+  });
+}
+async function js(expression) {
+  const r = await send("Runtime.evaluate",{expression, awaitPromise:true, returnByValue:true});
+  if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+  return r.result.value;
+}
+async function launch() {
+  mkdirSync(site);
+  if (existsSync(builder)) {
+    execFileSync("py", ["-B",builder,site], {cwd:root,timeout:30000,stdio:"pipe"});
+    if (!existsSync(join(site,"index.html"))) throw Error("No index.html in demo output");
+  } else {
+    console.log("Demo builder absent. Using web/ with fixture replies.");
+    cpSync(join(root,"web"),site,{recursive:true});
+  }
+  await new Promise(done => server.listen(0,host,done));
+  base = "http://" + host + ":" + server.address().port;
+  const exe = ["ProgramFiles(x86)","ProgramFiles"].map(k => join(process.env[k] || "", "Microsoft/Edge/Application/msedge.exe")).find(existsSync);
+  if (!exe) throw Error("Installed Edge not found");
+  edge = spawn(exe, ["--headless=new","--user-data-dir="+profile,"--remote-debugging-port=0",
+    "--remote-debugging-address="+host,"--no-first-run","--no-default-browser-check","--disable-extensions",
+    "--disable-background-networking","--disable-component-update","--disable-sync","--disable-breakpad",
+    "--disable-domain-reliability","--disable-features=msEdgeShoppingAssistant,msEdgeSidebarV2,OptimizationHints,MediaRouter",
+    "--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1","--disable-gpu","about:blank"],
+    {windowsHide:true,stdio:"ignore"});
+  let target;
+  const portFile = join(profile,"DevToolsActivePort");
+  for (let t = 0; t < 150 && !target && edge.exitCode === null; ++t) {
+    await wait(100);
+    if (!existsSync(portFile)) continue;
+    const port = Number(readFileSync(portFile,"utf8").split("\n")[0]);
+    if (!port) continue;
+    const tabs = await fetch("http://"+host+":"+port+"/json/list").then(r=>r.json()).catch(()=>[]);
+    target = tabs.find(x=>x.type === "page" && x.url === "about:blank");
+  }
+  if (!target || new URL(target.webSocketDebuggerUrl).hostname !== host) throw Error("Edge did not open a local test tab");
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((ok,no) => { socket.onopen=ok; socket.onerror=no; });
+  socket.onmessage = e => {
+    const {id,result,error,method,params} = JSON.parse(e.data);
+    if (id && pending.has(id)) {
+      const p = pending.get(id); pending.delete(id);
+      error ? p.reject(Error(error.message)) : p.done(result);
+    }
+    if (method === "Runtime.exceptionThrown") {
+      const x = params.exceptionDetails;
+      errors.add((x.exception?.description || x.text).replaceAll(base+"/","").split("\n").slice(0,2).join(" "));
+    }
+    if (method === "Page.javascriptDialogOpening") send("Page.handleJavaScriptDialog",{accept:false}).catch(()=>{});
+  };
+  socket.onclose = () => { for (const p of pending.values()) p.reject(Error("Edge disconnected")); pending.clear(); };
+  await send("Page.enable");
+  await send("Page.setInterceptFileChooserDialog",{enabled:true});
+  await send("Browser.setDownloadBehavior",{behavior:"deny"});
+  await send("Runtime.enable");
+  await send("Network.enable");
+  await send("Network.setBlockedURLs",{urls:["https://*","file://*","ws://*","wss://*"]});
+  await send("Page.addScriptToEvaluateOnNewDocument",{source:"("+setup+")("+instrument+","+examiner+")"});
+  await visit("index.html");
+
+}
+async function visit(file) {
+  if (await js("location.href !== 'about:blank'")) {
+    for (const e of await js("[...walk.bugs]")) errors.add(e.replace(/^promise: /,"").replaceAll(base+"/",""));
+  }
+  await send("Page.navigate",{url:base+"/"+file});
+  for(let i=0;i<100;i++) {
+    await wait(50);
+    if (await js('location.pathname === "/'+file+'" && document.readyState==="complete"').catch(()=>false)) return;
+  }
+  throw Error("Page did not load: "+file);
+}
+async function close() {
+  if (closed) return;
+  closed = true;
+  server.close(); server.closeAllConnections();
+  if (socket?.readyState === 1) send("Browser.close").catch(()=>{});
+  if (edge && edge.exitCode === null) {
+    await new Promise(done => { const t=setTimeout(done,12000); edge.once("exit",()=>{clearTimeout(t);done();}); });
+    if (edge.exitCode === null && !edge.signalCode) edge.kill();
+  }
+  socket?.close();
+  edge?.unref();
+  // Edge can release profile files a little after browser exit.
+  for(let i=1;i<=4;i++) {
+    await wait(900*i);
+    try { rmSync(scratch,{recursive:true,force:true}); return; }
+    catch (e) { if(i===4) console.warn("Scratch remains:",e.message); }
+  }
+}
+
+// A browser-only bridge. A missing Windows operation never reaches a native API.
+function setup(instrument,examiner) {
+  Object.defineProperty(navigator,"clipboard",{value:{writeText:async()=>{},readText:async()=>""}});
+  window.open=()=>null;
+  const w = window.walk = {calls:[], faults:{}, missing:new Set(), bugs:new Set()};
+  const state = {version:"demo", running:true, status:"off", armed:null, kpi:{cpu:5,ram:34,ram_free:8,ram_total:12}, jobs:[],
+    modes:["Gaming","Work","Quiet"].map(name=>({name,icon:"gamepad",desc:name,auto:false})),
+    optimized:{rows:[]}, pomo:{week:[]}, boot:false, focus:false};
+  const fixtures = w.data = {
+    state, mode_uses:{}, key_actions:{saved:{},bound:[],choices:{home:"Home"}}, ram_keep:{skip:[],pct:75}, now:null,
+    net:{modes:{Gaming:true},pause:[],cap:[],mbps:5}, driver:{cards:[]},
+    checkup:{board:{},chipset:{},windows:{},checked:true}, browser_state:{}, startup_apps:{apps:[{id:"a",name:"Example",on:true}]},
+    smooth:{verdicts:[],rows:[]}, history:{}, games:[], vib_modes:{modes:[]}, vib_suggest:{played:[],running:[]},
+    mon_list:[], boxes:{list:[{id:"note1",kind:"note",title:"Note"}],screens:[]}, keep_list:[], storage_drives:{drives:[]}, battery:{}, win_apps:{apps:[],removed:[]},
+    ai_state:{apps:[{id:"demo",name:"Demo",lanes:{search:"ask",pc:"yes",busy:"no"}}],actions:{search:"Search",pc:"PC",busy:"Busy"},log:[],setup:{},on:true},
+    px_state:{proxies:[{id:"p",name:"Example",host:"127.0.0.1",port:8080,kind:"http"}],use:{apps:"",downloads:"",torrents:""}}, phone_state:{phones:[],on:false},
+    speed_state:{log:[],points:[]}, shots_state:{options:{},recent:[]}, rec_state:{ready:true,helper:{},options:{kind:"mp4",fps:30}}, film_state:{saved:[]}, convert_state:{rows:[],helper:{},options:{quality:"high",side:0}},
+    dl_state:{helper:{},limits:[0,5],jobs:[]}, cli_state:{}, dashboard_status:{}, home_controls:{volume:45,vib:50,dnd:{supported:true}},
+    junk_state:{roots:[]}, installed_apps:{apps:[],total:0}, leftovers:{items:[]}, dupes_status:{}, files_job:{},
+    mouse_who:{name:"Mouse",maker:"Demo"}, dpi:{found:true,dpi:800,presets:[400,800]}, mouse:{saved:[],spec:null,lut_max:30,modes:{natural:["Natural",[]]},curves:[]}, vib:{apps:[],desktop:55,desktop_mode:"normal",screens:"all"},
+    clean_scan:{cats:[],left_out:[],groups:[],drives:[]}, disk_health:{drives:[]}, temps:{}, net_use:{error:"Unavailable"}, win_events:{error:"Unavailable"},
+    machine:{}, maker_apps:{rows:[],summary:{}}, apps_good:[{group:"Tools",name:"Example",id:"example",line:"Demo"}], apps_job:{},
+    torrents_state:{limits:{},ready:{engine:true,agreed:true},items:[]}, find_state:{roots:["Demo"]}, find:{items:[],total:0},
+    files_places:{tabs:[],drives:[],folders:[{name:"Demo",path:"Demo"}],home:"Demo",pins:[],tags:[]}, files_look:{path:"Demo",items:[],rows:[]},
+    apps_list:{ok:true,age:0,items:[]}, tidy_state:{job:{},roots:[],rules:[],log:[],mode:"off",kinds:[]},
+    check_update:null, backup_export:"", pick_folder:"", startup_set:false, hogs:[], mode_looks:{looks:["Demo"]}, apps:{apps:[],system:[]}, procs:[], services:{list:[]}, shots_take:{error:"Unavailable"}, guide:true, weather:null, pick_program:"", add_game:"", free_ram:0
+  };
+  w.curve=()=>{ fixtures.mouse.spec={kind:"formula",mode:"natural",params:{},sens:1,gain:true}; fixtures.mouse_curve={pts:[[0,1],[40,1]]}; };
+  const bridge = new Proxy({}, {get:(_,name)=> (...args)=>{
+    if (name === "log_error") { w.bugs.add(String(args[0]).split("\n").slice(0,2).join(" ")); return Promise.resolve(); }
+    w.calls.push(name);
+    if (w.faults[name]) return w.faults[name](...args);
+    if (name === "set_boot" || name === "set_focus") return Promise.resolve(state[name.slice(4)]=args[0]);
+    if (name === "toggle") return Promise.resolve(state.armed=state.armed?null:args[0]);
+    if (name === "activate") return Promise.resolve(state.armed=args[0]);
+    if (Object.hasOwn(fixtures,name)) return Promise.resolve(structuredClone(fixtures[name]));
+    w.missing.add(name);
+    return new Promise(()=>{});
+  }});
+  instrument(); examiner();
+  if (location.pathname === "/index.html") {
+    window.pywebview = {api:bridge};
+    addEventListener("load",()=>window.dispatchEvent(new Event("pywebviewready")),{once:true});
+  }
+}
+
+
+// Count live registrations on persistent targets, and outstanding timers, not total calls.
+function instrument() {
+  const handles = new Map(), listeners = new Map(), w = window.walk;
+  for (const kind of ["Timeout","Interval"]) {
+    const set = window["set"+kind], clear = window["clear"+kind];
+    window["set"+kind] = (fn,ms,...args) => {
+      const id = set(()=>{
+        if (kind === "Timeout") handles.delete(id);
+        fn(...args);
+      },ms);
+      handles.set(id,{kind,fn,ms});
+      return id;
+    };
+    window["clear"+kind] = id => { handles.delete(id); clear(id); };
+  }
+  const {addEventListener:add,removeEventListener:remove} = EventTarget.prototype;
+  const registrations = (el,type,options) => {
+    const capture = typeof options === "boolean" ? options : !!options?.capture;
+    const key = type+"/"+capture;
+    if (!listeners.has(el)) listeners.set(el,new Map());
+    const map = listeners.get(el);
+    if (!map.has(key)) map.set(key,new Set());
+    return map.get(key);
+  };
+  EventTarget.prototype.addEventListener = function(type,fn,options) {
+    if (fn && !options?.once && !options?.signal && (this===window || this instanceof Node))
+      registrations(this,type,options).add(fn);
+    return add.call(this,type,fn,options);
+  };
+  EventTarget.prototype.removeEventListener = function(type,fn,options) {
+    if (listeners.has(this)) registrations(this,type,options).delete(fn);
+    return remove.call(this,type,fn,options);
+  };
+  w.count = () => {
+    let n=0;
+    for (const [el,map] of listeners) {
+      if (el!==window && !el.isConnected) { listeners.delete(el); continue; }
+      for (const set of map.values()) n+=set.size;
+    }
+    return [n,handles.size];
+  };
+  w.deadlines = () => {
+    for (const [id,t] of handles) if (t.kind==="Timeout" && t.ms>=10000) { clearTimeout(id); t.fn(); }
+  };
+}
+
+
+function examiner() {
+  const w = window.walk, all = (s,el=document)=>[...el.querySelectorAll(s)];
+  const selector = "button,input,select,textarea,summary,a[href],[role=button],[tabindex]";
+  const painted = el => el.closest(".switch") || el;
+  const visible = el => !el.closest("[inert]") && painted(el).checkVisibility({visibilityProperty:true,opacityProperty:true});
+  const controls = root => all(selector,root).filter(el=>visible(el) && !el.disabled);
+  const name = el => el.getAttribute("aria-label") || el.innerText?.trim() || (getComputedStyle(el).contentVisibility==="auto" && el.textContent.trim()) || el.title || el.placeholder ||
+    el.labels?.[0]?.innerText.trim() || el.getAttribute("aria-labelledby");
+  const ident = el => el.id || (el.tagName+" "+(name(el) || el.outerHTML).slice(0,50));
+  w.section = (v,sec) => {
+    if (tab!==v) shellGo(v);
+    if (shellSec!==sec) openSection(sec);
+  };
+  const canvas = document.createElement("canvas").getContext("2d",{willReadFrequently:true});
+  canvas.canvas.width=canvas.canvas.height=1;
+  const colors = new Map();
+  const rgba = color => {
+    if (colors.has(color)) return colors.get(color);
+    canvas.clearRect(0,0,1,1); canvas.fillStyle=color; canvas.fillRect(0,0,1,1);
+    const c=Array.from(canvas.getImageData(0,0,1,1).data,x=>x/255);
+    colors.set(color,c); return c;
+  };
+  const mix = (a,b)=>a.map((x,i)=>i===3 ? 1 : x*a[3]+b[i]*(1-a[3]));
+  const lum = c=>c.slice(0,3).reduce((s,x,i)=>s+[.2126,.7152,.0722][i]*(x<=.04045?x/12.92:((x+.055)/1.055)**2.4),.05);
+  function contrast(el) {
+    const layers=[];
+    for(let p=el;p;p=p.parentElement) {
+      const s=getComputedStyle(p);
+      if(s.backgroundImage!=="none" || s.opacity!=="1" || s.filter!=="none") return;
+      const c=rgba(s.backgroundColor);
+      if(c[3]) layers.push(c);
+      if(c[3]===1) break;
+    }
+    if(layers.at(-1)?.[3]!==1) return;
+    const bg=layers.reverse().reduce((b,a)=>mix(a,b)), fg=mix(rgba(getComputedStyle(el).color),bg);
+    const r=lum(fg)/lum(bg);
+    return Math.max(r,1/r);
+  }
+  const layer = () => document.querySelector(".pop") || all(".modal-bg").at(-1) || all("dialog[open]").at(-1);
+  const scope = () => layer() || document.querySelector(w.root);
+  const candidates = () => controls(scope()).filter(el=>el.matches("button,input,select,textarea,summary,a[href],[role=button]") && !el.matches("[type=file]"));
+  const sig = el => el.id || (el.dataset.pin && "pin:"+el.dataset.pin) || [el.localName,el.name,JSON.stringify(el.dataset),name(el)?.slice(0,48)].join("|");
+  w.list = () => {
+    const seen=new Map();
+    return candidates().map(el=>{
+      const k=sig(el), i=seen.get(k)||0; seen.set(k,i+1);
+      return [k,i];
+    });
+  };
+  const get = ([k,i]) => candidates().filter(el=>sig(el)===k)[i];
+  const sample = el => [el.value,el.checked,el.getAttribute("aria-pressed"),el.getAttribute("aria-selected"),el.getAttribute("aria-checked"),document.querySelector(".app")?.className,document.querySelector("#toasts")?.childElementCount,
+    el.parentElement?.open,el.className,el.innerText,scope()?.innerText?.slice(0,2500),w.calls.length].join("|");
+  w.prepare = (target,keyboard) => {
+    if(document.pointerLockElement) document.exitPointerLock();
+    const el=get(target);
+    if(!el) return;
+    w.el=el;
+    const box=painted(el);
+    box.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
+    const r=box.getBoundingClientRect(), x=r.x+r.width/2,y=r.y+r.height/2;
+    if(keyboard) el.focus({preventScroll:true});
+    w.before=sample(el); w.layer=layer(); w.from=w.route();
+    const field=el.matches("textarea,input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=button],[type=submit])");
+    const hit=document.elementFromPoint(x,y);
+    return {x,y,field,kind:el.type,pad:el.id==="ra-pad",hit:!!hit && (box.contains(hit)||hit.contains(box)),focused:el===document.activeElement,
+      label:ident(el),active:el.matches(".on,.s,.sel,[aria-pressed=true],[aria-selected=true],[aria-current]")};
+  };
+  w.route = () => document.querySelector(".app") ? [tab,shellSec,document.querySelector(".app").className].join("/") : "";
+  w.after = () => {
+    const el=w.el, top=layer(), opened=!!top && w.layer!==top;
+    const unchanged=el.isConnected && !el.disabled && w.before===sample(el);
+    return {opened,moved:w.route()!==w.from,unchanged,items:opened?w.list():[],audit:opened?w.audit(top):[]};
+  };
+  w.audit = root => {
+    const issues = [], rects=[];
+    for(const el of controls(root)) {
+      const b=painted(el), r=b.getBoundingClientRect(), style=getComputedStyle(b);
+      if(!name(el) && el.matches("input,button,select,textarea,[role=button]")) issues.push("unnamed "+ident(el));
+      if (r.width<2 || r.height<2) continue;
+      const x=r.x+r.width/2,y=r.y+r.height/2;
+      const area = b.closest(".scroll")?.getBoundingClientRect();
+      if ((!area || y>=area.top && y<=area.bottom) && x>=0 && x<innerWidth && y>0 && y<innerHeight && style.pointerEvents!=="none") {
+        const hit=document.elementFromPoint(x,y);
+        if(hit && !b.contains(hit) && !hit.contains(b) && !hit.closest(".switch")?.contains(el)
+          && !hit.closest(".toast") && !hit.closest("#dock")) issues.push("covered "+ident(el)+" by "+(hit.id||hit.className));
+      }
+      if (el.matches("button,summary") && b.scrollWidth>b.clientWidth+3 && style.textOverflow!=="ellipsis" &&
+          !b.querySelector("*") && !["auto","scroll"].includes(style.overflowX)) issues.push("clipped "+ident(el));
+      for(const [other,q] of rects) if (other.parentElement===b.parentElement &&
+        Math.min(q.bottom,r.bottom)-Math.max(q.top,r.top)>3 && Math.min(q.right,r.right)-Math.max(q.left,r.left)>3)
+        issues.push("overlap "+ident(el)+" / "+ident(other));
+      rects.push([b,r]);
+    }
+    for(const el of all("button,summary,label,small,h2,h3,p,span,b,div",root)) {
+      if(!el.firstChild || el.childElementCount || !el.textContent.trim() || !visible(el) || el.matches(":disabled")) continue;
+      const ratio=contrast(el);
+      if(ratio && ratio<3) issues.push("contrast "+ratio.toFixed(2)+" "+ident(el));
+    }
+    return issues;
+  };
+}
+
+
+const quote=JSON.stringify;
+const key = (key,code=key,n=({Enter:13,Escape:27,Tab:9,Space:32,ArrowDown:40,ArrowRight:39,Backspace:8})[code])=>{
+  const event={key,code,windowsVirtualKeyCode:n};
+  return Promise.all(["rawKeyDown","keyUp"].map(type=>send("Input.dispatchKeyEvent",{...event,type:type==="rawKeyDown" && code==="Enter"?"keyDown":type,text:code==="Enter" && type!=="keyUp"?"\r":""})));
+};
+const mouse = (x,y,count=1)=>Promise.all(Array.from({length:count},(_,i)=>["mousePressed","mouseReleased"]
+  .map(type=>send("Input.dispatchMouseEvent",{type,x,y,button:"left",clickCount:i+1}))).flat());
+async function size(width,theme,scale=1) {
+  await send("Emulation.setDeviceMetricsOverride",{width,height:width===900?720:1050,deviceScaleFactor:1,mobile:false});
+  await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:width<2000?"reduce":"no-preference"},{name:"prefers-color-scheme",value:theme}]});
+  await js('localStorage.setItem("lanes-theme",'+quote(theme)+'); Look.apply();document.documentElement.style.fontSize="'+scale*100+'%";void 0');
+  await wait(170);
+}
+async function check(label,expression) { if(!await js(expression)) fail(label); }
+async function focus(selector) {
+  const ok=await js('(()=>{const el=$('+quote(selector)+');el.focus();return el===document.activeElement})()');
+  if(!ok) throw Error("Cannot focus "+selector);
+}
+async function regression() {
+  await size(1440,"light");
+  await js('shellGo("settings")');
+  await focus(".view.on [data-sec]");
+  await js('loadNet({...walk.data.net,modes:{Gaming:true,Streaming:true}})');
+  await check("Settings redraw lost focus",'document.activeElement.hasAttribute("data-sec")');
+  await js('openSection("Backup")');
+  for (const escape of [false,true]) {
+    await focus("#bk-in"); await key("Enter");
+    await check("Restore default is not Cancel",'document.activeElement.matches("[data-x]")');
+    await key("Tab");await check("Dialog Tab left buttons",'document.activeElement.matches("[data-ok]")');
+    await key("Tab");await check("Dialog Tab did not wrap",'document.activeElement.matches("[data-x]")');
+    await key(escape?"Escape":"Enter");
+    await check("Cancel called restore or hid Lanes",'!$(".modal-bg") && !walk.calls.some(n=>["backup_import","hide"].includes(n))');
+    await check("Restore lost keyboard focus",'document.activeElement.id==="bk-in"');
+  }
+  await js('openSection("General")');
+  for (const field of ["boot","focus"]) {
+    const id="#s-"+field, fn="set_"+field;
+    await js('walk.faults.'+fn+'=value=>new Promise((yes,no)=>walk.reply={yes,no,value})');
+    await focus(id); await key(" ","Space");
+    await js("walk.first=walk.reply");
+    await key(" ","Space");
+    await js("walk.reply.yes(false);walk.first.yes(true);walk.first.yes(true)");
+    await check(field+" accepted an older reply",'!$("'+id+'").checked');
+    await js('$("'+id+'").checked=false');
+    await key(" ","Space");
+    await js('walk.reply.no(Error("test refusal"))');
+    await check(field+" kept rejected value",'!$("'+id+'").checked');
+    await js('delete walk.faults.'+fn);
+  }
+  await js('openSection("Lanes updates")');
+  await focus("#s-check"); await key("Enter");
+  await check("Check now lost keyboard focus",'document.activeElement.id==="s-check"');
+  await js('walk.faults.check_update=()=>new Promise(()=>{})');
+  await focus("#s-check"); await key("Enter");
+  await js("walk.deadlines()");
+  await check("Check now stuck busy",'!$("#s-check").disabled');
+  await js('walk.faults.check_update=()=>Promise.resolve({error:"Demo offline"})');
+  await focus("#s-check"); await key("Enter");
+  await check("Offline check reported success",'$("#toasts").lastElementChild?.textContent==="Demo offline"');
+  await js('delete walk.faults.check_update');
+  for (const id of ["no","escape"]) {
+    await js('walk.faults.ai_answer=(id,answer)=>{walk.answers.push(answer);return Promise.resolve(true)}; walk.answers=[]; window.aiAsk({id:'+quote(id)+',app:"Demo",seconds:30,title:"Test",yes:"Allow",rows:[]})');
+    if(id==="no") { await focus('[data-a="0"]'); await key("Enter"); } else await key("Escape");
+    await check("AI "+id+" did not refuse once",'walk.answers.length===1 && walk.answers[0]===false && !$(".modal-bg")');
+  }
+  await js('shellGo("clean");openSection("Disk space")');
+  await check("Scan enabled without a drive",'$("#st-scan").disabled');
+  await js('shellGo("mouse");openSection("Curve")');
+  await check("Curve commands enabled without a curve",'$$("#ra-kind button,#ra-gain button,#ra-save-curve,#ra-sens").every(b=>b.disabled)');
+  await focus("#ra-hclear");await key("Enter");
+  await js('walk.data.storage_drives.drives=[{root:"Demo",used:1,total:2,free:1}];loadStorage()');
+  await check("Scan did not recover",'!$("#st-scan").disabled');
+  await js("walk.curve();loadMouse()");
+  await check("Curve did not recover",'!$("#ra-save-curve").disabled');
+  await check("Queue jumped or lost focus",`(async()=>{
+    const s=walk.data.state;
+    s.jobs=Array.from({length:40},(_,i)=>({id:String(i),kind:"Demo",state:"Running",running:true,cmd:"task"}));
+    shellGo("modes");await tick();
+    const scroll=$(".scroll"),b=document.querySelectorAll("#jobs [data-job=pause]")[25];
+    b.focus();b.scrollIntoView({block:"center",behavior:"instant"});
+    const y=scroll.scrollTop;
+    s.jobs[0].ram="3 GB";await tick();
+    return y>0 && Math.abs(scroll.scrollTop-y)<2 && document.activeElement.closest("tr")?.dataset.id==="25";
+  })()`);
+  await visit("index.html");
+}
+async function pages() {
+  return js('(async()=>{const routes=[];for(const view of $$(".view")){const v=view.id.slice(2);shellGo(v);await Promise.resolve();routes.push([v,""],...$$(".view.on [data-sec]").map(b=>[v,b.dataset.sec]));}return routes})()');
+}
+async function layout(routes) {
+  const found=new Set();
+  for(const [width,theme,scale] of [[900,"light",1.25],[2560,"dark",1]]) {
+    await size(width,theme,scale);
+    // Scale explicit pixel fonts too, without changing the OS or the shipped stylesheet.
+    if (scale!==1) await js('for(const sheet of document.styleSheets)for(const rule of sheet.cssRules){const s=rule.style;if(s?.fontSize.endsWith("px"))s.fontSize=parseFloat(s.fontSize)*'+scale+'+"px"}');
+    for(const [v,sec] of routes) {
+      const issues=await js('(async()=>{walk.section('+quote(v)+','+quote(sec)+');await new Promise(r=>setTimeout(r,0));document.getAnimations().filter(a=>a.effect.getTiming().iterations===1).forEach(a=>a.finish());return walk.audit($(".view.on"))})()');
+      for(const issue of issues) found.add(v+" "+issue);
+      if(v==="files") {
+        await wait(60);
+        const tree=await send("Accessibility.getFullAXTree");
+        for(const name of ["Demo","New tag"]) if(!tree.nodes.some(n=>n.role?.value==="button" && n.name?.value===name)) fail("Files missing name "+name);
+      }
+    }
+    if(scale!==1) await visit("index.html");
+  }
+  for(const issue of found)fail(issue);
+}
+async function endurance() {
+  const counts=await js('(async()=>{const batch=async n=>{for(let i=0;i<n;i++){shellGo(["focus","settings","files","speed","overview"][i%5]);await Promise.resolve()}await new Promise(r=>setTimeout(r,250));return walk.count()};return [await batch(10),await batch(200)]})()');
+  console.log("200 changes, listeners/timers",counts[0].join("/"),"to",counts[1].join("/"));
+  for(const [i,label] of ["listeners","timers"].entries()) if(counts[1][i]>counts[0][i]+2) fail(label+" grew after 200 switches");
+}
+
+
+
+const stats={actions:0,fields:0,menus:0,unavailable:0,blocked:0}, quiet=new Set();
+async function typeCases() {
+  for (const text of ["","!?:<>","X".repeat(2048),"مرحبا بالعالم"]) {
+    await js("walk.el.focus();walk.el.select()");
+    if (text) await send("Input.insertText",{text}); else await key("Backspace");
+  }
+  stats.fields++;
+}
+async function press(item,keyboard,count) {
+  const b=await js("walk.prepare("+quote(item)+","+keyboard+")");
+  if (!b) { stats.unavailable++; return; }
+  if (keyboard ? !b.focused : !b.hit) { stats.blocked++; return; }
+  if (keyboard) {
+    const code=["checkbox","radio"].includes(b.kind)?"Space":b.kind==="range"?"ArrowRight":b.kind?.startsWith("select")?"ArrowDown":"Enter";
+    if (!b.field) await Promise.all(Array.from({length:count},()=>key(code==="Space"?" ":code,code)));
+  } else await mouse(b.x,b.y,count);
+  if(b.pad) { await wait(100); await js("document.exitPointerLock()"); await wait(70); }
+  if(b.field && count===1) await typeCases();
+  if(!keyboard && b.kind?.startsWith("select")) {await key("ArrowDown");await key("Enter");}
+  if(b.kind==="color") await key("Escape");
+  stats.actions++;
+  const after=await js("walk.after()");
+  if(!after.opened && after.unchanged && !b.active && b.kind==="submit" && count===1) quiet.add(b.label);
+  return after;
+}
+async function dismiss() {
+  for(let i=0;i<4 && await js('!!document.querySelector(".pop,.modal-bg,dialog[open]")');i++) await key("Escape");
+}
+async function sweep(v,sec,root,keyboard,count,setup="") {
+  const restore='(async()=>{walk.root='+quote(root)+';'+(v?
+    'toolsOpen(false);Look.open(false);walk.section('+quote(v)+','+quote(sec)+');'+setup:"")+
+    ';await Promise.resolve();return walk.list()})()';
+  const list=await js(restore);
+  if(v && root===".view.on" && !setup) {
+    const added=await js('document.querySelectorAll(".view.on details").forEach(d=>d.open=true);walk.list()');
+    for(const id of added) if(!list.some(x=>x[0]===id[0]&&x[1]===id[1]))list.unshift(id);
+  }
+  for (const item of list) {
+    if(Date.now()-start>262000) throw Error("Coverage incomplete at "+v+" "+sec);
+    const a=await press(item,keyboard,count);
+    if(!a) continue;
+    if(a.opened) {
+      stats.menus++;
+      for(const issue of a.audit) if(issue.startsWith("unnamed")) fail(v+" "+issue);
+      for(const child of a.items) {
+        if(!await js('!!document.querySelector(".pop,.modal-bg,dialog[open]")')) {
+          await js(restore);
+          if(!(await press(item,keyboard,1))?.opened) break;
+        }
+        const next=await press(child,keyboard,count);
+        if(next?.opened) await key("Escape");
+      }
+      await dismiss();
+    }
+    if (!v) continue;
+    if (setup || a.opened || a.moved) await js(restore);
+  }
+  await dismiss();
+}
+async function run(){
+  await regression(); await endurance();
+  const routes=await pages();
+  console.log(routes.length,"pages and sections");
+  await layout(routes);
+  for(const keyboard of [false,true]) for(const count of [1,2]) {
+    await js("localStorage.clear()");await visit("index.html");
+    await js("walk.curve()");
+    await size(1600,keyboard?"dark":"light");
+    for(const [v,sec] of routes) await sweep(v,sec,".view.on",keyboard,count);
+    for(const [v,layout] of [["ai","words"],["ai","diary"],["proxies","columns"],["proxies","route"]])
+      await sweep(v,"",".view.on",keyboard,count,'Layouts.set("'+(v==="ai"?"ai":"px")+'","'+layout+'")');
+    await js('shellGo("overview")');
+    await sweep("overview","","header",keyboard,count);
+    await sweep("overview","","#dock",keyboard,count);
+    await sweep("overview","","#tools",keyboard,count,"toolsOpen(true)");
+    await sweep("overview","","#tools",keyboard,count,"toolsOpen(true,true)");
+    for(let i=0;i<3;i++) await sweep("overview","","#look",keyboard,count,'Look.open(true);$$("#look [data-t]")['+i+']?.click()');
+    await visit("onphone.html");
+    await sweep("","","body",keyboard,count);
+    await js('key="demo";window.fetch=async()=>new Response(JSON.stringify({pc:"Demo",rights:["sound","mode","jobs","modes"],modes:["Work","Play"],inbox:[],jobs:[],sound:{can:"play",volume:40}})); show()');
+    await sweep("","","body",keyboard,count);
+    console.log(keyboard?"keyboard":"mouse",count,stats.actions,"actions so far");
+  }
+  console.log(stats);
+  if(quiet.size) console.log("Review for no response:",quiet.size,[...quiet].slice(0,8).join(", ").replace(/\s+/g," "));
+}
+
+const watchdog = setTimeout(async()=>{ console.error("Walk exceeded time budget"); await close(); process.exit(1); },272000);
+try {
+  await launch();
+  await run();
+} catch(e) { fail(e.stack || String(e)); }
+finally {
+  await close();
+  clearTimeout(watchdog);
+}
+for (const e of errors) fail(e);
+console.log("Walk", Math.round((Date.now()-start)/1000)+"s",problems.size+" findings");
+if (problems.size) console.log([...problems].slice(0,12).join("\n"));
+process.exit(problems.size ? 1 : 0);

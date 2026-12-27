@@ -197,6 +197,18 @@ def main():
     check("nothing has touched Windows", win.now == first and not px._relay.port and px.env() == {})
 
     # ---------- the test button ----------
+    from unittest.mock import patch
+
+    async def late(p):
+        px.save("New", "http", f"127.0.0.1:{HTTP}", "ann", None, a)
+        return {"ok": True, "ip": "old"}
+
+    with patch.object(px, "_look", late):
+        px._trouble[a] = ("old", time.monotonic())
+        check("an old test cannot certify an edited proxy", not px.test(a)["ok"] and not px.state()["proxies"][0]["said"])
+        check("no warning from the old address", not px.state()["proxies"][0]["stuck"])
+    px.save("London", "http", f"127.0.0.1:{HTTP}", "ann", None, a)
+
     px.WHERE = ("where.example", 80, "/cdn-cgi/trace")
     for i, how in ((a, "HTTP"), (b, "SOCKS5")):
         t = px.test(i)
@@ -216,6 +228,11 @@ def main():
 
     # ---------- Windows' apps ----------
     check("on", px.choose("apps", a) == "" and win.now["server"] == f"127.0.0.1:{px._relay.port}" and win.now["flags"] == 3 and win.line and not px.state()["lost"])
+    with patch.object(px._relay.thread, "is_alive", return_value=False):
+        check("a dead relay is lost", px.state()["lost"])
+    px.choose("apps", "")
+    check("no listener when direct", not px._relay.port and not px._relay.thread)
+    px.choose("apps", a)
     check("home stays direct", all(x in win.now["bypass"].split(";") for x in ("<local>", "127.*", "192.168.*", "172.31.*", "10.*")))
     asked.clear()
     out = get("http://news.example/a?b=1")

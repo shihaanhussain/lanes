@@ -15,6 +15,7 @@ sys.path.insert(0, str(SRC))
 if sys.platform != "win32":
     sys.modules["tobin"] = SimpleNamespace()
 import aihelp, cli, fetch, finder, store
+real_outside, fetch.outside = fetch.outside, lambda host: True  # no real lookups here
 
 passed = []
 
