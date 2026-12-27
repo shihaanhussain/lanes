@@ -17,7 +17,7 @@ This list covers the newest source. The published [Setup file](https://github.co
 ## Speed and space
 
 - **Performance check**: Finds what holds your frame rate back, such as memory below its rated speed, a screen at the wrong refresh rate or Resizable BAR being off, says what each fix is worth, and puts back anything it changes. Removes apps that came with the PC, for you or for everyone on it.
-- **Internet speed & Disk space**: download, upload and delay with your earlier results, and a map and folder tree of what fills each drive.
+- **Internet speed & Disk space**: download, upload, delay, lost data and how much the line slows when it's busy, what that means for calls, games and 4K, and your earlier results. Also a map and folder tree of what fills each drive.
 - **Cleanup & Local AI Queue**: Junk/duplicate/storage analyzer with a Recycle Bin button, project junk (`node_modules`, `venv`, build output), old installers, uninstall leftovers, Microsoft Store apps, apps that came with Windows (with advice, and a way back), a never-clean list, Windows drive optimize, privacy permission review, backup-first orphan task & Win32 service cleanup, local Ollama/LM Studio/CLI verification, multi-GPU VRAM budgeting, Ollama VRAM unload, and GGUF GPU layer recommendations.
 
 ## Files and downloads
@@ -31,6 +31,7 @@ This list covers the newest source. The published [Setup file](https://github.co
 
 ## Desktop and apps
 
+- **Styles**: nine looks for the whole app, from a terminal to a newspaper, with 20 themes, 36 colours or your own, and seven fonts. Lanes keeps its normal look until you pick one.
 - **Home & Look and feel**: every mode in one row, quick controls for Wi-Fi, Bluetooth, Do Not Disturb, sound and vibrance, a dock with the tools you choose, and what's playing, internet speed and disk space beside the clock. Pick the theme, your own colour, mood, finish and backdrop.
 - **Desktop boxes**: Real folders, notes, to-do lists and a clock on your desktop, behind your windows. They remember their place for each set of screens and close while you play.
 - **Apps**: update, install and uninstall programs in one place through winget, Windows' own app installer. You see each app's maker and version before anything starts. Skip a version, stay on the one you have, pick from 25 good free apps, or save your list for a new PC.

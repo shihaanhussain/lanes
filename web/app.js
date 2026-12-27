@@ -2743,16 +2743,21 @@ function perfCards(h) {
     + card("Disk", rate((dr.at(-1) || 0) + (dw.at(-1) || 0)), `read ${rate(dr.at(-1) || 0)} · write ${rate(dw.at(-1) || 0)}`, perfLine(dr.map((v, i) => v + dw[i]), peak(dr.map((v, i) => v + dw[i])), "c4"))
     + card("Network", rate((nr.at(-1) || 0) + (ns.at(-1) || 0)), `down ${rate(nr.at(-1) || 0)} · up ${rate(ns.at(-1) || 0)}`, perfLine(nr.map((v, i) => v + ns[i]), peak(nr.map((v, i) => v + ns[i])), "c5"));
 }
-async function showHogs(view = "busy") {
+let closeHogs = null, hogView = "all";
+function showHogs(view = "busy") { hogView = view; shellGo("memory"); }
+function loadHogs() {  // the Memory page: built when it opens, stopped when you leave it
+  closeHogs?.();
+  let view = hogView;
   const bg = document.createElement("div");
-  bg.className = "modal-bg";
-  bg.innerHTML = `<div class="modal hogs" role="dialog"><div class="hog-head"><h3>Lanes memory manager</h3>
-      <div class="seg" id="hog-view"><button data-v="busy">Busy now</button><button data-v="all">All apps</button><button data-v="procs">Processes</button><button data-v="svcs">Services</button><button data-v="perf">Performance</button></div></div>
+  bg.className = "hogs";
+  bg.innerHTML = `<div class="hog-head">
+      <div class="seg" id="hog-view"><button data-v="busy">Busy now</button><button data-v="all">All apps</button><button data-v="procs">Processes</button><button data-v="svcs">Services</button><button data-v="perf">Performance</button></div>
+      <div class="acts"><button class="btn sm ghost" data-tech aria-pressed="false">Show technical details</button><button class="btn sm ghost" data-undo-all>Undo all</button><button class="btn sm" data-ease-all>Ease all</button></div></div>
     <p class="hog-intro"></p>
     <div class="hog-tools" hidden><input class="field sm" type="search" placeholder="Search" aria-label="Search processes or services" data-find><label class="chk" data-svc-run><input type="checkbox"> Running only</label><span class="spacer"></span><span class="muted small" data-count></span><button class="btn sm ghost" data-svc-open data-tip="Windows' own Services window, where a service can be started, stopped or set up.">Open Services</button></div>
     <div class="hog-wrap"><table><thead></thead><tbody></tbody></table><div class="perf-grid" hidden></div></div>
-    <div class="acts"><button class="btn sm ghost" data-tech aria-pressed="false">Show technical details</button><span class="muted small hog-note"></span><div class="spacer"></div>
-      <button class="btn ghost" data-undo-all>Undo all</button><button class="btn" data-ease-all>Ease all</button><button class="btn primary" data-x>Done</button></div></div>`;
+    <p class="muted small hog-note"></p>`;
+  const held = () => bg.closest("[inert]") || document.hidden;  // a question is open over it, or Lanes is hidden
   let open = true, rows = [], apps = { apps: [], hidden: 0, system: [] }, busyNow = false, loaded = false, showSys = false;
   let procs = [], svcs = { list: [] }, sortBy = ["ram", -1], find = "", runOnly = false, perfH = [], perfPrev = null;
   const asked = new Set();  // apps asked to close that may be showing a "save changes?" prompt
@@ -2760,7 +2765,7 @@ async function showHogs(view = "busy") {
   const INTRO = {
     busy: `Background apps using your processor or graphics card right now. <b>Ease</b> lowers an app's priority so the one you're using goes first; <b>Pause</b> freezes it, freeing CPU and GPU; <b>End task</b> ends it now. Riot, Vanguard and Windows itself are never listed.`,
     all: `Everything running, idle apps too. <b>Close</b> is like clicking its X, so it can ask you to save. <b>End task</b> stops it at once, and anything not saved is lost.`,
-    procs: `Everything running, one row each. Click a column to sort. <b>End task</b> ends that one process. Windows' own and protected processes are shown with nothing to press; Riot, Vanguard and other anti-cheat are never listed.`,
+    procs: `Everything running, one row each. Click a column to sort. <b>End task</b> ends that one process. Windows' own and protected processes are shown with nothing to press.`,
     svcs: `Windows services and whether they run. Lanes only lists them; to start, stop or change one, use <b>Open Services</b>. Anti-cheat services are never listed.`,
     perf: `Live use over the last minute.`,
   };
@@ -2815,7 +2820,7 @@ async function showHogs(view = "busy") {
         : svcs.error && view === "svcs" ? `<tr><td colspan="4" class="muted">${esc(svcs.error)}</td></tr>`
         : list.length ? list.slice(0, 400).map(view === "procs" ? procRow : svcRow).join("") + (list.length > 400 ? `<tr><td colspan="${cols}" class="muted small">${list.length - 400} more: search to narrow the list</td></tr>` : "")
         : `<tr><td colspan="${cols}" class="muted">Nothing matches</td></tr>`);
-      $(".hog-note", bg).textContent = "Riot, Vanguard and other anti-cheat are never listed.";
+      $(".hog-note", bg).textContent = "Vanguard and other anti-cheat are never listed.";
       return;
     }
     const cols = view === "busy" ? 6 : 5;
@@ -2827,13 +2832,13 @@ async function showHogs(view = "busy") {
       : (list.length ? list.map(r => view === "busy" ? hogRow(r) : appRow(r, asked)).join("")
       : `<tr><td colspan="${cols}" class="muted">${view === "busy" ? "Nothing in the background is using much right now." : "No apps to close."}</td></tr>`) + sysPart);
     $(".hog-note", bg).textContent = view === "busy" ? "Changes stay until you undo them or quit Lanes."
-      : "Riot, Vanguard and other anti-cheat are never listed.";
+      : "Vanguard and other anti-cheat are never listed.";
     $("[data-undo-all]", bg).hidden = $("[data-ease-all]", bg).hidden = view !== "busy";
     $("[data-undo-all]", bg).disabled = !rows.some(r => r.eased || r.held);
     $("[data-ease-all]", bg).disabled = !rows.some(r => easable(r));
   };
   const load = async () => {
-    if (busyNow || !open || bg.inert || document.hidden) return;
+    if (busyNow || !open || held()) return;
     busyNow = true;
     const want = view;
     try {
@@ -2845,7 +2850,7 @@ async function showHogs(view = "busy") {
         apps = await call("apps");
         for (const k of [...asked]) if (!apps.apps.some(a => a.key === k)) asked.delete(k);  // it closed
       }
-      if (!open || bg.inert || document.hidden || want !== view) return;
+      if (!open || held() || want !== view) return;
       loaded = true;
       draw();
       if (want === "svcs") return;
@@ -2853,15 +2858,15 @@ async function showHogs(view = "busy") {
       if (need.length) {
         const got = await call("app_icons", need) || {};
         for (const i of need) ICO[i] = got[i] || "";
-        if (open && !bg.inert && !document.hidden && want === view) draw();
+        if (open && !held() && want === view) draw();
       }
     } catch { /* call already showed the error; keep refreshing */ }
     finally { busyNow = false; if (open && want !== view) load(); }
   };
-  const tech = on => { $(".hogs", bg).classList.toggle("tech-on", on); $("[data-tech]", bg).textContent = on ? "Hide technical details" : "Show technical details"; $("[data-tech]", bg).setAttribute("aria-pressed", on); localStorage.setItem("lanes-tech", on ? "1" : ""); };
+  const tech = on => { bg.classList.toggle("tech-on", on); $("[data-tech]", bg).textContent = on ? "Hide technical details" : "Show technical details"; $("[data-tech]", bg).setAttribute("aria-pressed", on); localStorage.setItem("lanes-tech", on ? "1" : ""); };
   tech(!!localStorage.getItem("lanes-tech"));
-  $("[data-tech]", bg).onclick = () => tech(!$(".hogs", bg).classList.contains("tech-on"));
-  seg($("#hog-view", bg), view, v => { view = v; loaded = false; find = ""; $("[data-find]", bg).value = ""; draw(); load(); });
+  $("[data-tech]", bg).onclick = () => tech(!bg.classList.contains("tech-on"));
+  seg($("#hog-view", bg), view, v => { view = hogView = v; loaded = false; find = ""; $("[data-find]", bg).value = ""; draw(); load(); });
   $("[data-find]", bg).addEventListener("input", e => { find = e.target.value; draw(); });
   $("[data-svc-run] input", bg).addEventListener("change", e => { runOnly = e.target.checked; draw(); });
   let sampleTimer, listTimer, cycle = 0;
@@ -2891,9 +2896,9 @@ async function showHogs(view = "busy") {
     if (!document.hidden && open) { sample(); again(); }
   }
   const close = () => {
-    open = false; visibility(); document.removeEventListener("visibilitychange", visibility); unmount();
+    open = false; closeHogs = null; visibility(); document.removeEventListener("visibilitychange", visibility); bg.remove();
     const left = rows.filter(r => r.eased || r.held).length;
-    if (left) toast(`${left} app${left > 1 ? "s" : ""} still eased or paused. Lanes memory manager › Undo all puts them back.`, 4500);
+    if (left) toast(`${left} app${left > 1 ? "s" : ""} still eased or paused. Memory › Busy now › Undo all puts them back.`, 4500);
   };
   const endTree = async (label, key, pids, btn) => {  // asks first, naming what ends and what stays; true when it went ahead
     const t = await call("app_tree", key, pids);
@@ -2909,7 +2914,6 @@ async function showHogs(view = "busy") {
     return true;
   };
   bg.addEventListener("click", async e => {
-    if (e.target === bg || e.target.closest("[data-x]")) return close();
     const b = e.target.closest("[data-hog]");
     if (b && (b.dataset.hog === "end" || b.dataset.hog === "tree")) {
       const r = rows.find(x => x.name === b.dataset.n);
@@ -2987,7 +2991,8 @@ async function showHogs(view = "busy") {
       draw();
     }
   });
-  const unmount = mountModal(bg, close);
+  $("#v-memory .stack").append(bg);
+  closeHogs = close;
   draw();
   document.addEventListener("visibilitychange", visibility);
   visibility();
@@ -3060,6 +3065,7 @@ function showTab(v) {
   tab = v;
   $$(".view").forEach(el => el.classList.toggle("on", el.id === "v-" + v));
   pagePolls.forEach(update => { if (update.view !== v) update(); });
+  if (v !== "memory") closeHogs?.();
   window.shellTab?.(v);
   if (v === "mouse") {
     loadMouse(); loadDpi();
@@ -3076,6 +3082,7 @@ function showTab(v) {
   if (v === "search") loadFind();
   if (v === "speed") loadSpeed();
   if (v === "files") loadFiles();
+  if (v === "memory") loadHogs();
   if (v === "convert") loadConvert();
   if (v === "apps") loadApps();
   if (v === "torrents") loadTorrents();
@@ -3295,11 +3302,11 @@ function searchItems() {
     ["Event log, crashes and errors", "PC", () => goTab("pc", "#ev-card")],
     ["Uninstall apps, app sizes", "PC", () => goTab("pc", "#ia-card")],
     ["Find duplicate files", "PC", () => goTab("pc", "#du-card")],
-    ["Lanes memory manager", "Action", () => showHogs()],
-    ["Processes", "Memory manager", () => showHogs("procs")],
-    ["Services", "Memory manager", () => showHogs("svcs")],
-    ["Performance graphs", "Memory manager", () => showHogs("perf")],
-    ["All apps", "Memory manager", () => showHogs("all")],
+    ["Memory: what is running", "Your PC", () => showHogs()],
+    ["Processes", "Memory", () => showHogs("procs")],
+    ["Services", "Memory", () => showHogs("svcs")],
+    ["Performance graphs", "Memory", () => showHogs("perf")],
+    ["All apps", "Memory", () => showHogs("all")],
     ["Add a game", "Action", () => $("#add-game").click()],
     ["Turn the mode off", "Mode", () => S.armed && call("activate", null).then(() => { S.armed = null; renderTiles(); loadNow(); })],
     ["Check for updates", "Settings", () => goTab("settings", "#s-check")],

@@ -144,3 +144,5 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 ## License
 
 MIT — see [`LICENSE`](LICENSE). The download also holds libtorrent (BSD) for Torrents, with [its own licence](build/libtorrent-license.txt).
+
+Internet speed uses [Blip](https://picogeeks.com/tools/blip/) by Soumitri Pattnaik, copyright 2026, under the [MIT licence](web/blip-license.txt). The fonts for the styles (Inter, VT323, Chakra Petch, Source Serif 4, Archivo and Manrope) are under the [Open Font License](web/fonts).

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Lanes</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="styles.css">
 <script>/* theme before first paint: no flash */
   (function () { var t = localStorage.getItem("lanes-theme") || "auto";
     var dark = t === "dark" || t === "black" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -153,7 +154,7 @@
           <div class="spacer"></div>
           <button class="btn ghost" id="add-game" data-tip="Pick a game's .exe that Lanes doesn't find on its own."><svg class="i"><use href="#plus"/></svg>Add game</button>
           <button class="btn ghost" id="free-ram" data-tip="Trims background apps' memory. Nothing is closed or paused."><svg class="i"><use href="#broom"/></svg>Free RAM now</button>
-          <button class="btn ghost" id="free-cpu" data-tip="See which background apps use your CPU and graphics card, and ease, pause or close them."><svg class="i"><use href="#zap"/></svg>Lanes memory manager</button>
+          <button class="btn ghost" id="free-cpu" data-tip="See which background apps use your CPU and graphics card, and ease, pause or close them."><svg class="i"><use href="#zap"/></svg>Memory</button>
           <button class="btn ghost" id="edit-modes" data-tip="Opens profiles.json: games, pause and boost lists per mode.">Edit modes</button>
         </div>
       </div>
@@ -433,6 +434,7 @@
         <aside class="fx-view" id="fx-view" aria-label="Preview"></aside></div>
       <div class="fx-foot" id="fx-foot" role="status" hidden></div>
     </div></div>
+    <div class="view" id="v-memory"><div class="stack"></div></div>
     <div class="view" id="v-apps"><div class="stack">
       <div id="ap-body"><div id="ap-side" role="group" aria-label="Groups"></div>
         <div id="ap-mid"><label class="fx-find"><svg class="i"><use href="#search"/></svg><input id="ap-q" placeholder="Search, or find a new app" spellcheck="false" autocomplete="off" aria-label="Search your apps, or find a new one"></label>
@@ -491,12 +493,36 @@
             <span class="spacer"></span><button class="btn sm" id="film-all" data-tip="Lanes finds each scene and saves its sharpest picture">One from each scene</button><button class="btn sm primary" id="film-save">Save this frame</button></div></div></div>
     </div></div>
     <div class="view" id="v-speed"><div class="stack">
-      <div class="sp-hero"><div class="sp-big"><span id="sp-num" class="off">—</span><span id="sp-unit"></span></div>
+      <section class="bp" aria-label="Internet speed test">
+        <div class="hd0">
+          <div><div class="logo" role="img" aria-label="Lanes"></div><div class="d">speed test</div></div>
+          <div id="sp-info"></div>
+          <fieldset><legend class="b">SPEED TRENDS</legend><div id="sp-trends"></div></fieldset>
+        </div>
+        <div class="two">
+          <fieldset><legend>CONNECTION PROFILE</legend><div class="kv" id="sp-profile"></div></fieldset>
+          <fieldset><legend class="b">EDGE &amp; ROUTE</legend><div class="kv" id="sp-route"></div></fieldset>
+        </div>
+        <div class="three" id="sp-cards"></div>
+        <div class="full"><i role="progressbar" aria-label="Test progress" aria-valuemin="0" aria-valuemax="100"></i><b class="g"></b></div>
         <div id="sp-what" role="status"></div>
-        <svg id="sp-line" viewBox="0 0 600 90" preserveAspectRatio="none" aria-hidden="true"><path/></svg>
-        <button class="btn primary" id="sp-go">Test speed</button></div>
-      <div id="sp-cells"></div><div id="sp-log"></div>
-      <p class="small muted">The test sends and fetches plain data for about 15 seconds, through Cloudflare's public speed test. Cloudflare sees your internet address, as any website does. On a very fast line it can use over 1 GB, so mind a data limit. The results stay on this PC.</p>
+        <div id="sp-summary"></div>
+        <fieldset class="history"><legend>HISTORY</legend>
+          <div class="hrow">
+            <div class="actions">
+              <button data-sp="o"></button><button data-sp="/">[/] Filter</button><button data-sp="e">[E] Export</button>
+            </div>
+            <span id="sp-stats"></span>
+          </div>
+          <input id="sp-filter" type="search" aria-label="Filter speed history" placeholder="Date, score or hint" hidden>
+          <div id="sp-log"></div>
+        </fieldset>
+        <div class="keys" aria-label="Test controls"></div>
+        <dialog id="sp-dialog" aria-labelledby="sp-title">
+          <button class="close" aria-label="Close" autofocus>×</button>
+          <h2 id="sp-title"></h2><div id="sp-body"></div>
+        </dialog>
+      </section>
     </div></div>
     <div class="view" id="v-search"><div class="stack">
       <div class="card"><div class="card-head"><h2>Find a file</h2><span class="sub" id="fd-sub"></span></div>
@@ -1049,5 +1075,6 @@
 <script src="look.js"></script>
 <script src="home.js"></script>
 <script src="shell.js"></script>
+<script src="styles.js"></script>
 </body>
 </html>

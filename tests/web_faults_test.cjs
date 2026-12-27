@@ -463,7 +463,8 @@ async function runAll() {
     ctx.window = ctx;
     vm.runInNewContext(slice + "\nfunction setApi(v){ api = v; }", ctx);
     ctx.setApi({ procs: async () => [{ pid: 2, name: "b.exe", cpu: 1, ram: 100, can: "end" }, { pid: 1, name: "a.exe", cpu: 5, ram: 50, can: "end" }], perf: async () => ({ t: 1, cpu: 1, ram: 1, ram_total: 16, cores: [1], procs: 2, up: 100 }), app_icons: async () => ({}) });
-    ctx.showHogs("procs");
+    doc.body.append(Object.assign(doc.createElement("div"), { id: "v-memory", innerHTML: `<div class="stack"></div>` }));
+    ctx.shellGo = () => ctx.loadHogs(); ctx.showHogs("procs");
     await new Promise(r => setImmediate(r));
     const th = doc.querySelector('th[data-sort="name"]');
     assert.ok(th, "name sort header exists");

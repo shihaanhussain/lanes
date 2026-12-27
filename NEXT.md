@@ -2,6 +2,14 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.69.0
+
+- Looks: `web/styles.js` and `web/styles.css`, on top of `look.js`, which keeps colour, light and backdrop. Normal sets nothing on the page, so none of the rules apply. The owner saw the preview and said yes on 27 December 2026; the terminal look is the favourite, and Bold and the font choice were added that day.
+- Animations step about ten times a second instead of every frame, stand still when Lanes isn't in front, and stop when hidden.
+- The line above the dock reads `dl_live`, which touches no disk. `dl_state` hands out one-time messages, so nothing else may poll it.
+- Internet speed: Codex wrote the engine and page after Blip (MIT). Tests use this PC only; the real server isn't tried by them.
+- Memory is a page (`v-memory`), built when it opens and stopped when you leave.
+
 # Lanes 1.68.1
 
 - Fixes only, the build meant for going public. Codex, Antigravity, Grok Build and Grok Bot each looked for faults in their own part; every finding was read, tested and often changed before it went in.

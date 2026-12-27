@@ -910,6 +910,12 @@ def state():
             "held": game, "limits": LIMITS, **want, "helper": dict(dltools.STATE)}
 
 
+def live():
+    """The downloads running now, for the line above the dock. Reads nothing from disk."""
+    with _LOCK:
+        return [{k: j.get(k) for k in ("pct", "speed", "eta", "size")} for j in JOBS if j["state"] == "running"]
+
+
 def moved(paths):
     """Finished files that Lanes moved itself, old place to new."""
     _load()
