@@ -1,5 +1,7 @@
 # Lanes
 
+> **Windows 11 only.** There is no Mac or Linux version.
+
 A Windows 11 desktop & laptop control hub that tunes your PC only while you need it — gaming, coding, rendering, streaming, or local AI — and restores every setting cleanly when you stop.
 
 ## Install Lanes
