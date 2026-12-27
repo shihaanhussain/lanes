@@ -17,25 +17,29 @@ const Top = (() => {  // the space beside the clock: what's playing on the left,
     if (d) { say($(".t-disk span"), d.root); say($(".t-disk b"), `${d.free >= 1024 ** 3 ? Math.floor(d.free / 1024 ** 3) + " GB" : fmtB(d.free)} free`); }
   }
   async function read() {
-    clearTimeout(timer); timer = 0; if (!seen()) return;
+    clearTimeout(timer); timer = 0; if (!seen()) { ++rev; return; }
     timer = -1; const mine = ++rev; let m; try { m = await api.playback(); } catch { m = null; }
-    if (mine !== rev) return;
+    if (mine !== rev || !seen()) { if (timer === -1) timer = 0; return; }
     const on = !!m?.available, was = np.hidden; np.hidden = !on;
     if (on) {
       say($("b", np), m.title); say($("small", np), m.artist || ""); np.title = [m.title, m.artist].filter(Boolean).join(" · ");
+      const had = keys.contains(document.activeElement) ? document.activeElement.dataset.play : "";
       setVal(keys, [["previous", "prev", "Previous"], m.playing ? ["pause", "pause", "Pause"] : ["play", "play", "Play"], ["next", "skip", "Next"]].map(([k, i, n]) => `<button data-play="${k}" aria-label="${n}" ${m.actions.includes(k) ? "" : "disabled"}>${icon(i)}</button>`).join(""));
+      if (had) (keys.querySelector(`[data-play="${had}"]`) || (had === "pause" || had === "play" ? keys.querySelector('[data-play="play"],[data-play="pause"]') : null))?.focus({ preventScroll: true });
       keys.dataset.source = m.source;
       const now = [m.source, m.title, m.artist].join("|");
       if (now !== track) { track = now; img.hidden = true; api.playback_art(m.source).then(u => { if (u && track === now) { img.src = u; img.hidden = false; } }).catch(() => {}); }
     } else { track = ""; img.hidden = true; img.removeAttribute("src"); }
     if (was !== np.hidden) Home.layout();
-    timer = setTimeout(read, on ? 4000 : 10000);
+    timer = seen() ? setTimeout(read, on ? 4000 : 10000) : 0;
   }
-  keys.addEventListener("click", async e => {
+  keys.addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
-    ++rev; clearTimeout(timer);
-    try { await call("playback", b.dataset.play, keys.dataset.source); } catch { /* call() has said what went wrong */ }
-    timer = setTimeout(read, 350);
+    busy(b, async () => {
+      ++rev; clearTimeout(timer); timer = 0;
+      try { await call("playback", b.dataset.play, keys.dataset.source); } catch { /* call() has said what went wrong */ }
+      if (seen()) timer = setTimeout(read, 350);
+    });
   });
   img.onerror = () => { img.hidden = true; };
   $("#top-r").addEventListener("click", e => { const b = e.target.closest("[data-top]"); if (b) runTool(b.dataset.top); });
@@ -77,7 +81,7 @@ const Home = (() => {
   function draw() {
     const modes = list(), n = modes.length, at = modes.findIndex(m => m.name === cur), m0 = modes[at];
     if (!m0) return;
-    const onCard = stage.contains(document.activeElement);
+    const onCard = stage.contains(document.activeElement), onRow = alt.lastChild?.contains(document.activeElement);
     modes.forEach((m, i) => {
       const t = stage.children[i]; let d = ((i - at) % n + n) % n; if (d > n / 2) d -= n;
       const a = Math.abs(d), inner = a * 600 - 269, outer = Math.min(a * 600 + 269, half), seen = !a || outer - inner > 60;
@@ -86,11 +90,13 @@ const Home = (() => {
       t.style.setProperty("--shift", a && seen ? `${Math.sign(d) * ((inner + outer) / 2 - a * 600) / .84}px` : "0px");
       t.style.setProperty("--room", a && seen ? `${(outer - inner) / .84 / .72 - 24}px` : "560px");
       t.classList.toggle("c", !a); t.classList.toggle("on", isOn(m)); t.classList.toggle("wait", m.name === S.armed && !isOn(m));
-      say($("p", t), line(m)); const b = $(".go", t); say(b, word(m)); b.tabIndex = a ? -1 : 0; b.disabled = !a && !!turning;
+      say($("p", t), line(m)); const b = $(".go", t), w = word(m); say(b, w); b.setAttribute("aria-label", `${w}: ${m.name}`); b.tabIndex = a ? -1 : 0; b.disabled = !a && !!turning;
       const s = alt.lastChild.children[i]; s.classList.toggle("s", !a); s.classList.toggle("o", isOn(m)); s.setAttribute("aria-current", !a);
     });
     if (onCard && !$(".ht.c .go", stage).matches(":focus")) $(".ht.c .go", stage).focus({ preventScroll: true });
-    say($("h2", alt), m0.name); say($("p", alt), line(m0)); say($(".go", alt), word(m0)); $(".go", alt).disabled = !!turning; alt.classList.toggle("on", isOn(m0));
+    if (onRow && !$(".s", alt.lastChild)?.matches(":focus")) $(".s", alt.lastChild)?.focus({ preventScroll: true });
+    const w0 = word(m0);
+    say($("h2", alt), m0.name); say($("p", alt), line(m0)); say($(".go", alt), w0); $(".go", alt).setAttribute("aria-label", `${w0}: ${m0.name}`); $(".go", alt).disabled = !!turning; alt.classList.toggle("on", isOn(m0));
     if (draw.seen !== cur + app.className) { draw.seen = cur + app.className;
       const centre = how => { const s = $(".s", alt), box = alt.lastChild; if (s && s.offsetParent) box.scrollTo({ left: s.offsetLeft - box.clientWidth / 2 + s.offsetWidth / 2, top: s.offsetTop - box.clientHeight / 2 + s.offsetHeight / 2, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : how }); more(); };
       centre(draw.ready ? "smooth" : "instant"); draw.ready = true; clearTimeout(draw.t); draw.t = setTimeout(centre, 420, "smooth"); }  // once more when the sizes have settled
@@ -107,7 +113,7 @@ const Home = (() => {
   function pick(on) {  // the big card, one mode at a time, opened from the row and closed once a mode is on
     if (picking === on) return;
     picking = on; window.Look.apply();
-    (on ? $(".ht.c .go", stage) : $(".more", alt))?.focus({ preventScroll: true, focusVisible: false });
+    if (tab === "overview" && !$("dialog[open], .modal-bg, .pop")) (on ? $(".ht.c .go", stage) : $(".more", alt))?.focus({ preventScroll: true, focusVisible: false });
   }
   const more = () => { const b = alt.lastChild; if (!b) return; b.classList.toggle("more-l", b.scrollLeft > 4); b.classList.toggle("more-r", b.scrollLeft + b.clientWidth < b.scrollWidth - 4); };
   const go = d => { const m = list(), n = m.length; if (n) { cur = m[((m.findIndex(x => x.name === cur) + d) % n + n) % n].name; draw(); window.Look.play(); } };
@@ -116,7 +122,7 @@ const Home = (() => {
     turning = 1; const want = S.armed === cur ? null : cur;
     try {
       S.armed = await call("activate", want); S.live = false; S.since = null; S.status = S.armed ? "waiting" : "off"; if (S.armed) S.running = true;
-      uses[want] = (uses[want] || 0) + (want ? 1 : 0); window.Look.arrive(); if (picking && S.armed) setTimeout(() => pick(false), 1700);
+      uses[want] = (uses[want] || 0) + (want ? 1 : 0); window.Look.arrive(); if (picking && S.armed) setTimeout(() => { if (picking && tab === "overview" && !app.matches(".tools-on, .look-on")) pick(false); }, 1700);
     } catch { /* call() has said what went wrong */ } finally { turning = 0; renderTiles(); render(); renderNow(); }
   }
 
@@ -131,7 +137,7 @@ const Home = (() => {
   async function readControls() {
     if (document.hidden || tab !== "overview" || performance.now() < busyUntil) return;
     const mine = ++controlsRevision;
-    let c; try { c = await api.home_controls(); } catch { c = {}; }
+    let c; try { c = (await api.home_controls()) || {}; } catch { c = {}; }
     if (mine !== controlsRevision || performance.now() < busyUntil) return;
     const d = $("#h-dnd"); d.disabled = !c.dnd?.supported; d.classList.toggle("y", !!c.dnd?.enabled); d.setAttribute("aria-pressed", !!c.dnd?.enabled); say($("small", d), !c.dnd?.supported ? "Not available" : c.dnd.enabled ? "On" : "Off");
     $("#h-sound").disabled = c.volume == null; put("sound", c.volume ?? 0, c.volume == null ? "No sound device" : c.mute ? "Muted" : `${c.volume}%`);
@@ -195,8 +201,12 @@ const Home = (() => {
     const m = g.createRadialGradient(0, 0, W * .2, 0, 0, W * .44); m.addColorStop(0, "rgba(0,0,0,.94)"); m.addColorStop(1, "rgba(0,0,0,0)");
     g.fillStyle = m; g.fillRect(-W, -W, 2 * W, 2 * W); g.restore(); g.globalCompositeOperation = "source-over";
   }
-  const ledges = () => [...(app.classList.contains("row") ? alt.lastChild.children : app.classList.contains("names") ? [] : $$(".ht.c", stage)), ...(app.classList.contains("no-ctl") ? [] : ctl.children)];
-  addEventListener("focus", readControls); setInterval(readControls, 10000);
+  const ledges = () => [...(app.classList.contains("row") ? (alt.lastChild?.children || []) : app.classList.contains("names") ? [] : $$(".ht.c", stage)), ...(app.classList.contains("no-ctl") ? [] : ctl.children)];
+  let ctlTimer = 0;
+  function syncCtlTimer() { clearInterval(ctlTimer); ctlTimer = document.hidden ? 0 : setInterval(readControls, 10000); }
+  addEventListener("focus", readControls);
+  document.addEventListener("visibilitychange", () => { syncCtlTimer(); if (!document.hidden) readControls(); });
+  syncCtlTimer();
   addEventListener("pywebviewready", async () => { try { uses = await api.mode_uses(); render(); } catch { /* the usual order */ } });
   return { render, layout, paint, ledges, readControls, go, turn, pick, get picking() { return picking; }, set picking(v) { picking = v; }, get current() { return cur; } };
 })();

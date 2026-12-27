@@ -4,6 +4,7 @@ const num = n => n.toLocaleString(), filesN = n => `${num(n)} file${n === 1 ? ""
 const TD_MODE = { off: "Lanes leaves new files alone.", suggest: "Lanes counts new files and moves them only when you say so.",
   auto: "Lanes tidies new files once they finish downloading, and waits while you play. Files already there stay until you tidy them." };
 const loadTidy = pagePoll("downloads", 400, () => call("tidy_state"), s => {
+  if (!s || !s.job) return false;
   TD.s = s; renderTidy();
   if (s.job.running) { TD.run = true; return true; }
   if (!TD.run) return;
@@ -34,15 +35,15 @@ function planHtml() {
     ${stays}<div class="td-acts"><button class="btn ghost" data-td="close">Cancel</button><button class="btn primary" data-td="go" ${tdLeft() ? "" : "disabled"}>Move ${filesN(tdLeft())}</button></div></div>`;
 }
 function renderTidy() {
-  const active = document.activeElement;
-  const focus = ["tdOpen", "tdI", "tdG"].find(k => k in active.dataset);
+  const active = document.activeElement, ds = active?.dataset || {};
+  const focus = ["tdOpen", "tdI", "tdG", "tdLook", "tdNew", "tdSkip", "tdOff", "tdUp", "tdEdit", "tdGone", "tdLog", "tdUndo"].find(k => k in ds);
+  const focusVal = focus ? ds[focus] : "", focusI = ds.i ?? "";
   const s = TD.s, j = s.job, keep = $(".td-list")?.scrollTop;
   $("#td-roots").innerHTML = s.roots.map((r, k) => `<div class="tn-row"><div class="st-n"><b>${esc(r.name)}</b> <span class="muted small">${r.here ? `${r.loose === 1 ? "1 loose file" : `${num(r.loose)} loose files`}${r.new ? `, ${num(r.new)} new to tidy` : ""}` : "Not here right now"}</span><div class="muted small">${esc(r.path)}</div></div>
       ${r.new && r.here ? `<button class="btn sm ghost" data-td-skip="${k}">Leave the new ones</button><button class="btn sm" data-td-new="${k}">See the new ones</button>` : ""}
       <button class="btn sm" data-td-look="${k}" ${r.here && !j.running && !TD.busy ? "" : "disabled"}>See what would move</button>${k ? `<button class="btn sm ghost" data-td-off="${k}">Remove</button>` : ""}</div>`).join("");
   $("#td-plan").innerHTML = j.running ? `<div class="dl-card"><div class="td-run"><b>${j.undo ? "Putting files back" : "Moving files"}</b> <span class="muted">${num(j.at)} of ${num(j.total)}</span><span class="spacer"></span><button class="btn sm" data-td="stop">Stop</button></div><div class="st-track"><i style="width:${100 * j.at / (j.total || 1)}%"></i></div></div>` : planHtml();
   $$("#td-plan [data-some]").forEach(x => x.indeterminate = true);
-  if (focus) $$("#td-plan button, #td-plan input").find(x => x.dataset[focus] === active.dataset[focus])?.focus({ preventScroll: true });
   if (keep && $(".td-list")) $(".td-list").scrollTop = keep;
   seg($("#td-mode"), s.mode, async v => { const why = await call("tidy_mode", v); if (why) toast(why); loadTidy(); });
   $("#td-says").textContent = TD_MODE[s.mode];
@@ -50,8 +51,11 @@ function renderTidy() {
       ${k ? `<button class="btn sm ghost" data-td-up="${esc(r.id)}">Move up</button>` : ""}<button class="btn sm ghost" data-td-edit="${esc(r.id)}">Edit</button><button class="btn sm ghost" data-td-gone="${esc(r.id)}">Remove</button></div>`).join("") || `<div class="muted small">No rules, so nothing moves.</div>`;
   $("#td-past").hidden = !s.log.length;
   $("#td-log").innerHTML = s.log.map(b => `<div class="tn-row"><div class="st-n">${filesN(b.count)} in ${esc(b.folder)}${b.auto ? ", automatically" : ""} <span class="muted small">${ago(b.t)}${b.left < b.count ? `, ${num(b.count - b.left)} put back` : ""}</span></div>
-      <button class="btn sm ghost" data-td-log="${b.id}">${TD.log[b.id] ? "Hide" : "Show"}</button>${b.left ? `<button class="btn sm" data-td-undo="${b.id}" ${j.running ? "disabled" : ""}>Undo${b.left > 1 ? " all" : ""}</button>` : ""}</div>
-      ${TD.log[b.id] ? `<div class="td-files">${TD.log[b.id].map(i => `<div class="dl-item"><span class="st-n">${esc(i.new)} <span class="muted">${i.back ? "put back" : `in ${esc(i.to)}`}</span></span>${i.back ? "" : `<button class="btn sm ghost" data-td-undo="${b.id}" data-i="${i.i}" ${j.running ? "disabled" : ""}>Undo</button>`}</div>`).join("")}</div>` : ""}`).join("");
+      <button class="btn sm ghost" data-td-log="${esc(b.id)}">${TD.log[b.id] ? "Hide" : "Show"}</button>${b.left ? `<button class="btn sm" data-td-undo="${esc(b.id)}" ${j.running ? "disabled" : ""}>Undo${b.left > 1 ? " all" : ""}</button>` : ""}</div>
+      ${TD.log[b.id] ? `<div class="td-files">${TD.log[b.id].map(i => `<div class="dl-item"><span class="st-n">${esc(i.new)} <span class="muted">${i.back ? "put back" : `in ${esc(i.to)}`}</span></span>${i.back ? "" : `<button class="btn sm ghost" data-td-undo="${esc(b.id)}" data-i="${i.i}" ${j.running ? "disabled" : ""}>Undo</button>`}</div>`).join("")}</div>` : ""}`).join("");
+  if (focus && (!active || !active.isConnected)) {
+    $$("#td-card button, #td-card input").find(x => x.dataset[focus] === focusVal && (!focusI || x.dataset.i === focusI))?.focus({ preventScroll: true });
+  }
 }
 async function tidyLook(k, fresh) {
   if (TD.busy) return;
@@ -85,28 +89,27 @@ $("#td-card").addEventListener("change", e => {
   else return;
   renderTidy();
 });
-$("#td-card").addEventListener("click", async e => {
+$("#td-card").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   const d = b.dataset, tell = why => { if (why) toast(why, 5000); };
   if (d.tdLook != null) return tidyLook(+d.tdLook, false);
   if (d.tdNew != null) return tidyLook(+d.tdNew, true);
   if (d.tdOpen != null) { const f = tdGroups()[+d.tdOpen][0]; TD.open.has(f) ? TD.open.delete(f) : TD.open.add(f); return renderTidy(); }
   if (d.td === "close") { TD.plan = null; return renderTidy(); }
-  if (d.tdEdit) return editRule(TD.s.rules.find(r => r.id === d.tdEdit));
-  if (b.id === "td-new") return editRule({});
-  if (d.tdLog) { TD.log[d.tdLog] ? delete TD.log[d.tdLog] : TD.log[d.tdLog] = await call("tidy_batch", d.tdLog); return renderTidy(); }
-  if (d.td === "go") {
-    const why = await busy(b, () => call("tidy_go", TD.plan.id, [...TD.skip]));
-    tell(why); TD.run = !why; TD.plan = null;
-  }
-  else if (d.td === "stop") await call("tidy_stop");
-  else if (d.tdUndo) { const why = await call("tidy_undo", d.tdUndo, d.i == null ? null : +d.i); tell(why); TD.run = !why; TD.log = {}; }
-  else if (d.tdSkip != null) await call("tidy_dismiss", TD.s.roots[+d.tdSkip].path);
-  else if (d.tdOff != null) await call("tidy_root", TD.s.roots[+d.tdOff].path, false);
-  else if (b.id === "td-add") { const p = await call("pick_folder"); if (!p) return; tell(await call("tidy_root", p, true)); }
-  else if (d.tdUp) { await call("tidy_rule_do", "up", d.tdUp); TD.plan = null; }
-  else if (d.tdGone) { const r = TD.s.rules.find(x => x.id === d.tdGone); if (!(await modal({ title: `Remove the rule ${r.name}?`, body: "Files it already moved stay where they are.", ok: "Remove" }))) return; await call("tidy_rule_do", "remove", d.tdGone); TD.plan = null; }
-  else if (b.id === "td-reset") { if (!(await modal({ title: "Go back to the six starting rules?", body: "Rules you added or changed are removed.", ok: "Go back" }))) return; await call("tidy_rule_do", "reset"); TD.plan = null; }
-  else return;
-  loadTidy();
+  if (d.tdEdit) return busy(b, () => editRule(TD.s.rules.find(r => r.id === d.tdEdit)));
+  if (b.id === "td-new") return busy(b, () => editRule({}));
+  if (d.tdLog) return busy(b, async () => { TD.log[d.tdLog] ? delete TD.log[d.tdLog] : TD.log[d.tdLog] = await call("tidy_batch", d.tdLog); renderTidy(); });
+  busy(b, async () => {
+    if (d.td === "go") { const why = await call("tidy_go", TD.plan.id, [...TD.skip]); tell(why); TD.run = !why; TD.plan = null; }
+    else if (d.td === "stop") await call("tidy_stop");
+    else if (d.tdUndo) { const why = await call("tidy_undo", d.tdUndo, d.i == null ? null : +d.i); tell(why); TD.run = !why; TD.log = {}; }
+    else if (d.tdSkip != null) await call("tidy_dismiss", TD.s.roots[+d.tdSkip].path);
+    else if (d.tdOff != null) await call("tidy_root", TD.s.roots[+d.tdOff].path, false);
+    else if (b.id === "td-add") { const p = await call("pick_folder"); if (!p) return; tell(await call("tidy_root", p, true)); }
+    else if (d.tdUp) { await call("tidy_rule_do", "up", d.tdUp); TD.plan = null; }
+    else if (d.tdGone) { const r = TD.s.rules.find(x => x.id === d.tdGone); if (!(await modal({ title: `Remove the rule ${r.name}?`, body: "Files it already moved stay where they are.", ok: "Remove" }))) return; await call("tidy_rule_do", "remove", d.tdGone); TD.plan = null; }
+    else if (b.id === "td-reset") { if (!(await modal({ title: "Go back to the six starting rules?", body: "Rules you added or changed are removed.", ok: "Go back" }))) return; await call("tidy_rule_do", "reset"); TD.plan = null; }
+    else return;
+    loadTidy();
+  });
 });

@@ -156,7 +156,7 @@ def _clean_rule(r):
         parts = rest.strip("\\").split("\\")
         if drive and not re.fullmatch(r"[A-Za-z]:", drive) or drive and not rest.startswith("\\") or not drive and rest.startswith("\\"):
             raise ValueError("Pick a folder on this PC's own drives.")
-        if BAD.search(HOLD.sub("", rest)) or any(p.strip(" .") != p or not p for p in parts) or len(out["to"]) > 200:
+        if BAD.search(HOLD.sub("", rest)) or any(not p or p.rstrip(" .") != p or p.lstrip(" ") != p for p in parts) or len(out["to"]) > 200:
             raise ValueError("That folder name won't work in Windows.")
         if drive and (_system(HOLD.sub("x", out["to"])) or cleaner._never(out["to"])):
             raise ValueError("Pick a folder with your own files.")
@@ -290,11 +290,18 @@ def _stays(f, names, dirs, dll, keep, now):
     return ""
 
 
+def _folder_part(text):
+    """A folder name. filedl.clean strips a leading dot, which a folder may keep."""
+    n = filedl.clean(text)
+    raw = str(text or "").lstrip()
+    return "." + n if raw.startswith(".") and not n.startswith(".") else n
+
+
 def _where(r, f, root):
     """(folder, file name) a rule gives this file. ValueError says why it can't."""
     folder = root
     if r["to"]:
-        parts = [filedl.clean(_fill(p, f)) for p in os.path.splitdrive(r["to"])[1].strip("\\").split("\\")]
+        parts = [_folder_part(_fill(p, f)) for p in os.path.splitdrive(r["to"])[1].strip("\\").split("\\")]
         drive = os.path.splitdrive(r["to"])[0]
         folder = os.path.join(drive + "\\" if drive else root, *parts)
     name = f["name"]

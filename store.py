@@ -7,7 +7,7 @@ Runtime hand-offs between Lanes' own processes (state.json, the queue, the admin
 live frame times) stay as small files in ~/.lanes: they change every second and are not worth remembering.
 SQLite in WAL mode, a fresh connection per call, so the window, the engine thread and the watcher can share it.
 """
-import json, os, sqlite3, sys, threading, time
+import json, os, re, sqlite3, sys, threading, time
 from pathlib import Path
 
 HOME = Path(os.environ.get("LANES_HOME") or Path.home() / ".lanes")
@@ -106,7 +106,13 @@ def get(key, default=None):
         row = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
     try:
         return json.loads(row[0]) if row else default
-    except ValueError:
+    except ValueError:  # damaged: the caller goes on with its default, and what was there is kept beside it
+        try:
+            kept = DB.with_name(f"damaged-{re.sub(r'[^a-z0-9_]', '', str(key).lower())}.txt")
+            if not kept.exists():
+                kept.write_text(str(row[0]), encoding="utf-8")
+        except OSError:
+            pass
         return default
 
 
@@ -144,6 +150,15 @@ def sessions(limit=None):
     return rows[::-1] if limit else rows
 
 
+def text_of(path):
+    """A file a person may have edited: UTF-8 as Notepad saves it, or this PC's older encoding."""
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return path.read_text()
+
+
 def _import_old_files(con):
     """First run after 1.3: bring in the JSON files earlier versions kept in ~/.lanes. Nothing is deleted."""
     have = {r[0] for r in con.execute("SELECT key FROM settings")}
@@ -151,17 +166,17 @@ def _import_old_files(con):
         f = HOME / name
         if key not in have and f.exists():
             try:
-                con.execute("INSERT INTO settings VALUES (?,?,?)", (key, json.dumps(json.loads(f.read_text())),
+                con.execute("INSERT INTO settings VALUES (?,?,?)", (key, json.dumps(json.loads(text_of(f))),
                                                                     f.stat().st_mtime))
             except (OSError, ValueError):
                 pass
     f = HOME / "rawaccel_dir.txt"
     if "rawaccel_dir" not in have and f.exists():
-        con.execute("INSERT INTO settings VALUES (?,?,?)", ("rawaccel_dir", json.dumps(f.read_text().strip()),
+        con.execute("INSERT INTO settings VALUES (?,?,?)", ("rawaccel_dir", json.dumps(text_of(f).strip()),
                                                             time.time()))
     f = HOME / "sessions.jsonl"
     if f.exists() and not con.execute("SELECT 1 FROM sessions LIMIT 1").fetchone():
-        for line in f.read_text().splitlines():
+        for line in f.read_bytes().splitlines():
             try:
                 rec = json.loads(line)
             except ValueError:
@@ -169,9 +184,11 @@ def _import_old_files(con):
             if not isinstance(rec, dict):
                 continue
             fps = rec.get("fps") if isinstance(rec.get("fps"), dict) else {}
+            fields = (rec.get("start"), rec.get("end"), rec.get("profile"), fps.get("game") or rec.get("game"))
+            if any(isinstance(v, (dict, list)) for v in fields):
+                continue
             con.execute("INSERT INTO sessions (start, end, profile, game, data) VALUES (?,?,?,?,?)",
-                        (rec.get("start"), rec.get("end"), rec.get("profile"), fps.get("game") or rec.get("game"),
-                         json.dumps(rec)))
+                        (*fields, json.dumps(rec)))
     con.commit()
 
 
@@ -183,7 +200,13 @@ def checkpoint():
 
 KEEP_ON_RESTORE = ("rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo",
                    "slot_restore","desktop_mouse_restore","res_on","mon_before","mon_ramp_before","mon_look_on","mode_look_prev","mon_layer",
-                   "tidy","tidy_seen","tidy_log","cli","phone","ai_on","ai_apps","proxies","proxy_use","proxy_undo")  # which folder's DLL Lanes loads is never taken from a backup file
+                   "tidy","tidy_seen","tidy_log","cli","phone","ai_on","ai_apps","proxies","proxy_use","proxy_undo",
+                   "removed_services","apo_config_backup","onboard_last_backup")  # which folder's DLL Lanes loads is never taken from a backup file
+
+
+def _stays(key):
+    """This PC's own notes, such as what Undo puts back: a backup neither removes nor replaces them."""
+    return key in KEEP_ON_RESTORE or key.endswith("_undo")
 
 
 def backup(dest):
@@ -204,7 +227,7 @@ def restore(src):
         # settings that name a folder on the PC the backup came from stay as they are here.
         settings = []
         for key, value, when in other.execute("SELECT key, value, updated FROM settings"):
-            if not isinstance(key, str) or not isinstance(value, str) or key in KEEP_ON_RESTORE:
+            if not isinstance(key, str) or not isinstance(value, str) or _stays(key):
                 continue
             json.loads(value)
             settings.append((key, value, float(when or 0)))
@@ -217,8 +240,8 @@ def restore(src):
     finally:
         other.close()
     with _db() as con:  # one transaction: all of it or none
-        marks = ",".join("?" * len(KEEP_ON_RESTORE))
-        con.execute(f"DELETE FROM settings WHERE key NOT IN ({marks})", KEEP_ON_RESTORE)
+        old = [(k,) for k, in con.execute("SELECT key FROM settings").fetchall() if not _stays(k)]
+        con.executemany("DELETE FROM settings WHERE key=?", old)
         con.execute("DELETE FROM sessions")
         con.executemany("INSERT INTO settings VALUES (?,?,?)", settings)
         con.executemany("INSERT INTO sessions (start, end, profile, game, data) VALUES (?,?,?,?,?)", sessions)

@@ -105,17 +105,25 @@ function wireFind() {
   });
   $("#fd-list").addEventListener("dblclick", e => { const row = e.target.closest("[data-fd]"); if (row && !e.target.closest("button")) findOpen(+row.dataset.fd); });
   $("#fd-add").onclick = async () => { const p = await call("pick_folder"); if (p) findAdd([p]); };
-  $("#fd-roots").addEventListener("click", async e => { const b = e.target.closest("[data-fd-rm]"); if (b) { await call("find_root", b.dataset.fdRm, false); findPoll(); } });
-  $("#fd-pics").onchange = async e => { await call("find_pictures", e.target.checked); findPoll(); };
-  $("#fd-update").onclick = async () => { await call("find_update"); findPoll(); };
-  $("#fd-clear").onclick = async () => {
-    if (!(await modal({ title: "Delete the search index?", body: "Your files stay as they are. Lanes reads them again the next time it updates the index.", ok: "Delete index", danger: true }))) return;
-    const why = await call("find_clear");
-    toast(why || "The index is deleted."); ++FD.seq; FD.r = null; findPoll();
+  $("#fd-roots").addEventListener("click", e => { const b = e.target.closest("[data-fd-rm]"); if (b) busy(b, async () => { await call("find_root", b.dataset.fdRm, false); findPoll(); }); });
+  $("#fd-pics").onchange = async e => {
+    const box = e.target; box.disabled = true;
+    try { await call("find_pictures", box.checked); }
+    catch { /* call already showed the error */ }
+    finally { box.disabled = false; findPoll(); }
+  };
+  $("#fd-update").onclick = async e => { if (await busy(e.currentTarget, async () => { await call("find_update"); return 1; })) findPoll(); };
+  $("#fd-clear").onclick = async e => {
+    const ran = await busy(e.currentTarget, async () => {
+      if (!(await modal({ title: "Delete the search index?", body: "Your files stay as they are. Lanes reads them again the next time it updates the index.", ok: "Delete index", danger: true }))) return;
+      const why = await call("find_clear");
+      toast(why || "The index is deleted."); ++FD.seq; FD.r = null; return 1;
+    });
+    if (ran) findPoll();
   };
 }
 // ---------- downloads ----------
-const DL = { s: null, got: null, busy: false, revision: 0, adding: false, pick: new Set() };
+const DL = { s: null, got: null, busy: false, revision: 0, adding: false, pick: new Set(), act: new Set() };
 const secs = s => { if (s == null) return ""; s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
 const FMT = { mp4: "MP4 · plays almost anywhere", mkv: "MKV · keeps the best quality", webm: "WebM", original: "As the site has it",
   "mp3-320": "MP3 · 320 kbps", "mp3-192": "MP3 · 192 kbps", "mp3-128": "MP3 · 128 kbps, smallest", m4a: "M4A", opus: "Opus", flac: "FLAC · large", wav: "WAV · largest" };
@@ -134,6 +142,7 @@ const opts = (list, on) => list.map(([v, t]) => `<option value="${esc(v)}" ${v =
 const dlTypes = g => [...new Set(g.items.map(x => x.type))].map(t => [t, g.items.filter(x => x.type === t).length, g.items.every((x, i) => x.type !== t || DL.pick.has(i))]);
 function renderGot() {
   const g = DL.got, el = $("#dl-got");
+  const ae = document.activeElement, keep = ae && el.contains(ae) ? (ae.id ? `#${ae.id}` : ae.dataset.dlType ? `[data-dl-type="${CSS.escape(ae.dataset.dlType)}"]` : ae.dataset.dlI != null ? `[data-dl-i="${ae.dataset.dlI}"]` : "") : "";
   if (DL.busy) { el.innerHTML = `<div class="st-prog"><span class="spin"></span><b>${esc(DL.busy === true ? /reddit\.com|redd\.it/i.test(DL.url || "") ? "Reddit opens in its own window. Pass its check there if it asks…" : "Looking it up…" : DL.busy)}</b></div>`; return; }
   if (!g) { el.innerHTML = ""; return; }
   if (g.error) { el.innerHTML = `<div class="dl-need"><span class="dl-err small">${esc(g.error)}</span>${/copy-protected|full web link|public websites/.test(g.error) || !/^https?:\/\/\S+$/i.test(DL.url || "") ? "" : `<button class="btn sm" id="dl-watch" title="Opens the page here. Sign in if you need to and play the video; Lanes lists what the page played">Open the site</button>`}</div>`; return; }
@@ -153,6 +162,7 @@ function renderGot() {
     ${g.list ? `<div class="dl-items">${g.items.map((x, i) => `<label class="dl-item"><input type="checkbox" data-dl-i="${i}" ${DL.pick.has(i) ? "checked" : ""}><span class="st-n">${esc(x.title)}</span><span class="muted small">${secs(x.secs)}</span></label>`).join("")}</div>` : ""}`;
   $("#dl-add").disabled = DL.adding || (g.list && !DL.pick.size);
   if ($("#dl-what")) seg($("#dl-what"), what, v => { if (v !== dlMode(g)) { PICK[g.file ? "media" : "what"] = v; renderGot(); } });
+  if (keep && !el.contains(document.activeElement)) $(keep, el)?.focus({ preventScroll: true });
 }
 const dlWhat = j => j.kind === "file" ? "File" : [j.kind === "sound" ? "Sound" : j.kind === "best" ? "Best quality" : `${j.kind}p`, j.fmt === "original" ? "" : j.fmt.toUpperCase().replace("-", " ")].filter(Boolean).join(" · ");
 function renderDl() {
@@ -169,23 +179,31 @@ function renderDl() {
   DL.helper = h.busy;
   if (document.activeElement !== $("#dl-limit")) $("#dl-limit").innerHTML = opts(s.limits.map(n => [String(n), n ? `${n} MB/s` : "No limit"]), String(s.limit));
   $("#dl-game").value = s.game;
-  if (document.activeElement !== $("#dl-after")) $("#dl-after").innerHTML = opts([["", "Do nothing"], ...(s.sleep ? [["sleep", "Sleep"]] : []), ["off", "Shut down"]], s.after);
+  const after = $("#dl-after");
+  if (after.dataset.sleep !== String(!!s.sleep) || !after.options?.length) {
+    after.dataset.sleep = String(!!s.sleep);
+    after.innerHTML = opts([["", "Do nothing"], ...(s.sleep ? [["sleep", "Sleep"]] : []), ["off", "Shut down"]], s.after);
+  }
+  after.value = s.after;
+  const stayFocused = document.activeElement?.id === "dl-stay";
   $("#dl-power").innerHTML = s.power ? `<div class="dl-need"><span><b>Downloads finished. ${s.power.what === "sleep" ? "Sleeping" : "Shutting down"} in ${s.power.left} seconds.</b></span><button class="btn sm primary" id="dl-stay">Cancel</button></div>` : "";
+  if (stayFocused) $("#dl-stay")?.focus({ preventScroll: true });
   if (s.why) toast(s.why, 7000);
   $("#dl-all").hidden = !s.jobs.some(j => ["running", "waiting", "paused"].includes(j.state));
   $("#dl-all").textContent = s.jobs.some(j => j.state === "running" || j.state === "waiting") ? "Pause all" : "Resume all";
   const word = { waiting: s.held ? "Waiting for your game to end" : "Waiting", cancelled: "Cancelled" }, clock = t => new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
   const focus = document.activeElement;
-  const action = focus.closest("#dl-list") && Object.keys(focus.dataset).find(k => k.startsWith("dl"));
+  const action = focus?.closest?.("#dl-list") && Object.keys(focus.dataset).find(k => k.startsWith("dl"));
   setVal($("#dl-list"), s.jobs.map(j => {
+    const id = esc(j.id), dis = DL.act.has(j.id) ? " disabled" : "";
     const live = ["running", "waiting", "paused"].includes(j.state), later = j.state === "waiting" && j.at * 1000 > Date.now();
     const line = later ? `Starts ${clock(j.at)}` : j.state === "paused" ? ["Paused", j.pct ? (j.resume ? `${j.pct}%` : "starts again from 0, as this site can't resume") : ""].filter(Boolean).join(" · ")
       : j.state === "running" ? (j.pct == null ? "Starting…" : j.pct >= 99 ? "Finishing the file…" : [`${j.pct}%`, j.size ? fmtB(j.size) : "", j.speed ? `${fmtB(j.speed)}/s` : "", j.eta ? `${secs(j.eta)} left` : ""].filter(Boolean).join(" · "))
       : j.state === "done" ? (j.gone ? "Moved or deleted since" : `${fmtB(j.size)} · ${j.folder}`) : j.state === "failed" ? j.error : word[j.state];
     return `<div class="dl-row"><div class="fd-n"><div class="nm">${esc(j.title)}</div><div class="nt${j.state === "failed" ? " bad" : ""}">${esc(`${dlWhat(j)} · ${line}`)}</div>${j.state === "running" ? `<div class="st-track"><i style="width:${j.pct || 0}%"></i></div>` : ""}</div>
-      ${j.state === "running" || (j.state === "waiting" && !later) ? `<button class="btn sm ghost" data-dl-pause="${j.id}">Pause</button>` : ""}${j.state === "paused" || later ? `<button class="btn sm ghost" data-dl-go="${j.id}">${later ? "Start now" : "Resume"}</button>` : ""}
-      ${j.state === "done" && !j.gone ? `<button class="btn sm ghost" data-dl-show="${j.id}">Show</button><button class="btn sm ghost" data-dl-sum="${j.id}" title="Compare the file with the checksum its site gives">Check</button>` : ""}${j.kind === "file" && ["paused", "failed"].includes(j.state) ? `<button class="btn sm ghost" data-dl-link="${j.id}" title="When the old link has run out: carries on with what is already here">New link</button>` : ""}${j.state === "failed" || j.state === "cancelled" ? `<button class="btn sm ghost" data-dl-go="${j.id}">Try again</button>` : ""}
-      <button class="btn sm ghost" ${live ? `data-dl-stop="${j.id}">Cancel` : `data-dl-rm="${j.id}">Remove`}</button></div>`;
+      ${j.state === "running" || (j.state === "waiting" && !later) ? `<button class="btn sm ghost" data-dl-pause="${id}"${dis}>Pause</button>` : ""}${j.state === "paused" || later ? `<button class="btn sm ghost" data-dl-go="${id}"${dis}>${later ? "Start now" : "Resume"}</button>` : ""}
+      ${j.state === "done" && !j.gone ? `<button class="btn sm ghost" data-dl-show="${id}"${dis}>Show</button><button class="btn sm ghost" data-dl-sum="${id}"${dis} title="Compare the file with the checksum its site gives">Check</button>` : ""}${j.kind === "file" && ["paused", "failed"].includes(j.state) ? `<button class="btn sm ghost" data-dl-link="${id}"${dis} title="When the old link has run out: carries on with what is already here">New link</button>` : ""}${j.state === "failed" || j.state === "cancelled" ? `<button class="btn sm ghost" data-dl-go="${id}"${dis}>Try again</button>` : ""}
+      <button class="btn sm ghost" ${live ? `data-dl-stop="${id}"${dis}>Cancel` : `data-dl-rm="${id}"${dis}>Remove`}</button></div>`;
   }).join("") || `<div class="muted small">Nothing downloaded yet.</div>`);
   if (action && !focus.isConnected) {
     $$("#dl-list button").find(b => b.dataset[action] === focus.dataset[action])?.focus({ preventScroll: true });
@@ -281,40 +299,53 @@ function wireDl() {
   $("#dl-pick").onclick = async () => { const p = await call("pick_folder"); if (!p) return; const why = await call("dl_folder", p); if (why) toast(why); dlPoll(); };
   const prefs = () => call("dl_prefs", +$("#dl-limit").value, $("#dl-game").value);
   $("#dl-limit").onchange = prefs; $("#dl-game").onchange = async () => { await prefs(); dlPoll(); };
-  $("#dl-after").onchange = async e => { const v = e.target.value; e.target.blur(); if (await call("dl_after", v) && v) toast(`Once every download has finished, the PC will ${v === "sleep" ? "sleep" : "shut down"}. You get 60 seconds to cancel.`, 6000); dlPoll(); };
+  $("#dl-after").onchange = async e => {
+    const v = e.target.value;
+    try { if (await call("dl_after", v) && v) toast(`Once every download has finished, the PC will ${v === "sleep" ? "sleep" : "shut down"}. You get 60 seconds to cancel.`, 6000); }
+    catch { /* call already showed the error */ }
+    finally { dlPoll(); }
+  };
   $("#dl-power").addEventListener("click", async e => { if (e.target.closest("#dl-stay")) { await call("dl_stay_on"); setTimeout(dlPoll, 150); } });
-  $("#dl-all").onclick = async () => {
+  $("#dl-all").onclick = e => busy(e.currentTarget, async () => {
     const go = DL.s.jobs.filter(j => j.state === "running" || j.state === "waiting"), stop = go.length > 0;
     for (const j of stop ? go : DL.s.jobs.filter(j => j.state === "paused").reverse()) await call(stop ? "dl_pause" : "dl_resume", j.id);
     dlPoll();
-  };
-  $("#dl-update").onclick = async () => { const why = await call("dl_helper", "update"); if (why) toast(why); dlPoll(); };
-  $("#dl-tools").addEventListener("click", async e => {
-    const id = e.target.closest("[data-dl-get]")?.dataset.dlGet; if (!id) return;
-    const why = await getHelper(id); if (why) toast(why); dlPoll();
   });
-  $("#dl-list").addEventListener("click", async e => {
+  $("#dl-update").onclick = async e => { if (await busy(e.currentTarget, async () => { const why = await call("dl_helper", "update"); if (why) toast(why); return 1; })) dlPoll(); };
+  $("#dl-tools").addEventListener("click", async e => {
+    const b = e.target.closest("[data-dl-get]"); if (!b) return;
+    if (await busy(b, async () => { const why = await getHelper(b.dataset.dlGet); if (why) toast(why); return 1; })) dlPoll();
+  });
+  $("#dl-list").addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
-    const d = b.dataset;
-    if (d.dlStop) await call("dl_cancel", d.dlStop);
-    else if (d.dlRm) await call("dl_forget", d.dlRm);
-    else if (d.dlShow) { if (!(await call("dl_reveal", d.dlShow))) toast("That file isn't there any more."); }
-    else if (d.dlSum) {
-      const v = await modal({ title: "Check this file", body: "Paste the checksum from the site you got it from: MD5, SHA-1, SHA-256, SHA-384 or SHA-512.", fields: [{ label: "Checksum" }], ok: "Check" });
-      if (!v) return;
-      const label = b.textContent;
-      let r;
-      try { b.textContent = "Checking…"; r = await busy(b, () => call("dl_check", d.dlSum, v[0])); }
-      finally { b.textContent = label; }
-      await modal({ title: r.ok ? "The file is good" : "Not confirmed", body: r.said, cancel: "" });
-    } else if (d.dlLink) {
-      const v = await modal({ title: "Carry on from a new link", body: "Get a fresh link to the same file from the site and paste it here. What is already downloaded is kept.", fields: [{ label: "New link", placeholder: "https://…" }], ok: "Carry on" });
-      if (!v || !v[0].trim()) return;
-      const why = await call("dl_relink", d.dlLink, v[0]); if (why) toast(why, 7000);
-    }
-    else if (d.dlPause) await call("dl_pause", d.dlPause);
-    else if (d.dlGo) await call("dl_resume", d.dlGo);
-    dlPoll();
+    const d = b.dataset, jobId = d.dlStop || d.dlRm || d.dlShow || d.dlSum || d.dlLink || d.dlPause || d.dlGo;
+    if (jobId && DL.act.has(jobId)) return;
+    busy(b, async () => {
+      if (jobId) { DL.act.add(jobId); renderDl(); }
+      try {
+        if (d.dlStop) await call("dl_cancel", d.dlStop);
+        else if (d.dlRm) await call("dl_forget", d.dlRm);
+        else if (d.dlShow) { if (!(await call("dl_reveal", d.dlShow))) toast("That file isn't there any more."); }
+        else if (d.dlSum) {
+          const v = await modal({ title: "Check this file", body: "Paste the checksum from the site you got it from: MD5, SHA-1, SHA-256, SHA-384 or SHA-512.", fields: [{ label: "Checksum" }], ok: "Check" });
+          if (!v) return;
+          const at = $(`[data-dl-sum="${CSS.escape(jobId)}"]`) || b, label = at.textContent;  // the list was drawn again
+          let r;
+          try { at.textContent = "Checking…"; r = await call("dl_check", d.dlSum, v[0]); }
+          finally { at.textContent = label; }
+          await modal({ title: r.ok ? "The file is good" : "Not confirmed", body: r.said, cancel: "" });
+        } else if (d.dlLink) {
+          const v = await modal({ title: "Carry on from a new link", body: "Get a fresh link to the same file from the site and paste it here. What is already downloaded is kept.", fields: [{ label: "New link", placeholder: "https://…" }], ok: "Carry on" });
+          if (!v || !v[0].trim()) return;
+          const why = await call("dl_relink", d.dlLink, v[0]); if (why) toast(why, 7000);
+        }
+        else if (d.dlPause) await call("dl_pause", d.dlPause);
+        else if (d.dlGo) await call("dl_resume", d.dlGo);
+      } finally {
+        if (jobId) DL.act.delete(jobId);
+        dlPoll();
+      }
+    });
   });
 }
 wireFind(); wireDl();

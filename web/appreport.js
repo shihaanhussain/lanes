@@ -33,16 +33,29 @@ function openReport(id, name) {
   bg.innerHTML = `<div class="modal ar" role="dialog" aria-modal="true" aria-label="Report on ${esc(name)}"><h3>${esc(name)}</h3><div class="ar-body"><span class="muted">Reading…</span></div>
     <div class="muted small">Lanes only looks: the app isn't started and its code isn't read. Licence and updates come from winget, which asks Microsoft's catalogue about this app.</div>
     <div class="acts"><button class="btn" data-x>Close</button></div></div>`;
-  let timer, last = "";
-  const close = () => { clearTimeout(timer); timer = -1; unmount(); };
+  let timer = 0, rev = 0, closed = false, more = true, last = "";
+  const onVis = () => { if (closed) return; clearTimeout(timer); timer = 0; ++rev; if (!document.hidden && more) tick(); };
+  const close = () => { closed = true; ++rev; clearTimeout(timer); timer = 0; document.removeEventListener("visibilitychange", onVis); unmount(); };
   bg.addEventListener("click", e => { if (e.target === bg || e.target.closest("[data-x]")) close(); });
   const unmount = mountModal(bg, close);
   const tick = async () => {
-    const r = await call("app_report", id);
-    if (timer === -1) return;
+    clearTimeout(timer); timer = 0;
+    if (closed || document.hidden) return;
+    const mine = ++rev;
+    let r;
+    try { r = await call("app_report", id); } catch {
+      if (closed || mine !== rev) return;
+      if (!last) $(".ar-body", bg).innerHTML = `<p class="muted">Couldn't read the report. Retrying…</p>`;
+      if (!document.hidden) timer = setTimeout(tick, 1500);
+      return;
+    }
+    if (closed || mine !== rev) return;
+    if (!r) { if (!last) $(".ar-body", bg).innerHTML = `<p class="muted">Report unavailable.</p>`; more = false; return; }
     const html = r.error ? `<p>${esc(r.error)}</p>` : arRows(r).map(([h, rows]) => `<h4>${h}</h4><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`).join("");
     if (html !== last) $(".ar-body", bg).innerHTML = last = html;
-    if (!r.error && r.loading.length) timer = setTimeout(tick, 600);
+    more = !r.error && r.loading.length > 0;
+    if (more && !document.hidden) timer = setTimeout(tick, 600);
   };
+  document.addEventListener("visibilitychange", onVis);
   tick();
 }

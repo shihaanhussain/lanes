@@ -18,7 +18,7 @@ def _local_json(url, payload=None, timeout=2.5):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {"Content-Type": "application/json"} if data is not None else {}
     req = urllib.request.Request(url, data=data, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:  # never by way of a proxy
         return json.loads(r.read().decode("utf-8", "replace"))
 
 

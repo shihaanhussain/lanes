@@ -4,11 +4,13 @@ Why: Windows 11 Smart App Control blocks newly compiled unsigned PyInstaller exe
 Launching through the Python Software Foundation-signed pythonw.exe keeps Smart App Control enabled
 and replaces the previous Lanes install only after the new copy has started successfully.
 """
-import ctypes, os, shutil, subprocess, sys, uuid, winreg
+import ctypes, os, shutil, subprocess, sys, tempfile, uuid, winreg
 from pathlib import Path
 
 NOWIN = 0x08000000
 SRC = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path.append(str(SRC))
 INSTALL_ROOT = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Lanes"
 APP_DIR = INSTALL_ROOT / "app"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Lanes"
@@ -54,13 +56,15 @@ def make_shortcut(lnk, target_exe, args, workdir, icon, desc):
 def app_source():
     """The folder with this Lanes' files: the download's app folder, or the installed one."""
     here = Path(__file__).resolve().parent
-    return here if (here / "lanes_app.pyw").is_file() else SRC
+    return here if here == APP_DIR or (here / "lanes_app.pyw").is_file() else SRC
 
 
 def installed():
     """{"version", "kind"} of the Lanes on this account, or None. kind "exe" is 1.40.0 or older, a single Lanes.exe."""
     if (APP_DIR / "lanes_app.pyw").is_file():
         return {"version": read_version(APP_DIR / "lanes_app.pyw"), "kind": "python"}
+    if (APP_DIR / "setup_window.py").is_file():
+        return {"version": "unknown", "kind": "python"}
     if (INSTALL_ROOT / "Lanes.exe").is_file():
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as k:
@@ -164,61 +168,91 @@ def remove_helper():
         return False
 
 
+def _recover():
+    if not APP_DIR.exists():
+        previous = [p for p in INSTALL_ROOT.glob(".app-prev-????????") if (p / "lanes_app.pyw").is_file()]
+        if previous:
+            max(previous, key=lambda p: p.stat().st_mtime).rename(APP_DIR)
+
+
 def install(action="install"):
-    """action: install, update (leaves a desktop shortcut the user removed alone) or repair (puts everything back)."""
+    """Stage and verify a complete copy before replacing the current installation."""
+    import setup_files
+    with setup_files.transaction(APP_DIR):
+        INSTALL_ROOT.mkdir(parents=True, exist_ok=True)
+        _recover()
+        for stale in INSTALL_ROOT.glob(".app-stage-????????"):
+            _rmtree(stale)
+        stage = INSTALL_ROOT / f".app-stage-{uuid.uuid4().hex[:8]}"
+        try:
+            return _install(action, stage, setup_files)
+        finally:
+            if stage.exists():
+                _rmtree(stage)
+
+
+def _install(action, stage, setup_files):
     py = Path(sys.executable).resolve()
     pyw = py.with_name("pythonw.exe")
     if not pyw.is_file():
-        raise FileNotFoundError(f"Signed pythonw.exe not found next to {py}")
-    INSTALL_ROOT.mkdir(parents=True, exist_ok=True)
-
-    # Stage clean runtime bundle outside OneDrive using a unique folder name.
-    for stale in INSTALL_ROOT.glob(".app-stag*"):
-        _rmtree(stale)
-    stage = INSTALL_ROOT / f".app-stage-{uuid.uuid4().hex[:8]}"
+        raise FileNotFoundError("Python is missing. Extract the whole Lanes download and run Setup again.")
     copy_app(SRC, stage)
-    bundled = (py.parent / RUNTIME_MARK).is_file()  # started from the download that brings its own Python
+    bundled = (py.parent / RUNTIME_MARK).is_file()
     if bundled:
         shutil.copytree(py.parent, stage / "py", ignore=_ignore)
-    # Keep a copy of this installer script inside the installed bundle for clean Settings > Apps uninstall.
     for name in ("install_runtime.py", "setup_window.py"):
         shutil.copy2(Path(__file__).resolve().with_name(name), stage / name)
 
-    # Verify startup & imports under Smart App Control BEFORE swapping into place.
+    version = read_version(stage / "lanes_app.pyw")
+    if choices(installed(), version) == ["uninstall"]:
+        raise RuntimeError("A newer Lanes is already installed. Use its download to repair it.")
     probe = subprocess.run(
         [str(stage / "py" / "python.exe" if bundled else py), "-B", str(stage / "lanes_app.pyw"), "--verify-install"],
         cwd=stage, creationflags=NOWIN, timeout=45,
     )
     if probe.returncode != 42:
-        _rmtree(stage)
-        raise RuntimeError(f"Installed runtime startup check failed (exit {probe.returncode}).")
-
-    # Swap staging -> app atomically with a unique rollback folder (never collides with locked stale folders).
-    old = INSTALL_ROOT / f".app-prev-{uuid.uuid4().hex[:8]}"
-    try:
-        if APP_DIR.exists():
-            APP_DIR.rename(old)
-        stage.rename(APP_DIR)
-    except Exception:
-        if not APP_DIR.exists() and old.exists():
-            old.rename(APP_DIR)
-        raise
-    finally:
-        for stale in INSTALL_ROOT.glob(".app-prev*"):
-            _rmtree(stale)
+        raise RuntimeError(f"Lanes failed its startup check (exit {probe.returncode}). Extract a fresh copy and retry.")
 
     if bundled:
         py, pyw = APP_DIR / "py" / "python.exe", APP_DIR / "py" / "pythonw.exe"
-    app_pyw = APP_DIR / "lanes_app.pyw"
     icon = APP_DIR / "lanes.ico"
-    version = read_version(app_pyw)
-    args = f'-B "{app_pyw}"'
+    args = f'-B "{APP_DIR / "lanes_app.pyw"}"'
     desk_lnk = desktop_dir() / "Lanes.lnk"
+    links = [START_MENU_LNK]
     if action != "update" or desk_lnk.exists():
-        make_shortcut(desk_lnk, pyw, args, APP_DIR, icon, f"Lanes {version}")
-    make_shortcut(START_MENU_LNK, pyw, args, APP_DIR, icon, f"Lanes {version}")
+        links.append(desk_lnk)
     if STARTUP_LNK.exists():
-        make_shortcut(STARTUP_LNK, pyw, f'{args} --min', APP_DIR, icon, f"Lanes {version}")
+        links.append(STARTUP_LNK)
+    values = dict(DisplayName="Lanes", DisplayVersion=version, Publisher="Lanes", DisplayIcon=str(icon),
+                  InstallLocation=str(APP_DIR), NoModify=1, NoRepair=1,
+                  UninstallString=f'"{pyw}" -B "{APP_DIR / "setup_window.py"}" --uninstall',
+                  QuietUninstallString=f'"{pyw}" -B "{APP_DIR / "install_runtime.py"}" --uninstall')
+
+    if running():
+        raise RuntimeError("Lanes is open. Quit it from the icon near the clock and retry setup.")
+    old = INSTALL_ROOT / f".app-prev-{uuid.uuid4().hex[:8]}"
+    if APP_DIR.exists():
+        APP_DIR.rename(old)
+    try:
+        stage.rename(APP_DIR)
+        # Use the same shortcut and registration rollback as the single-file installer.
+        with tempfile.TemporaryDirectory(dir=INSTALL_ROOT, ignore_cleanup_errors=True) as tmp:
+            payload = {}
+            for i, link in enumerate(links):
+                target = Path(tmp) / f"{i}.lnk"
+                make_shortcut(target, pyw, args + (" --min" if link == STARTUP_LNK else ""), APP_DIR, icon, f"Lanes {version}")
+                if not target.is_file() or not target.stat().st_size:
+                    raise OSError("Windows could not create the shortcut. Check folder permissions and retry.")
+                payload[link] = target
+            setup_files.commit(payload, [], None, UNINSTALL_KEY, values)
+    except Exception:
+        if APP_DIR.exists():
+            APP_DIR.rename(stage)
+        if old.exists():
+            old.rename(APP_DIR)
+        raise
+    for stale in INSTALL_ROOT.glob(".app-prev-????????"):
+        _rmtree(stale)
 
     # Clean up temporary side-by-side shortcuts so Windows Search / Desktop only shows one Lanes.
     for extra in (
@@ -236,16 +270,6 @@ def install(action="install"):
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, OLD_RUNTIME_KEY)
     except OSError:
         pass
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as k:
-        winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "Lanes")
-        winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, version)
-        winreg.SetValueEx(k, "Publisher", 0, winreg.REG_SZ, "Lanes")
-        winreg.SetValueEx(k, "DisplayIcon", 0, winreg.REG_SZ, str(icon))
-        winreg.SetValueEx(k, "InstallLocation", 0, winreg.REG_SZ, str(APP_DIR))
-        winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ, f'"{pyw}" -B "{APP_DIR / "setup_window.py"}" --uninstall')
-        winreg.SetValueEx(k, "QuietUninstallString", 0, winreg.REG_SZ, f'"{pyw}" -B "{APP_DIR / "install_runtime.py"}" --uninstall')
-        winreg.SetValueEx(k, "NoModify", 0, winreg.REG_DWORD, 1)
-        winreg.SetValueEx(k, "NoRepair", 0, winreg.REG_DWORD, 1)
 
     return dict(
         version=version,
@@ -260,6 +284,17 @@ def install(action="install"):
 def uninstall(settings=False):
     """Remove Lanes. settings: also its data folder, only when the user ticked that. Returns "helper" when the admin
     helper is still there because its Windows prompt was declined."""
+    import setup_files
+    with setup_files.transaction(APP_DIR):
+        _recover()
+        return _uninstall(settings)
+
+
+def _uninstall(settings):
+    if running():
+        raise RuntimeError("Lanes is open. Quit it from the icon near the clock and retry uninstall.")
+    # A locked entry point would also prevent the delayed cleanup from ever running.
+    (APP_DIR / "lanes_app.pyw").unlink(missing_ok=True)
     left = not remove_helper()
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -288,7 +323,8 @@ def uninstall(settings=False):
         except OSError:
             pass
     if settings:
-        _rmtree(Path(os.environ.get("LANES_HOME") or Path.home() / ".lanes"))
+        home = Path(os.environ.get("LANES_HOME") or Path.home() / ".lanes")
+        _rmtree(home)
     if APP_DIR.exists():  # Lanes' own Python is running this: Windows removes the rest once it has closed
         q = lambda s: "'" + str(s).replace("'", "''") + "'"
         subprocess.Popen(["powershell", "-NoProfile", "-Command",  # not if Lanes was installed again meanwhile
@@ -296,6 +332,8 @@ def uninstall(settings=False):
                           f"if (-not (Test-Path -LiteralPath {q(APP_DIR / 'lanes_app.pyw')})) "
                           f"{{ Remove-Item -LiteralPath {q(APP_DIR)} -Recurse -Force }}"],
                          cwd=INSTALL_ROOT, creationflags=NOWIN)
+    if settings and home.exists():
+        raise OSError(f"Some settings could not be removed. Close Lanes and check {home}.")
     return "helper" if left else "removed"
 
 

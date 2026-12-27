@@ -126,20 +126,23 @@ def power_mode(mode=None, undo=False):
         return dict(supported=True, current=mode, choices=list(POWER_OVERLAYS), undo=not undo)
 
 
-def _read_theme():
+def _theme_values():
+    """[apps, Windows]: 1 is light. People can set the two differently."""
     import winreg
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, THEME_KEY) as k:
-        apps = int(winreg.QueryValueEx(k, "AppsUseLightTheme")[0])
-        sys_t = int(winreg.QueryValueEx(k, "SystemUsesLightTheme")[0])
-    return "light" if (apps == 1 and sys_t == 1) else "dark"
+        return [int(winreg.QueryValueEx(k, n)[0]) for n in ("AppsUseLightTheme", "SystemUsesLightTheme")]
 
 
-def _write_theme(theme):
+def _read_theme():
+    return "light" if _theme_values() == [1, 1] else "dark"
+
+
+def _write_theme(theme, values=None):
     import winreg
-    val = 1 if theme == "light" else 0
+    apps, system = values or [1 if theme == "light" else 0] * 2
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, THEME_KEY) as k:
-        winreg.SetValueEx(k, "AppsUseLightTheme", 0, winreg.REG_DWORD, val)
-        winreg.SetValueEx(k, "SystemUsesLightTheme", 0, winreg.REG_DWORD, val)
+        winreg.SetValueEx(k, "AppsUseLightTheme", 0, winreg.REG_DWORD, apps)
+        winreg.SetValueEx(k, "SystemUsesLightTheme", 0, winreg.REG_DWORD, system)
     c.windll.user32.SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, "ImmersiveColorSet", 2, 1000, None)
 
 
@@ -156,14 +159,15 @@ def windows_theme(theme=None, undo=False):
             theme = saved["before"]
         if theme not in ("dark", "light"):
             raise ValueError("Choose dark or light theme.")
+        values = _theme_values()
         if theme != before:
-            _write_theme(theme)
+            _write_theme(theme, saved.get("values") if undo else None)
             if _read_theme() != theme:
                 raise RuntimeError("Windows did not confirm the theme switch.")
         if undo:
             store.delete("native_theme_undo")
         else:
-            store.put("native_theme_undo", dict(before=before, after=theme))
+            store.put("native_theme_undo", dict(before=before, after=theme, values=values))
         return dict(current=theme, undo=not undo)
 
 
@@ -209,11 +213,14 @@ def refresh_rate(hz=None, undo=False):
         if not info:
             return dict(supported=False, current=None, rates=[], undo=False)
         saved = store.get("native_hz_undo")
+        screen = [info["width"], info["height"], info["rates"]]
         if not undo and (hz is None or type(hz) is int and hz == info["current"]):
-            return dict(supported=len(info["rates"]) > 1, **info, undo=bool(saved and saved.get("after") == info["current"]))
+            return dict(supported=len(info["rates"]) > 1, **info, undo=bool(saved and saved.get("after") == info["current"] and saved.get("screen", screen) == screen))
         if undo:
             if not saved or saved.get("after") != info["current"]:
                 raise ValueError("Refresh rate changed outside Lanes. Refresh first.")
+            if saved.get("screen", screen) != screen:
+                raise ValueError("This isn't the screen that was changed. Undo is there again when it's back.")
             hz = saved["before"]
         if type(hz) is not int or hz not in info["rates"]:
             raise ValueError("Choose one of this display's supported refresh rates.")
@@ -225,7 +232,7 @@ def refresh_rate(hz=None, undo=False):
         if undo:
             store.delete("native_hz_undo")
         else:
-            store.put("native_hz_undo", dict(before=info["current"], after=hz))
+            store.put("native_hz_undo", dict(before=info["current"], after=hz, screen=screen))
         final = _display_query() or dict(info, current=hz)
         return dict(supported=len(final["rates"]) > 1, **final, undo=not undo)
 

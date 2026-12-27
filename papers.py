@@ -78,13 +78,16 @@ def can(kind, ext):
 def _go(cmd, box, env=None, wait=WAIT_S):
     """Run a helper program until it ends; box["procs"] lets Convert's Stop end it."""
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NOWIN | GENTLE, env=env)
+    import worker
     box["procs"].add(p)
     try:
+        if box.get("stop"):
+            worker.end(p)
+            return -1, "stopped"
         out = p.communicate(timeout=wait)[0]
         return p.returncode, out.decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
-        p.kill()
-        p.communicate()
+        worker.end(p)
         return -1, "slow"
     finally:
         box["procs"].discard(p)
@@ -100,7 +103,7 @@ def _powershell(script, box, **env):
 # already it is left open. A wrong password makes a locked file fail instead of asking.
 _HEAD = r"""$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $b=@(Get-Process EXE -EA 0|% Id);$a=New-Object -ComObject APP.Application
-$n=@(Get-Process EXE -EA 0|?{$b -notcontains $_.Id}|% Id);Set-Content -LiteralPath $env:LANES_PID -Value ($n -join ' ')
+$n=@(Get-Process EXE -EA 0|?{$b -notcontains $_.Id}|%{"$($_.Id):$($_.StartTime.ToFileTimeUtc())"});Set-Content -LiteralPath $env:LANES_PID -Value ($n -join ' ')
 """
 WORD_PS = _HEAD + r"""try{$a.DisplayAlerts=0;$a.AutomationSecurity=3;$x=$a.Documents.Open($env:LANES_FROM,$false,$true,$false,'lanes no password')
 $x.SaveAs2([ref]$env:LANES_TO,[ref][int]$env:LANES_AS);$x.Close([ref]0);'ok'}finally{$a.Quit([ref]0)}"""
@@ -113,15 +116,23 @@ def _close(note, exe, since, now):
     """End the app copy this job started, when it is still there: by its number, name and start time."""
     import psutil
     try:
-        for i in Path(note).read_text(encoding="utf-8-sig").split():
-            p = psutil.Process(int(i))
-            if p.name().lower() == exe.lower() + ".exe" and p.create_time() >= since - 2:
-                try:
-                    p.wait(0 if now else 8)
-                except psutil.TimeoutExpired:
-                    p.kill()
-    except (OSError, ValueError, psutil.Error):
-        pass
+        rows = Path(note).read_text(encoding="utf-8-sig").split()
+    except OSError:
+        return
+    for row in rows:
+        try:
+            pid, ticks = row.split(":")
+            born = (int(ticks) - 116444736000000000) / 10_000_000  # Windows FILETIME to Unix seconds
+            p = psutil.Process(int(pid))
+            if born < since or abs(p.create_time() - born) > .00001 or p.name().lower() != exe.lower() + ".exe":
+                continue
+            try:
+                p.wait(0 if now else 8)
+            except psutil.TimeoutExpired:
+                p.kill()
+                p.wait(3)
+        except (ValueError, OverflowError, psutil.Error):
+            continue
 
 
 def _by_office(app, src, to, code, box):
@@ -216,7 +227,7 @@ def words(src, ext, box, tell=lambda pct: None):
         if ext == "rtf":
             return finder.text_of(str(src), ext, 1)
         return _zipped(src, r"content\.xml" if ext == "odt" else r".*\.x?html?" if ext == "epub" else r"word/document\.xml")
-    out, eyes, r = [], finder.Ocr(lambda: not box["stop"]), _open_pdf(src)
+    out, eyes, r = [], finder.Ocr(lambda: not box["stop"], box.get("procs")), _open_pdf(src)
     try:
         for i, page in enumerate(r.pages):
             if box["stop"]:
@@ -322,7 +333,7 @@ def _docx(src, to, box, tell):
     """A Word document from a PDF: its words with their sizes, bold and italic, its pictures, and a new page where it had one.
     Tables and columns become plain paragraphs. A page that is only a picture is read by Windows' text recognition."""
     from PIL import Image
-    r, eyes = _open_pdf(src), finder.Ocr(lambda: not box["stop"])
+    r, eyes = _open_pdf(src), finder.Ocr(lambda: not box["stop"], box.get("procs"))
     said = lambda t: html.escape("".join(c for c in t if c in "\t\n" or " " <= c < "\ud800" or "\ue000" <= c <= "\ufffd" or c > "\uffff"), quote=False)
     para = lambda runs: "<w:p>" + "".join(f'<w:r><w:rPr>{"<w:b/>" if b else ""}{"<w:i/>" if i else ""}<w:sz w:val="{int(s * 2)}"/></w:rPr><w:t xml:space="preserve">{said(t)}</w:t></w:r>' for t, s, b, i in runs) + "</w:p>"
     body, links, found = [], [], False

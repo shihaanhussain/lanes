@@ -1,5 +1,5 @@
 // Files: folders side by side, one column each, with tabs, tags, a preview and a search in the open folder.
-const FX = { p: null, tabs: [], at: 0, cols: [], sel: [], sure: -1, clip: null, hits: null, view: null, drag: null, seq: 0, pics: new Map(), done: 0 };
+const FX = { p: null, tabs: [], at: 0, cols: [], sel: [], sure: -1, clip: null, hits: null, view: null, drag: null, seq: 0, pSeq: 0, pics: new Map(), done: 0 };
 const fxTab = () => FX.tabs[FX.at];
 const fxBase = p => p.replace(/\\+$/, "").split("\\").pop() || p;
 const fxUp = p => { const i = p.replace(/\\+$/, "").lastIndexOf("\\"); return i < 0 ? "" : i < 3 ? p.slice(0, 3) : p.slice(0, i); };
@@ -7,7 +7,8 @@ const fxSame = (a, b) => a.toLowerCase().replace(/\\+$/, "") === b.toLowerCase()
 const fxIn = (p, root) => fxSame(p, root) || p.toLowerCase().startsWith(root.toLowerCase().replace(/\\+$/, "") + "\\");
 const fxIcon = r => ({ folder: "folder", image: "file", video: "film", audio: "music", archive: "layers", app: "cube", code: "code" })[r.kind] || "file";
 const FX_KIND = { folder: "Folder", image: "Picture", video: "Video", audio: "Sound", archive: "Archive", app: "Program", code: "Code", pdf: "PDF", doc: "Document", sheet: "Spreadsheet", slides: "Slides", email: "Email", file: "File" };
-const fxDot = n => { const t = FX.p.tags.find(t => t.name === n); return t ? `<i class="fx-dot" style="--c:var(--tag-${t.colour})"></i>` : ""; };
+const FX_TAGS = new Set(["amber", "green", "blue", "red", "purple", "grey"]);
+const fxDot = n => { const t = FX.p.tags.find(t => t.name === n), c = FX_TAGS.has(t?.colour) ? t.colour : "grey"; return t ? `<i class="fx-dot" style="--c:var(--tag-${c})"></i>` : ""; };
 const fxDots = r => r.tags?.length ? `<span class="fx-dots" title="${esc(r.tags.join(", "))}">${r.tags.map(fxDot).join("")}</span>` : "";
 const fxN = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
 const fxChosen = () => FX.sel.map(p => fxFind(p)).filter(Boolean);
@@ -16,8 +17,8 @@ const fxHere = () => FX.cols.at(-1)?.path || "";  // the folder on the right, wh
 
 // ---------- opening folders ----------
 async function loadFiles() {
-  const mine = ++FX.seq, places = await call("files_places");
-  if (mine !== FX.seq || tab !== "files") return;
+  const mine = ++FX.pSeq, places = await call("files_places");
+  if (mine !== FX.pSeq || tab !== "files") return;
   FX.p = places;
   if (!FX.tabs.length) {
     FX.tabs = (FX.p.tabs.length ? FX.p.tabs : [[FX.p.folders.find(f => f.name === "Documents")?.path || FX.p.home]]).filter(t => t.length && t[0]);
@@ -52,7 +53,15 @@ function fxChain(p) {  // the columns that lead to a folder: from the nearest st
 }
 
 // ---------- drawing ----------
-const fxRow = (r, was, small = "") => `<button class="fx-r${was ? " was" : ""}${FX.sel.includes(r.path) ? " s" : ""}${FX.clip?.move && FX.clip.paths.includes(r.path) ? " cut" : ""}" data-p="${esc(r.path)}" draggable="true" tabindex="-1" role="option" aria-selected="${FX.sel.includes(r.path)}">${["image", "video"].includes(r.kind) && !r.cloud ? `<span class="fx-t" data-pic="${esc(r.path)}"></span>` : icon(fxIcon(r))}<span class="n">${esc(r.name)}${small}</span>${fxDots(r)}${r.cloud ? `<small title="Only in the cloud. Opening it downloads it.">Cloud</small>` : ""}</button>`;
+const fxRow = (r, was, small = "", id = "") => `<button${id ? ` id="${id}"` : ""} class="fx-r${was ? " was" : ""}${FX.sel.includes(r.path) ? " s" : ""}${FX.clip?.move && FX.clip.paths.includes(r.path) ? " cut" : ""}" data-p="${esc(r.path)}" draggable="true" tabindex="-1" role="option" aria-selected="${FX.sel.includes(r.path)}">${["image", "video"].includes(r.kind) && !r.cloud ? `<span class="fx-t" data-pic="${esc(r.path)}"></span>` : icon(fxIcon(r))}<span class="n">${esc(r.name)}${small}</span>${fxDots(r)}${r.cloud ? `<small title="Only in the cloud. Opening it downloads it.">Cloud</small>` : ""}</button>`;
+function fxSyncActive() {  // keep aria-activedescendant pointed at the active option in each listbox
+  const pick = FX.now && FX.sel.includes(FX.now) ? FX.now : FX.sel[0];
+  for (const box of [$("#fx-hits"), ...$$("#fx-cols .fx-col")]) {
+    if (!box) continue;
+    const hit = (pick && $$(".fx-r[data-p]", box).find(b => b.dataset.p === pick)) || $$(".fx-r.s[data-p]", box)[0];
+    if (hit?.id) box.setAttribute("aria-activedescendant", hit.id); else box.removeAttribute("aria-activedescendant");
+  }
+}
 function fxDraw() {
   fxEye.disconnect();
   const t = fxTab(), side = (p, i, n, small = "") => `<button class="fx-r${t[0] && fxSame(t[0], p) ? " was" : ""}" data-go="${esc(p)}">${i}<span class="n">${esc(n)}</span>${small}</button>`;
@@ -63,7 +72,8 @@ function fxDraw() {
   const box = $("#fx-cols"), tops = $$(".fx-col", box).map(c => [c.dataset.c, c.scrollTop]), had = document.activeElement?.closest?.(".fx-col")?.dataset.c;
   box.hidden = !!FX.hits; $("#fx-hits").hidden = !FX.hits;
   if (FX.hits) fxHits(); else box.innerHTML = FX.cols.map((c, i) => `<div class="fx-col" data-c="${esc(c.path)}" role="listbox" aria-multiselectable="true" aria-label="${esc(c.name || c.path)}" tabindex="0">${c.error ? `<p class="fx-none">${esc(c.error)}</p>`
-    : c.items.map(r => fxRow(r, FX.cols[i + 1]?.path === r.path)).join("") || `<p class="fx-none">${c.path.startsWith("tag:") ? "Nothing has this tag yet." : "This folder is empty."}</p>`}${c.more ? `<p class="fx-none">Only the first ${c.items.length.toLocaleString()} show. Search finds the rest.</p>` : ""}</div>`).join("");
+    : c.items.map((r, j) => fxRow(r, FX.cols[i + 1]?.path === r.path, "", `fx-o-${i}-${j}`)).join("") || `<p class="fx-none">${c.path.startsWith("tag:") ? "Nothing has this tag yet." : "This folder is empty."}</p>`}${c.more ? `<p class="fx-none">Only the first ${c.items.length.toLocaleString()} show. Search finds the rest.</p>` : ""}</div>`).join("");
+  fxSyncActive();
   tops.forEach(([p, y]) => { const c = $$(".fx-col", box).find(c => c.dataset.c === p); if (c) c.scrollTop = y; });
   if (had) ($$(".fx-col", box).find(c => c.dataset.c === had) || $$(".fx-col", box).at(-1))?.focus({ preventScroll: true });
   box.scrollLeft = box.scrollWidth;
@@ -80,6 +90,7 @@ const fxEye = new IntersectionObserver(es => es.forEach(async e => {  // small p
 }), { rootMargin: "120px" });
 function fxMark() {  // only the choice changed: no need to draw every row again
   $$("#v-files .fx-r[data-p]").forEach(b => { const on = FX.sel.includes(b.dataset.p); b.classList.toggle("s", on); b.setAttribute("aria-selected", on); });
+  fxSyncActive();
 }
 const fxWhen = t => { const d = new Date(t * 1000), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5), h = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); return days === 0 ? `today, ${h}` : days === 1 ? `yesterday, ${h}` : d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }); };
 
@@ -103,7 +114,7 @@ async function fxPreview() {
   if (n !== FX.view) return;
   if (v.error) return void (el.innerHTML = `<p>${esc(v.error)}</p>`);
   const facts = [v.dir ? fxN(v.count, "item") : [FX_KIND[v.kind], v.w ? `${v.w} × ${v.h}` : "", fmtB(v.size)].filter(Boolean).join(" · "), `Changed ${fxWhen(v.mtime)}`, v.cloud ? "Only in the cloud" : ""].filter(Boolean).map(esc);
-  el.innerHTML = (v.picture ? `<img src="${v.picture}" alt="">` : v.text ? `<pre>${esc(v.text)}</pre>` : `<div class="fx-big">${icon(fxIcon(v))}</div>`)
+  el.innerHTML = (v.picture ? `<img src="${esc(v.picture)}" alt="">` : v.text ? `<pre>${esc(v.text)}</pre>` : `<div class="fx-big">${icon(fxIcon(v))}</div>`)
     + `<h3>${esc(v.name)}</h3><p>${[...facts, ...v.tags.map(t => fxDot(t) + esc(t))].join("<br>")}</p>`
     + acts([["open", v.dir ? "New tab" : "Open", v.dir ? "" : "primary"], ...(v.convert ? [["convert", "Convert…"]] : []), ["move", "Move…"], ["tag", "Tag", "ghost"], ["bin", "Recycle", "ghost"], ["more", "More", "ghost"]]);
 }
@@ -181,7 +192,11 @@ const fxMenu = () => {
       ...(one && r.ext === "pdf" ? [{ label: "Take pages out…", run: FX_DO.pages }] : []), ...(!one && s.every(x => x.ext === "pdf" || x.kind === "image") ? [{ label: "Join into one PDF", run: FX_DO.join }] : []),
       ...(s.length === 2 && s.every(x => !x.dir) ? [{ label: "Are they the same?", run: FX_DO.same }] : []), ...(one ? [{ label: "Details", run: FX_DO.details }, { label: "Show in File Explorer", run: FX_DO.show }] : []), { label: "Recycle", run: FX_DO.bin }];
 };
-function fxAt(e, items) { const a = { getBoundingClientRect: () => ({ left: e.clientX, top: e.clientY, bottom: e.clientY, right: e.clientX }), contains: () => false }; popMenu(a, items); }
+function fxAt(e, items, el) {
+  if (!e.clientX && !e.clientY && el) return popMenu(el, items);
+  const a = { getBoundingClientRect: () => ({ left: e.clientX, top: e.clientY, bottom: e.clientY, right: e.clientX }), contains: () => false };
+  popMenu(a, items);
+}
 async function fxPut(paths, to, move) {
   if (!paths.length) return;
   const n = await call("files_clashes", paths, to); let taken = "both";
@@ -203,16 +218,16 @@ const fxPoll = pagePoll("files", 250, () => call("files_job"), j => {
   const el = $("#fx-foot");
   if (j.running) {
     const pct = j.total ? Math.min(100, Math.floor(j.done / j.total * 100)) : 0;
-    el.hidden = false; el.innerHTML = `<b>${j.what}</b><div class="st-track"><i style="width:${pct}%"></i></div><span>${j.total ? `${fmtB(j.done)} of ${fmtB(j.total)} · ` : ""}${esc(j.name)}</span><button class="btn sm ghost" data-fstop>Stop</button>`;
+    el.hidden = false; el.innerHTML = `<b>${esc(j.what)}</b><div class="st-track"><i style="width:${pct}%"></i></div><span>${j.total ? `${fmtB(j.done)} of ${fmtB(j.total)} · ` : ""}${esc(j.name)}</span><button class="btn sm ghost" data-fstop>Stop</button>`;
     FX.follow = true; return true;
   }
   if (!FX.follow || FX.done === j.id) return void (el.hidden = true);
   FX.follow = false;
   FX.done = j.id;
   el.innerHTML = `<span>${esc([j.said, j.error].filter(Boolean).join(" "))}</span>${j.what === "Moving" && j.undo ? `<button class="btn sm ghost" data-undo>Undo</button>` : ""}<button class="btn sm ghost" data-hush>OK</button>`; el.hidden = false;
-  const seq = FX.seq;
+  const pSeq = ++FX.pSeq;
   call("files_places").then(p => {
-    if (tab === "files" && FX.seq === seq) { FX.p = p; fxAll(); }
+    if (tab === "files" && FX.pSeq === pSeq) { FX.p = p; if (!FX.hits) fxAll(); else fxDraw(); }
   });
 });
 async function fxUndo() { const why = await call("files_undo"); toast(why || "Put back where it was."); $("#fx-foot").hidden = true; fxAll(); }
@@ -254,7 +269,7 @@ const fxTagMenu = t => {
 function fxNames() {
   const paths = fxList().filter(r => FX.sel.includes(r.path)).map(r => r.path), el = $("#fx-view"), n = ++FX.view; let how = "number";
   el.innerHTML = `<h3 style="margin-top:0">Rename ${paths.length} items</h3><div class="seg fx-how">${[["number", "New name"], ["replace", "Replace"], ["add", "Add"]].map(([k, t]) => `<button data-how="${k}">${t}</button>`).join("")}</div>
-    <input class="field" data-a aria-label="First box"><input class="field" data-b aria-label="Second box"><div class="fx-new" aria-live="polite"></div><div class="fx-acts"><button class="btn sm primary" data-yes>Rename</button><button class="btn sm ghost" data-no>Cancel</button></div>`;
+    <input class="field" data-a aria-label="New name"><input class="field" data-b aria-label="After the name"><div class="fx-new" aria-live="polite"></div><div class="fx-acts"><button class="btn sm primary" data-yes>Rename</button><button class="btn sm ghost" data-no>Cancel</button></div>`;
   const a = $("[data-a]", el), b = $("[data-b]", el), yes = $("[data-yes]", el);
   let revision = 0, saving = false;
   const draw = async () => {
@@ -266,7 +281,12 @@ function fxNames() {
     $(".fx-new", el).innerHTML = rows.slice(0, 60).map(r => `<div><s>${esc(r[0])}</s><b>${esc(r[1])}</b>${r[2] ? `<em>${esc(r[2])}</em>` : ""}</div>`).join("") + (rows.length > 60 ? `<p>And ${rows.length - 60} more.</p>` : "");
     yes.disabled = rows.some(r => r[2]) || rows.every(r => r[0] === r[1]);
   };
-  const pick = h => { how = h; $$("[data-how]", el).forEach(x => { x.classList.toggle("on", x.dataset.how === h); x.setAttribute("aria-pressed", x.dataset.how === h); }); a.placeholder = { number: "Lisbon", replace: "Find", add: "Before the name" }[h]; b.placeholder = h === "replace" ? "Change to" : "After the name"; b.hidden = h === "number"; draw(); };
+  const pick = h => {
+    how = h; $$("[data-how]", el).forEach(x => { x.classList.toggle("on", x.dataset.how === h); x.setAttribute("aria-pressed", x.dataset.how === h); });
+    const aLabel = { number: "New name", replace: "Find", add: "Before the name" }[h], bLabel = h === "replace" ? "Change to" : "After the name";
+    a.placeholder = { number: "Lisbon", replace: "Find", add: "Before the name" }[h]; a.setAttribute("aria-label", aLabel);
+    b.placeholder = bLabel; b.setAttribute("aria-label", bLabel); b.hidden = h === "number"; draw();
+  };
   const go = async () => {
     if (saving || yes.disabled) return;
     saving = yes.disabled = true;
@@ -300,13 +320,14 @@ async function fxDetails() {
 // ---------- search in the open folder ----------
 function fxHits() {
   const h = FX.hits, mark = s => esc(s).replace(/\x02/g, "<mark>").replace(/\x03/g, "</mark>"), base = fxHere();
-  $("#fx-hits").innerHTML = h.busy ? `<p class="fx-none">Looking…</p>` : h.items.map(r => fxRow(r, false, `<small>${r.snippet ? mark(r.snippet) : esc(fxUp(r.path).slice(base.replace(/\\+$/, "").length + 1) || fxBase(base))}</small>`)).join("") + (h.items.length ? "" : `<p class="fx-none">Nothing in ${esc(fxBase(base))} matches.</p>`)
+  $("#fx-hits").innerHTML = h.busy ? `<p class="fx-none">Looking…</p>` : h.items.map((r, i) => fxRow(r, false, `<small>${r.snippet ? mark(r.snippet) : esc(fxUp(r.path).slice(base.replace(/\\+$/, "").length + 1) || fxBase(base))}</small>`, `fx-h-${i}`)).join("") + (h.items.length ? "" : `<p class="fx-none">Nothing in ${esc(fxBase(base))} matches.</p>`)
     + (h.more ? `<p class="fx-none">There may be more. A longer name narrows it down.</p>` : "") + (S && !FX.said ? `<p class="fx-none">Words inside files are found in the folders Search reads. <button class="link" data-tosearch>Choose them</button></p>` : "");
   $("#fx-hits").setAttribute("role", "listbox");
 }
 let fxTyping = 0;
 $("#fx-q").addEventListener("input", e => {
   clearTimeout(fxTyping);
+  if (!FX.p) return;
   const q = e.target.value.trim(), n = ++FX.seq;
   FX.sel = []; FX.now = FX.from = null;
   if (!q) FX.hits = null;
@@ -340,18 +361,19 @@ fxPage.addEventListener("click", e => {
   if ("undo" in d) return fxUndo();
   if ("hush" in d) return void ($("#fx-foot").hidden = true);
   if ("tosearch" in d) return goTab("search", "#fd-card");
-  if (d.fx) FX_DO[d.fx](b);
+  if (d.fx) return ["tag", "more", "rename", "names", "details"].includes(d.fx) ? FX_DO[d.fx](b) : busy(b, () => FX_DO[d.fx](b));
 });
 fxPage.addEventListener("dblclick", e => { const b = e.target.closest("[data-p]"); if (b && !e.ctrlKey) { const r = fxFind(b.dataset.p); if (r && (!r.dir || FX.hits)) fxOpen(r.path); } });
 fxPage.addEventListener("auxclick", e => { const b = e.target.closest("[data-shut], [data-tab]"); if (e.button === 1 && b && FX.tabs.length > 1) { const i = +(b.dataset.shut ?? b.dataset.tab); FX.tabs.splice(i, 1); if (FX.at >= i) FX.at = Math.max(0, FX.at - 1); fxGo([...fxTab()], { keep: true }); } });
 fxPage.addEventListener("contextmenu", e => {
-  const b = e.target.closest(".fx-r"), c = e.target.closest(".fx-col");
+  const b = e.target.closest(".fx-r"), c = e.target.closest(".fx-col, .fx-hits"), kbd = !e.clientX && !e.clientY;
   if (!b && !c || e.target.matches("input")) return;
   e.preventDefault();
-  if (b?.dataset.go?.startsWith("tag:")) return fxAt(e, fxTagMenu(FX.p.tags.find(t => "tag:" + t.name === b.dataset.go)));
-  if (b?.dataset.go) return fxAt(e, [{ label: "Open in a new tab", run: () => fxNewTab(b.dataset.go) }]);
-  if (b?.dataset.p) { if (!FX.sel.includes(b.dataset.p)) { FX.sel = [b.dataset.p]; FX.from = FX.now = b.dataset.p; fxMark(); fxPreview(); } return fxAt(e, fxMenu()); }
-  if (c && !c.dataset.c.startsWith("tag:")) { FX.sel = []; const chain = FX.cols.slice(0, FX.cols.findIndex(x => x.path === c.dataset.c) + 1).map(x => x.path); fxGo(chain).then(() => fxAt(e, fxMenu())); }
+  if (b?.dataset.go?.startsWith("tag:")) return fxAt(e, fxTagMenu(FX.p.tags.find(t => "tag:" + t.name === b.dataset.go)), b);
+  if (b?.dataset.go) return fxAt(e, [{ label: "Open in a new tab", run: () => fxNewTab(b.dataset.go) }], b);
+  if (b?.dataset.p) { if (!FX.sel.includes(b.dataset.p)) { FX.sel = [b.dataset.p]; FX.from = FX.now = b.dataset.p; fxMark(); fxPreview(); } return fxAt(e, fxMenu(), b); }
+  if (c && kbd && FX.sel.length) return fxAt(e, fxMenu(), $(".fx-r.s", c) || c);
+  if (c && c.dataset.c && !c.dataset.c.startsWith("tag:")) { FX.sel = []; const chain = FX.cols.slice(0, FX.cols.findIndex(x => x.path === c.dataset.c) + 1).map(x => x.path); fxGo(chain).then(() => fxAt(e, fxMenu(), c)); }
 });
 // dragging inside Lanes moves on one drive and copies to another, as File Explorer does; Ctrl always copies
 const fxSpot = e => { const r = e.target.closest?.(".fx-r"), c = e.target.closest?.(".fx-col"); const row = r?.dataset.p && fxFind(r.dataset.p); return row?.dir ? [r, row.path] : r?.dataset.go && !r.dataset.go.startsWith("tag:") ? [r, r.dataset.go] : c && !c.dataset.c.startsWith("tag:") ? [c, c.dataset.c] : [null, r?.dataset.go || ""]; };

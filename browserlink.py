@@ -194,7 +194,7 @@ def hook():
     key = cli.key_file("browser")
     if not key.exists():
         key.write_bytes(os.urandom(32).hex().encode())
-    q = lambda p: str(p).replace("%", "%%")
+    q = cli.cmd_path
     (home / "link.cmd").write_text(f'@echo off\nsetlocal\nset "LANES_HOME={q(cli.HOME.absolute())}"\n"{q(py)}" -B -s -E "{q(Path(__file__).resolve())}"\n',
                                    encoding="oem", errors="replace", newline="\r\n")
     base = {"name": NAME, "description": "Download with Lanes", "path": str((home / "link.cmd").absolute()), "type": "stdio"}

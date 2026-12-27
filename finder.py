@@ -14,7 +14,7 @@ the code is Lanes' own."""
 import ctypes, difflib, email, html, json, os, re, sqlite3, stat, subprocess, sys, threading, time, zipfile
 from pathlib import Path
 
-import cleaner, oldoffice, store, tobin
+import cleaner, oldoffice, store, tobin, worker
 
 NOWIN = 0x08000000
 HIDDEN, SYSTEM, REPARSE = 0x2, 0x4, 0x400
@@ -241,8 +241,8 @@ $r=Await ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult]);ConvertTo-Json 
 
 class Ocr:
     """Windows' own text recognition, through one PowerShell that stays open while pictures are read."""
-    def __init__(self, go=lambda: True):
-        self.p, self.off, self.go = None, False, go
+    def __init__(self, go=lambda: True, procs=None):
+        self.p, self.off, self.go, self.procs = None, False, go, procs
 
     def page(self, path, i):
         """The words on one page of a PDF, which Windows draws first."""
@@ -257,6 +257,8 @@ class Ocr:
                 ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
                 self.p = subprocess.Popen([str(ps), "-NoProfile", "-NonInteractive", "-Command", OCR_PS], stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", creationflags=NOWIN, env=system_tools.ps_env())
+                if self.procs is not None:
+                    self.procs.add(self.p)
                 if self.p.stdout.readline().strip() != "ready":  # no language Windows can read, or no such feature
                     self.close()
                     self.off = True
@@ -275,7 +277,9 @@ class Ocr:
                 self.p.stdin.close()
                 self.p.wait(3)
             except (OSError, subprocess.TimeoutExpired):
-                self.p.kill()
+                worker.end(self.p)
+            if self.procs is not None:
+                self.procs.discard(self.p)
             self.p = None
 
 
@@ -526,6 +530,9 @@ def _follow():
             _S.update(again=False, phase="names")
             p = _S["proc"] = subprocess.Popen(_cmd(str(os.getpid())), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                               stderr=subprocess.DEVNULL, encoding="utf-8", creationflags=NOWIN)
+            if _S["closing"]:
+                worker.end(p)
+                return
             over = threading.Event()
 
             def pauser():
@@ -541,8 +548,12 @@ def _follow():
                     _S.update({k: v for k, v in json.loads(line).items() if k in ("phase", "files", "left", "current")})
                 except ValueError:
                     pass
-            p.wait()
-            over.set()
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                worker.end(p)
+            finally:
+                over.set()
             if _S["phase"] == "done" and not _S["again"]:
                 _S.update(done=time.time(), error=None)
                 return
@@ -583,7 +594,7 @@ def stop():
         try:
             p.wait(3)
         except subprocess.TimeoutExpired:
-            p.kill()
+            worker.end(p)
 
 
 def state():

@@ -10,7 +10,8 @@ INNER = r'''
 import json, runpy, sys, winreg
 from pathlib import Path
 base, key, todo = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-sys.path.insert(0, str(Path(sys.argv[4]).parent))
+here = Path(sys.argv[4]).parent
+sys.path[:0] = [str(here), str(here.parent)]  # as setup_window.py does
 import install_runtime as rt
 rt.UNINSTALL_KEY, rt.OLD_RUNTIME_KEY = key, key + "Old"
 rt.desktop_dir = lambda: base / "Desktop"

@@ -142,7 +142,7 @@ Still stuck? [Open an issue](https://github.com/shihaanhussain/lanes/issues) wit
 - **Snapdragon and other ARM PCs:** not tested. Hardware controls may be missing.
 - **AMD and Intel graphics:** Lanes has support for them, but it's been tried on NVIDIA PCs only.
 
-## Highlights (`v1.68.0` development source)
+## Highlights (`v1.68.1` development source)
 
 - **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.
 - **Anti-Cheat Safe by Design**: Zero game injection, zero custom kernel drivers, never modifies Vanguard, FACEIT, EAC, or BattlEye. Crash watcher restores every paused process, power setting, mouse/audio profile, and desktop GPU fan target automatically.
@@ -186,6 +186,32 @@ node tests/network_watch_test.cjs
 # Run full live WebView2 end-to-end self-test (uses throwaway temp profile)
 pythonw -B lanes_app.pyw --selftest report.json
 ```
+
+## Privacy
+
+Lanes has no account, adverts or usage tracking, and nothing about you or your PC is sent to its makers.
+
+Lanes connects to the internet by itself for one thing: at start and every 6 hours it asks GitHub whether a newer version is out. GitHub sees your IP address, as with any visit. Nothing is installed until you choose to.
+
+Everything else goes out only when you use or switch on that feature:
+
+- **Downloads, torrents and proxies** connect to the sites, people and servers you pick. In a torrent, others sharing the same file can see your IP address.
+- **Weather** sends the town you type to Open-Meteo.
+- **Speed test** uses Cloudflare. The connection check uses microsoft.com.
+- **Apps and drivers** ask winget, NVIDIA or your PC maker's site.
+- **AI** gives an AI app only what you allow in Lanes. What that app then does with it is covered by its own privacy policy.
+
+Lanes changes Windows settings only when you choose it, and Undo puts them back where Windows allows it. To remove Lanes, see [Uninstall](#uninstall).
+
+## Code signing policy
+
+Releases aren't signed yet. Lanes is preparing to ask SignPath Foundation for a free certificate for open source projects. Once it is accepted, this will apply:
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Committer, reviewer and approver: [shihaanhussain](https://github.com/shihaanhussain)
+- Only files built from this repository by its own GitHub build are signed, and each release is approved by hand.
+- Privacy: see [Privacy](#privacy).
 
 ## License
 

@@ -160,7 +160,14 @@ def _tls(address):
 def _table(con):
     # Apart from the settings, so bringing back a backup can't let a phone in.
     con.execute("CREATE TABLE IF NOT EXISTS phones (id TEXT PRIMARY KEY, name TEXT, digest TEXT UNIQUE, rights TEXT)")
-    con.execute("CREATE TABLE IF NOT EXISTS phone_files (id TEXT PRIMARY KEY, phone TEXT, way TEXT, name TEXT, size INTEGER, path TEXT, at REAL, state TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS phone_files (id TEXT PRIMARY KEY, phone TEXT, way TEXT, name TEXT, size INTEGER, path TEXT, at REAL, state TEXT, identity TEXT)")
+    if not any(r[1] == "identity" for r in con.execute("PRAGMA table_info(phone_files)")):
+        import sqlite3
+        try:
+            con.execute("ALTER TABLE phone_files ADD COLUMN identity TEXT")
+        except sqlite3.OperationalError:
+            if not any(r[1] == "identity" for r in con.execute("PRAGMA table_info(phone_files)")):
+                raise
 
 
 def _sql(text, *args):
@@ -206,19 +213,26 @@ def remove(i):
 
 
 def _row(i):
-    keys = ("id", "phone", "way", "name", "size", "path", "at", "state")
-    got = _sql("SELECT id,phone,way,name,size,path,at,state FROM phone_files WHERE id=?", str(i))
+    keys = ("id", "phone", "way", "name", "size", "path", "at", "state", "identity")
+    got = _sql("SELECT id,phone,way,name,size,path,at,state,identity FROM phone_files WHERE id=?", str(i))
     return dict(zip(keys, got[0])) if got else None
 
 
-def files(way, n=30):
+def files(way, n=30, phone=None):
     """The newest files sent ("out") or received ("in"), without where they are."""
     keys = ("id", "phone", "name", "size", "at", "state")
-    out = [dict(zip(keys, r)) for r in _sql("SELECT id,phone,name,size,at,state FROM phone_files WHERE way=? ORDER BY at DESC, rowid DESC LIMIT ?", way, n)]
+    rows = _sql("SELECT id,phone,name,size,at,state FROM phone_files WHERE way=? "
+                "AND (? IS NULL OR (phone=? AND state IN ('waiting','moving'))) ORDER BY at DESC, rowid DESC LIMIT ?",
+                way, phone, phone, n)
+    out = [dict(zip(keys, r)) for r in rows]
     for r in out:
         if r["id"] in LIVE:
             r["done"] = LIVE[r["id"]][0]
     return out
+
+
+def _identity(info):
+    return json.dumps([info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns])
 
 
 def send(i, paths):
@@ -234,9 +248,12 @@ def send(i, paths):
     now = time.time()
     with store._db() as con:
         _table(con)
-        con.executemany("INSERT INTO phone_files VALUES (?,?,'out',?,?,?,?,'waiting')",
-                        [(secrets.token_hex(8), i, p.name, p.stat().st_size, str(p.resolve()), now) for p in good])
-        con.execute("DELETE FROM phone_files WHERE state<>'waiting' AND id NOT IN (SELECT id FROM phone_files ORDER BY at DESC LIMIT 200)")
+        for path in good:
+            dest = path.resolve(strict=True)
+            info = dest.stat()
+            con.execute("INSERT INTO phone_files VALUES (?,?,'out',?,?,?,?,'waiting',?)",
+                        (secrets.token_hex(8), i, path.name, info.st_size, str(dest), now, _identity(info)))
+        con.execute("DELETE FROM phone_files WHERE state NOT IN ('waiting','moving') AND id NOT IN (SELECT id FROM phone_files ORDER BY at DESC LIMIT 200)")
     return ""
 
 
@@ -341,6 +358,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         self.lock, self.closed = threading.RLock(), threading.Event()
         self.checking, self.known = threading.Lock(), _signature()
         self.clients, self.tickets, self.failures = set(), {}, deque(maxlen=256)
+        self.receiving = {}
         self.pending, self.pin, self.quiet, self.seen, self.watch = None, None, {}, {}, _Watch()
         page = PAGE.read_bytes().replace(b"\r\n", b"\n")
         hashes = {t: " ".join("'sha256-" + base64.b64encode(hashlib.sha256(x).digest()).decode() + "'" for x in re.findall(rb"<" + t.encode() + rb">(.*?)</" + t.encode() + rb">", page, re.S)) for t in ("script", "style")}
@@ -422,7 +440,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     def answer(self, i, choice):
         with self.lock:
             q = self.pending
-            if not q or q["id"] != i or q["event"].is_set():
+            if not q or q["id"] != i or q["event"].is_set() or time.monotonic() >= q["until"]:
                 return False
             q["choice"] = choice
             q["event"].set()
@@ -434,12 +452,12 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             _require(not self.closed.is_set() and not self.in_game(), 403)
             _require(not self.pending, 409)
             _require(time.monotonic() >= self.quiet.get(who, 0), 429)
-            q = self.pending = {"id": secrets.token_hex(16), "event": threading.Event(), "choice": False, "said": {"kind": kind, **details}}
+            q = self.pending = {"id": secrets.token_hex(16), "until": time.monotonic() + ASK, "event": threading.Event(), "choice": False, "said": {"kind": kind, **details}}
         try:
             self.show()
-            q["event"].wait(ASK)
+            q["event"].wait(max(0, q["until"] - time.monotonic()))
             self.guard()
-            return q["choice"]
+            return q["choice"] if not self.in_game() else False
         finally:
             with self.lock:
                 if q["choice"] is False:
@@ -482,9 +500,9 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     # the page's one question, every few seconds while it is open
     def now(self, phone):
         api, has, game = self.api, phone["rights"], bool(self.in_game())
-        s = api.state()
+        s = api.state() if "state" in has or "mode" in has else None
         out = {"pc": socket.gethostname(), "name": phone["name"], "rights": has, "game": game,
-               "inbox": [{"id": r["id"], "name": r["name"], "size": r["size"]} for r in files("out", 100) if r["phone"] == phone["id"] and r["state"] in ("waiting", "moving")]}
+               "inbox": [{"id": r["id"], "name": r["name"], "size": r["size"]} for r in files("out", 100, phone["id"])]}
         if "state" in has:
             k = s["kpi"]
             out["kpi"] = {"cpu": k["cpu"], "free": k.get("ram_free"), "gpu": (k.get("gpu") or {}).get("load")}
@@ -538,17 +556,20 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             _require(self.ask("receive", phone["id"], name=phone["name"], files=len(batch), first=batch[0][0], size=total) is True, 403)
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            _require(shutil.disk_usage(folder).free > total + ROOM, 507)
+            folder = folder.resolve(strict=True)
         except OSError:
             raise _Refused(507)
         out, now = [], time.time()
         with self.lock:
             clock = time.monotonic()
             self.tickets = {k: t for k, t in self.tickets.items() if t["until"] > clock}
-            _require(len(self.tickets) < 4 * FILES, 429)
+            _require(len(self.tickets) + len(batch) <= 4 * FILES, 429)
+            promised = sum(t["size"] for t in self.tickets.values() if t["way"] == "in" and t["folder"].drive == folder.drive)
+            promised += sum(t["size"] for t in self.receiving.values() if t["folder"].drive == folder.drive)
+            _require(shutil.disk_usage(folder).free > total + promised + ROOM, 507)
             for name, size in batch:
                 t = secrets.token_hex(24)
-                self.tickets[_digest(t)] = {"phone": phone["id"], "way": "in", "name": name, "size": size, "folder": folder, "until": clock + 6 * 3600, "at": now}
+                self.tickets[_digest(t)] = {"phone": phone["id"], "way": "in", "automatic": "files" in phone["rights"], "name": name, "size": size, "folder": folder, "until": clock + 6 * 3600, "at": now}
                 out.append(t)
         return {"tickets": out}
 
@@ -557,8 +578,25 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             t = self.tickets.get(_digest(headers.get("x-ticket", "")))
             _require(t and t["way"] == "in" and t["phone"] == phone["id"] and t["until"] > time.monotonic() and t["size"] == size, 403)
             del self.tickets[_digest(headers["x-ticket"])]  # spent, even if the connection drops
+            _require(not self.in_game(), 423)
+            _require(t["folder"].resolve(strict=True) == t["folder"], 403)
+            _require(shutil.disk_usage(t["folder"]).free > size + ROOM, 507)
+            self.receiving[id(t)] = t
+        try:
+            return self._receive(t, phone, size, stream, sock)
+        finally:
+            with self.lock:
+                self.receiving.pop(id(t), None)
+
+    def _receive(self, t, phone, size, stream, sock):
+        def allowed():
+            rows = _sql("SELECT rights FROM phones WHERE id=?", phone["id"])
+            _require(rows and (not t["automatic"] or "files" in json.loads(rows[0][0])), 403)
+
+        allowed()
+        deadline = time.monotonic() + 120 + size / 32768
         folder, row, left, tmp, state, path = t["folder"], secrets.token_hex(8), size, None, "failed", ""
-        _sql("INSERT INTO phone_files VALUES (?,?,'in',?,?,'',?,'moving')", row, phone["id"], t["name"], size, time.time())
+        _sql("INSERT INTO phone_files VALUES (?,?,'in',?,?,'',?,'moving',NULL)", row, phone["id"], t["name"], size, time.time())
         LIVE[row] = [0, sock]
         try:
             fd, name = tempfile.mkstemp(".part", "lanes-", folder)
@@ -566,12 +604,16 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             with open(fd, "wb") as f:
                 while left:
                     chunk = stream.read1(min(left, 256 << 10))
+                    _require(time.monotonic() < deadline, 408)
                     _require(chunk)
-                    f.write(chunk)
+                    _require(f.write(chunk) == len(chunk), 507)
                     left -= len(chunk)
+                    t["size"] = left  # only the unwritten part still needs reserving
                     LIVE[row][0] += len(chunk)
             _mark(tmp)
             self.guard()
+            allowed()
+            _require((_row(row) or {}).get("state") == "moving", 409)
             path = str(_place(tmp, folder / t["name"]))
             state = "done"
         finally:
@@ -582,7 +624,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         return {}
 
     # PC to phone
-    def ticket(self, phone, data):
+    def ticket(self, phone, data, peer=None):
         """An address for one file, good for ten minutes: a phone's browser saves files from an address, and that can't carry a key."""
         _require(data.keys() == {"id"} and isinstance(data["id"], str))
         r = _row(data["id"])
@@ -590,29 +632,38 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         _require(not self.in_game(), 423)
         t = secrets.token_hex(24)
         with self.lock:
-            self.tickets[_digest(t)] = {"phone": phone["id"], "way": "out", "row": r["id"], "until": time.monotonic() + 600}
+            now = time.monotonic()
+            self.tickets = {k: v for k, v in self.tickets.items() if v["until"] > now and v.get("row") != r["id"]}
+            _require(len(self.tickets) < 4 * FILES, 429)
+            self.tickets[_digest(t)] = {"phone": phone["id"], "way": "out", "peer": peer, "row": r["id"], "until": time.monotonic() + 600}
         return {"get": "/get/" + t}
 
-    def get(self, token, sock):
+    def get(self, token, sock, peer=None):
         with self.lock:
             t = self.tickets.get(_digest(token))
-            _require(t and t["way"] == "out" and t["until"] > time.monotonic(), 404)
+            # Good again for the same phone: some browsers ask a second time once Save is pressed.
+            _require(t and t["way"] == "out" and t["peer"] == peer and t["until"] > time.monotonic(), 404)
         r = _row(t["row"])
-        _require(r and r["state"] in ("waiting", "moving", "done"), 404)
+        _require(not self.in_game(), 423)
+        _require(r and r["phone"] == t["phone"] and r["way"] == "out" and r["state"] in ("waiting", "moving", "done"), 404)
         try:
             f = open(r["path"], "rb")
         except OSError:
             _sql("UPDATE phone_files SET state='gone' WHERE id=?", r["id"])
             raise _Refused(404)
         with f:
-            size = os.fstat(f.fileno()).st_size
+            info = os.fstat(f.fileno())
+            if r["identity"] and _identity(info) != r["identity"]:
+                _sql("UPDATE phone_files SET state='gone' WHERE id=?", r["id"])
+                raise _Refused(404)
+            size = info.st_size
             plain = re.sub(r"[^A-Za-z0-9 ._()-]", "_", r["name"])
-            sock.sendall(_head(200, "application/octet-stream", size, {"Content-Disposition": f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(r['name'], safe='')}", "Accept-Ranges": "none", "Content-Security-Policy": "sandbox"}))
             _sql("UPDATE phone_files SET state='moving' WHERE id=? AND state='waiting'", r["id"])
-            live, whole = LIVE.setdefault(r["id"], [0, sock]), False
-            live[:] = [0, sock]
+            live, whole = [0, sock], False
+            LIVE[r["id"]] = live
             left = size
             try:
+                sock.sendall(_head(200, "application/octet-stream", size, {"Content-Disposition": f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(r['name'], safe='')}", "Accept-Ranges": "none", "Content-Security-Policy": "sandbox"}))
                 while left:
                     block = f.read(min(left, 256 << 10))
                     if not block:
@@ -624,12 +675,14 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             finally:
                 if LIVE.get(r["id"]) is live and live[1] is sock:
                     LIVE.pop(r["id"], None)
-                _sql("UPDATE phone_files SET state=?, at=CASE WHEN ? THEN ? ELSE at END WHERE id=? AND state='moving'", "done" if whole else "waiting", whole, time.time(), r["id"])
+                    _sql("UPDATE phone_files SET state=?, at=CASE WHEN ? THEN ? ELSE at END WHERE id=? AND state='moving'", "done" if whole else "waiting", whole, time.time(), r["id"])
 
 
 def _name(name):
     """A safe name. File Explorer acts on some files just by showing their folder, so those arrive with a harmless ending."""
     name = filedl.clean(name)
+    if re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]", name.split(".")[0].rstrip().upper()):
+        name = "_" + name
     return name + ".download" if name.lower() == "desktop.ini" or name.lower().endswith((".lnk", ".url", ".scf", ".library-ms", ".searchconnector-ms", ".theme", ".themepack")) else name
 
 
@@ -714,6 +767,7 @@ class _Request(socketserver.BaseRequestHandler):
         _require(headers.get("host") == s.host, 403)
         _require(not headers.keys() & {"transfer-encoding", "content-encoding", "expect", "upgrade"})
         if method == b"GET":
+            _require(headers.get("origin", s.origin) == s.origin, 403)
             _require(headers.get("content-length", "0") == "0")
             s.guard()
             if path == "/":  # the page itself holds nothing private
@@ -725,7 +779,7 @@ class _Request(socketserver.BaseRequestHandler):
             _require(headers.get("sec-fetch-site", "none") in ("none", "same-origin"), 403)
             self.timer.cancel()
             self.request.settimeout(STALL)
-            s.get(m[1], self.request)
+            s.get(m[1], self.request, peer)
             self.sent = True
             return
         _require(headers.get("origin") == s.origin and headers.get("sec-fetch-site", "same-origin") == "same-origin", 403)
@@ -755,7 +809,7 @@ class _Request(socketserver.BaseRequestHandler):
         if action == "offer":
             return s.offer(phone, data)
         if action == "ticket":
-            return s.ticket(phone, data)
+            return s.ticket(phone, data, peer)
         if action == "leave":
             remove(phone["id"])
             return {}

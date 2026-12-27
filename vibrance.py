@@ -68,6 +68,12 @@ def displays():
             b = ctypes.create_string_buffer(64)
             if f["name"](h.value, b) == 0 and b.value:
                 NAMES[h.value] = b.value.decode("ascii", "replace")
+    if not out:  # an NVIDIA card with no screen on it: the screens may be on an AMD one
+        try:
+            out = _amd.displays()
+            BACKEND = "AMD" if out else BACKEND
+        except OSError:
+            pass
     return out
 
 

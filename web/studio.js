@@ -124,10 +124,12 @@ function wireStudio(call,mode,add){
     if(url)URL.revokeObjectURL(url);
     url=null;get("eq-file").value="";
   };
+  let eqRev=0,loadRev=0;
   for(const [button,action] of [["link","save"],["read","read"],["unlink","remove"]]){
     add("#eq-"+button,async()=>{
-      const target=mode();
+      const mine=++eqRev,target=mode();
       const r=await call("playback_eq",target,action,action==="save"?values.slice():null,get("eq-mix").value);
+      if(mine!==eqRev)return;
       const profile=r.saved?"Mix "+r.mix+" · Saved bands in dB · "+r.saved.join(", "):"No playback profile";
       const file=r.matches?(r.active?"Active mode file verified":"Neutral file verified"):"No matching file";
       get("eq-live").textContent=target+" · "+profile+". "+file+". Check Include: Lanes-playback.txt in the Equalizer APO editor. Audio output is unverified.";
@@ -142,7 +144,9 @@ function wireStudio(call,mode,add){
     get("eq-info").textContent="Saved preview for "+target;
   });
   add("#eq-load",async()=>{
-    const target=mode();values=await call("eq_profile",target);
+    const mine=++loadRev,target=mode(),loaded=await call("eq_profile",target);
+    if(mine!==loadRev)return;
+    values=loaded;
     get("eq-presets").selectedIndex=-1; get("eq-info").textContent="Loaded preview for "+target;apply();
   });
   apply();

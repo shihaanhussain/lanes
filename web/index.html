@@ -79,7 +79,7 @@
       <div id="top-l"><div id="np" hidden><span class="np-art"><svg class="i"><use href="#music"/></svg><img alt="" hidden></span><span class="np-t"><b></b><small></small></span><span class="np-b"></span></div></div></div>
     <div id="h-clock"></div>
     <div class="head-r">
-      <div id="top-r"><div class="top-n"><button data-top="Internet speed" class="t-down">Down <b>–</b></button><button data-top="Internet speed" class="t-up">Up <b>–</b></button><button data-top="Disk space" class="t-disk"><span></span> <b></b></button></div></div>
+      <div id="top-r"><div class="top-n"><button data-top="Internet speed" class="t-down">Down <b>–</b></button><button data-top="Internet speed" class="t-up">Up <b>–</b></button><button data-top="Disk space" class="t-disk" hidden><span></span> <b></b></button></div></div>
       <section class="kpis" aria-label="Your PC now">
     <div class="kpi" id="k-cpu"><div class="top"><span>CPU</span><span class="ico"><svg class="i"><use href="#cpu"/></svg></span></div>
       <div class="val">—</div><div class="sub"></div><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="area"/><path class="line"/></svg></div>
@@ -197,7 +197,7 @@
         <svg id="ra-plot" viewBox="0 0 800 260"></svg>
         <div class="ra-legend small muted"><span><i class="sw new"></i>This curve</span><span><i class="sw now"></i>In the driver now</span>
           <span data-tip="How often you move at each speed, from the test pad below."><i class="sw hist"></i>Your speeds</span><span class="spacer"></span><span id="ra-err" class="warn-t"></span></div>
-        <div class="ra-pad" id="ra-pad" data-tip="The pointer is held inside Lanes while you test. Nothing outside Lanes is read."><b>Click here, then move your mouse</b> to see where your speed sits on the curve. Esc to stop.</div>
+        <div class="ra-pad" id="ra-pad" tabindex="0" role="button" data-tip="The pointer is held inside Lanes while you test. Nothing outside Lanes is read."><b>Click here, then move your mouse</b> to see where your speed sits on the curve. Esc to stop.</div>
         <div class="ra-live small"><span>Hand speed <b id="ra-spd">—</b> counts/ms</span><span>Peak <b id="ra-peak">—</b></span><span>Sensitivity there <b id="ra-at">—</b></span>
           <span class="spacer"></span><button class="btn sm ghost" id="ra-hclear">Clear speeds</button></div>
       </div>
@@ -226,7 +226,7 @@
         <div id="remap-list" class="small"></div>
         <div id="remap-status" class="small muted" role="status"></div>
         <div class="toolrow">
-          <input class="field" id="macro-name" placeholder="Macro name" style="width:150px">
+          <input class="field" id="macro-name" placeholder="Macro name" aria-label="Macro name" style="width:150px">
           <select class="field" id="macro-action" aria-label="Action"><option value="show">Show Lanes</option><option value="media">Play / Pause</option><option value="next">Next track</option><option value="quick">Quick controls</option><option value="meter">Performance window</option></select>
           <label class="small">Delay ms <input class="field num" id="macro-delay" type="number" min="10" max="5000" value="100" style="width:80px"></label>
           <button class="btn sm" id="macro-save">Save macro</button>
@@ -235,7 +235,7 @@
         <div id="macro-status" class="small muted" role="status"></div>
         <div class="toolrow">
           <label class="small">Per-mode RGB <select class="field" id="rgb-mode-name"><option value="Gaming">Gaming</option><option value="Code">Code</option><option value="Focus">Focus</option><option value="Streaming">Streaming</option><option value="Music">Music</option><option value="Local AI">Local AI</option></select></label>
-          <input class="field" id="rgb-mode-dev" placeholder="Device key (from Dynamic Lighting)" style="width:170px">
+          <input class="field" id="rgb-mode-dev" placeholder="Device key (from Dynamic Lighting)" aria-label="Device key" style="width:170px">
           <input aria-label="Mode RGB color" id="rgb-mode-color" type="color" value="#3e63dd">
           <button class="btn sm" id="rgb-mode-save">Save mode RGB</button>
           <button class="link" id="rgb-mode-clear">Clear</button>
@@ -429,7 +429,7 @@
       <div class="fx-bar"><div class="fx-tabs" id="fx-tabs" role="tablist" aria-label="Open folders"></div>
         <label class="fx-find"><svg class="i"><use href="#search"/></svg><input id="fx-q" placeholder="Search in here" spellcheck="false" autocomplete="off" aria-label="Search in this folder"></label></div>
       <div class="fx-body"><div class="fx-side" id="fx-places" role="group" aria-label="Places"></div>
-        <div class="fx-cols" id="fx-cols"></div><div class="fx-hits" id="fx-hits" tabindex="0" aria-label="Results" aria-multiselectable="true" hidden></div>
+        <div class="fx-cols" id="fx-cols"></div><div class="fx-hits" id="fx-hits" role="listbox" tabindex="0" aria-label="Results" aria-multiselectable="true" hidden></div>
         <aside class="fx-view" id="fx-view" aria-label="Preview"></aside></div>
       <div class="fx-foot" id="fx-foot" role="status" hidden></div>
     </div></div>
@@ -452,8 +452,8 @@
         <h2 class="ph-t">Phones</h2><div id="ph-list"></div><div class="ph-foot"><button class="btn ghost" data-do="add">Add a phone</button><span class="spacer"></span><button class="btn ghost" data-do="clear">Clear the lists</button><button class="btn ghost" data-do="off">Turn off</button></div></div>
       <div id="ph-work" hidden></div>
     </div></div>
-    <div class="view" id="v-ai"><div class="stack"><div id="ai-body"></div></div></div>
-    <div class="view" id="v-proxies"><div class="stack"><div id="px-body"></div></div></div>
+    <div class="view" id="v-ai"><div class="stack"><div id="ai-body" tabindex="-1"></div></div></div>
+    <div class="view" id="v-proxies"><div class="stack"><div id="px-body" tabindex="-1"></div></div></div>
     <div class="view" id="v-convert"><div class="stack">
       <button class="cv-drop" id="cv-drop"><b>Drop files here</b><span>or choose them: pictures, video, sound and documents. Nothing is uploaded, and your originals stay.</span></button>
       <div class="dl-need" id="cv-need" hidden><span>Sound and video need ffmpeg, a free tool Lanes doesn't come with.</span><button class="btn sm" id="cv-get">Get ffmpeg…</button></div>
@@ -596,7 +596,7 @@
       <button class="btn sm" id="hw-fan-mode-apply" disabled>Set</button><button class="link" id="hw-fan-mode-undo" hidden>Undo</button>
       <span class="small muted" id="hw-fan-status" role="status"></span>
     </div>
-    <div class="toolrow" id="hw-fan-levels" aria-label="Fan level at each CPU temperature step (Custom mode)"></div>
+    <div class="toolrow" id="hw-fan-levels" role="group" aria-label="Fan level at each CPU temperature step (Custom mode)"></div>
     <div class="toolrow"><button class="btn sm" id="hw-fan-apply" disabled>Apply fan levels</button><button class="link" id="hw-fan-undo" hidden>Undo fan levels</button>
       <span class="small muted">Levels 1 to 10 at each firmware temperature step. Custom mode only. Read back after writing.</span></div>
     <div class="toolrow">
@@ -798,7 +798,7 @@
         <div class="st-basket" id="wa-bar" hidden></div></div>
       <div class="card" id="du-card"><div class="card-head"><h2>Duplicate files</h2><span class="sub" id="du-sub"></span><div class="spacer"></div>
         <div class="seg" id="du-drives"></div><button class="btn sm ghost" id="du-pick"><svg class="i"><use href="#folder"/></svg>Folder…</button>
-        <select class="field" id="du-min" aria-label="Minimum file size" style="width:auto;height:30px"><option value="1">1 MB and up</option><option value="10">10 MB and up</option><option value="100">100 MB and up</option></select>
+        <select class="field" id="du-min" aria-label="Minimum file size" style="width:auto;min-height:30px"><option value="1">1 MB and up</option><option value="10">10 MB and up</option><option value="100">100 MB and up</option></select>
         <button class="btn sm" id="du-go"><svg class="i"><use href="#search"/></svg>Find</button></div>
         <div id="du-body"></div></div>
     </div></div>
@@ -859,6 +859,8 @@
           <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>F</kbd></td><td>Focus on / off</td></tr>
           <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>O</kbd></td><td>Any mode off</td></tr>
           <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>L</kbd></td><td>Show Lanes</td></tr>
+          <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>M</kbd></td><td>Free RAM now</td></tr>
+          <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>S</kbd></td><td>Take a screenshot (outside games)</td></tr>
           <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>D</kbd></td><td>Download from the page in front, in Chrome, Edge, Brave or Firefox</td></tr>
           <tr><td><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>V</kbd></td><td>Download the link you copied</td></tr>
         </tbody></table></div>
@@ -982,7 +984,7 @@
     <div class="q-links" id="q-links"></div>
   </section>
 </dialog>
-<dialog class="modal" id="q-confirm"><h3 id="q-title"></h3><p id="q-text"></p><form method="dialog" class="acts"><button class="btn" value="cancel" autofocus>Cancel</button><button class="btn danger" value="ok" id="q-ok">Confirm</button></form></dialog>
+<dialog class="modal" id="q-confirm" aria-labelledby="q-title"><h3 id="q-title"></h3><p id="q-text"></p><form method="dialog" class="acts"><button class="btn" value="cancel" autofocus>Cancel</button><button class="btn danger" value="ok" id="q-ok">Confirm</button></form></dialog>
 
 <dialog class="modal" id="ai-dialog" aria-labelledby="ai-title">
   <form id="ai-form">

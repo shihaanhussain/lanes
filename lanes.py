@@ -145,14 +145,20 @@ ACTIVE = None              # name of the profile switched on (UI: Activate butto
 FOCUS = threading.Event()  # boost whichever app's window is in front
 MODE_HOOKS = []  # f(old, new) for each change of the mode that is on; the app adds the per-mode monitor look
 ON_MODE = [None]
+_HOOK_LOCK = threading.RLock()
+_MODE_TICKET = [None]
 
 
 def mode_changed(old, new, wait=False):
     """Run the mode hooks off the loop's thread (a monitor takes seconds to answer); wait=True as Lanes stops."""
-    ON_MODE[0] = new
+    ticket = object()
+    _MODE_TICKET[0], ON_MODE[0] = ticket, new
     def run():
+        with _HOOK_LOCK:
+            apply_hooks()
+    def apply_hooks():
         for f in list(MODE_HOOKS):
-            if ON_MODE[0] != new:
+            if _MODE_TICKET[0] is not ticket or ON_MODE[0] != new:
                 return
             try:
                 f(old, new)
@@ -174,24 +180,63 @@ def _key(path):
 def load(path, default):
     if _key(path):
         return store.get(_key(path), default)
-    try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return default
+    for file in (path, path.with_suffix(".undo")) if path == STATE else (path,):
+        try:
+            value = json.loads(file.read_text())
+            if path != STATE:
+                return value
+            if (isinstance(value, dict) and "daemon_pid" in value
+                    and (value["daemon_pid"] is None or type(value["daemon_pid"]) is int)
+                    and isinstance(value.get("paused", []), list)
+                    and all(value.get(k) is None or isinstance(value[k], dict)
+                            for k in ("session", "tweaks", "owners", "boosted", "calmed"))):
+                return value
+        except (OSError, ValueError, RecursionError):
+            pass
+    return default
 
 
 def save(path, data):
     if _key(path):
         return store.put(_key(path), data)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1))
-    for i in range(10):  # Windows refuses the swap while the window is reading the file: wait a moment
-        try:
-            return os.replace(tmp, path)
-        except PermissionError:
-            if i == 9:
-                raise
-            time.sleep(0.05)
+    if path == STATE:
+        data = dict(data, daemon_pid=data.get("daemon_pid"))
+        if _MODE_IDS:
+            data["owners"] = dict(_MODE_IDS)
+        if _DAEMON_BORN[0] and data["daemon_pid"] == os.getpid():
+            data["daemon_born"] = _DAEMON_BORN[0]
+    _replace_json(path, json.dumps(data, indent=1))
+    if path == STATE:
+        # Keep the recovery fields independently of the frequently rewritten dashboard.
+        note = {k: data[k] for k in ("daemon_pid","daemon_born","profile","tweaks","paused","boosted",
+                                      "calmed","owners","vibrance") if k in data}
+        session = data.get("session") or {}
+        note["session"] = {k: session[k] for k in ("mouse","measuring") if session.get(k)}
+        text = json.dumps(note)
+        if _LAST_UNDO[0] != (path, text):
+            _replace_json(path.with_suffix(".undo"), json.dumps(dict(note, t=data.get("t"))))
+            _LAST_UNDO[0] = (path, text)
+
+
+_LAST_UNDO = [None]
+_DAEMON_BORN = [None]
+_MODE_IDS = {}
+
+
+def _replace_json(path, text):
+    tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(text)
+        for i in range(10):
+            try:
+                return os.replace(tmp, path)
+            except PermissionError:
+                if i == 9:
+                    raise
+                time.sleep(0.05)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 ENGINE_LOG = HOME / "engine.log"
@@ -242,7 +287,7 @@ def edit_profiles_file():
 def profiles():
     try:  # an edit made in profiles.json (Edit modes) is newer than the database: take it in
         if PROFILES.stat().st_mtime > store.updated("profiles") + 1:
-            edited = json.loads(PROFILES.read_text())
+            edited = json.loads(store.text_of(PROFILES))
             if isinstance(edited, dict) and edited:
                 store.put("profiles", edited)
     except (OSError, ValueError):
@@ -461,10 +506,11 @@ def vib_cfg():
             import vibrance
             now = vibrance.get(vibrance.displays()[0])
         except (OSError, IndexError):
-            now = 0
-        cfg = {"enabled": False, "windows": now, "apps": {"valorant-win64-shipping.exe": 63}}  # start from whatever the PC uses today
-        HOME.mkdir(parents=True, exist_ok=True)
-        save(VIBRANCE, cfg)
+            now = None  # the driver isn't ready yet, or there is none: ask again next time
+        cfg = {"enabled": False, "windows": now or 0, "apps": {"valorant-win64-shipping.exe": 63}}  # start from whatever the PC uses today
+        if now is not None:
+            HOME.mkdir(parents=True, exist_ok=True)
+            save(VIBRANCE, cfg)
     if cfg.get("screens") not in ("all", "game", "main"):
         cfg["screens"] = "all"  # which screens get a game's level
     cfg["fullscreen_only"] = bool(cfg.get("fullscreen_only"))
@@ -622,7 +668,12 @@ def queue_read():
     every tick and holding up the jobs behind it."""
     out = []
     for f in QUEUE.glob("*.json"):
-        j = load(f, None)
+        try:
+            j = json.loads(f.read_text())
+        except OSError:
+            continue  # a sharing violation doesn't mean the job is damaged
+        except (ValueError, RecursionError):
+            j = None
         if _job_ok(j, f.stem):
             j["heavy"] = bool(j.get("heavy"))
             out.append(j)
@@ -692,6 +743,32 @@ def tree(pid):
         return []
 
 
+_JOB_PROCS = {}  # keep the launch handle until exit, even if Windows can't list the process yet
+
+
+def job_tree(job, tracking=False):
+    """Only the launched process and its children. None means retry on the next tick."""
+    child = _JOB_PROCS.get(job["id"])
+    if child and child.poll() is not None:
+        return []
+    try:
+        p = psutil.Process(job["pid"])
+        born = p.create_time()
+        if child and child.poll() is not None:
+            return []
+        if child and tracking:
+            job.setdefault("born", born)
+        if not child and job.get("born") != born:  # our own launch handle keeps the number from being reused
+            return []
+        return [p] + p.children(recursive=True)
+    except psutil.NoSuchProcess:
+        if not child or child.poll() is not None:
+            return []
+    except psutil.Error:
+        pass
+    return None if tracking else []
+
+
 def tree_gb(procs):
     total = 0
     for p in procs:
@@ -710,9 +787,25 @@ def apply(procs, fn):
             pass
 
 
-def set_priority(job, game):
-    prio = psutil.BELOW_NORMAL_PRIORITY_CLASS if game else psutil.NORMAL_PRIORITY_CLASS
-    apply(tree(job["pid"]), lambda p: p.nice(prio))
+def set_priority(job, game, saved=None):
+    # A queued job can outlive the daemon. Close the mode like any other priority change.
+    if not game:
+        return
+    todo = []
+    for p in job_tree(job):
+        try:
+            if not protected(p) and p.nice() == psutil.NORMAL_PRIORITY_CLASS:
+                todo.append(p)
+        except psutil.Error:
+            pass
+    for p in _record_processes(todo, "boosted", psutil.BELOW_NORMAL_PRIORITY_CLASS):
+        try:
+            p.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+            _MODE_PRIO[p.pid] = psutil.NORMAL_PRIORITY_CLASS
+            if saved is not None:
+                saved[p.pid] = psutil.NORMAL_PRIORITY_CLASS
+        except psutil.Error:
+            pass
 
 
 def by_name():
@@ -842,24 +935,60 @@ def _ours(pid, since=None):
         if pid in riot_pids():
             return None
         p = psutil.Process(pid)
-        if since and p.create_time() > since + 1:
+        owner = _MODE_IDS.get(str(pid))
+        if owner and p.create_time() != owner["born"]:
+            return None
+        if not owner and since and p.create_time() > since:
             return None
         return p
     except psutil.NoSuchProcess:
         return None
 
 
+def _record_processes(procs, key, target=None):
+    """Note these processes on disk before they are changed, in one write. Returns those that may be."""
+    state, good = load(STATE, {}), []
+    for p in procs:
+        try:
+            born = p.create_time()
+        except psutil.Error:
+            continue
+        owner = _MODE_IDS.setdefault(str(p.pid), {"born": born})
+        if born != owner["born"]:
+            continue
+        if key == "paused":
+            state[key] = sorted(set(state.get(key, [])) | {p.pid})
+        else:
+            owner["priority"] = target
+            state[key] = {**(state.get(key) or {}), str(p.pid): psutil.NORMAL_PRIORITY_CLASS}
+        good.append(p)
+    if good:
+        save(STATE, dict(state, t=time.time()))
+    return good
+
+
+def raise_priorities(pids, saved):
+    """Above-normal CPU priority for these; remembers the old class in saved[pid] so it can be put back.
+    Noted on disk in one go: a mode can cover more than a hundred programs."""
+    todo = []
+    for pid in pids:
+        try:
+            p = psutil.Process(pid)
+            if pid not in saved and not protected(p) and p.nice() == psutil.NORMAL_PRIORITY_CLASS:
+                todo.append(p)
+        except psutil.Error:
+            pass
+    for p in _record_processes(todo, "boosted", psutil.ABOVE_NORMAL_PRIORITY_CLASS) if todo else ():
+        try:
+            p.nice(psutil.ABOVE_NORMAL_PRIORITY_CLASS)
+            saved[p.pid] = _MODE_PRIO[p.pid] = psutil.NORMAL_PRIORITY_CLASS
+            _TOUCHED.setdefault(p.pid, time.time())
+        except psutil.Error:
+            pass
+
+
 def raise_priority(pid, saved):
-    """Above-normal CPU priority; remembers the old class in saved[pid] so it can be put back."""
-    try:
-        p = psutil.Process(pid)
-        if pid in saved or protected(p) or p.nice() != psutil.NORMAL_PRIORITY_CLASS:
-            return
-        p.nice(psutil.ABOVE_NORMAL_PRIORITY_CLASS)
-        saved[pid] = _MODE_PRIO[pid] = psutil.NORMAL_PRIORITY_CLASS
-        _TOUCHED.setdefault(pid, time.time())
-    except psutil.Error:
-        pass
+    raise_priorities([pid], saved)
 
 
 def restore_priority(saved, since=None):
@@ -867,7 +996,9 @@ def restore_priority(saved, since=None):
     for pid, prio in list(saved.items()):
         try:
             p = _ours(pid, since)
-            p and p.nice(prio)
+            target = _MODE_IDS.get(str(pid), {}).get("priority")
+            if p and (target is None or p.nice() == target):
+                p.nice(prio)
         except psutil.NoSuchProcess:
             pass
         except psutil.Error:
@@ -912,14 +1043,18 @@ def trim(pid):
 def pause(pids, skip=()):
     """Suspend and trim. Returns {pid: (exe name, GB in RAM before)} for those actually paused.
     skip: exe names never to pause (triggers)."""
-    done = {}
+    done, todo, about = {}, [], {}
     for pid in pids:
         try:
             p = psutil.Process(pid)
-            if protected(p, skip):
-                continue
-            name = p.name()
-            before = p.memory_info().rss / GB
+            if not protected(p, skip) and p.status() != psutil.STATUS_STOPPED:
+                todo.append(p)
+                about[p] = p.name(), p.memory_info().rss / GB
+        except psutil.Error:
+            pass
+    for p in _record_processes([p for p in todo if p in about], "paused"):
+        pid, (name, before) = p.pid, about[p]
+        try:
             p.suspend()
             _TOUCHED.setdefault(pid, time.time())
             trim(pid)
@@ -980,6 +1115,7 @@ def launch(job):
     cmd[0] = shutil.which(cmd[0]) or cmd[0]  # find .exe/.cmd on PATH
     proc = subprocess.Popen(cmd, cwd=job.get("cwd") or None,
                             creationflags=subprocess.CREATE_NEW_CONSOLE)
+    _JOB_PROCS[job["id"]] = proc
     return proc.pid
 
 
@@ -1016,7 +1152,7 @@ def calm(saved, skip_pids, skip_names):
             use[key] = use.get(key, 0.0) + max(0, cpu - last[pid][1]) * 100 / span
             pids.setdefault(key, []).append(pid)
     skip = {n.lower() for n in skip_names} | set(CALM_SKIP) | {fg_name}
-    riot = riot_pids(now)
+    riot, todo = riot_pids(now), []
     for key, pct in use.items():
         if pct <= CALM_PCT or key in skip or protected(_Named(-1, key)):  # -1: no real pid, judged by name
             continue
@@ -1025,15 +1161,21 @@ def calm(saved, skip_pids, skip_names):
                 continue
             try:
                 p = psutil.Process(pid)
-                if p.nice() != psutil.NORMAL_PRIORITY_CLASS:
-                    continue
-                p.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
-                saved[pid] = _MODE_PRIO[pid] = psutil.NORMAL_PRIORITY_CLASS
-                _TOUCHED.setdefault(pid, time.time())
+                if p.nice() == psutil.NORMAL_PRIORITY_CLASS:
+                    todo.append(p)
             except psutil.AccessDenied:
                 _CANT_TOUCH.add(pid)
             except psutil.Error:
                 pass
+    for p in _record_processes(todo, "calmed", psutil.BELOW_NORMAL_PRIORITY_CLASS):
+        try:
+            p.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+            saved[p.pid] = _MODE_PRIO[p.pid] = psutil.NORMAL_PRIORITY_CLASS
+            _TOUCHED.setdefault(p.pid, time.time())
+        except psutil.AccessDenied:
+            _CANT_TOUCH.add(p.pid)
+        except psutil.Error:
+            pass
 
 
 # -- Free CPU & GPU: background apps the user chose to ease or pause by hand -------------------------------------
@@ -2082,6 +2224,9 @@ def recover(old):
         old = {}
     since = old.get("t") or (STATE.stat().st_mtime if STATE.exists() else None)
     pending = {"paused": [], "boosted": {}, "calmed": {}}
+    if isinstance(old.get("owners"), dict):
+        _MODE_IDS.update({pid: row for pid, row in old["owners"].items()
+                          if pid.isdecimal() and isinstance(row, dict) and type(row.get("born")) in (int, float)})
     paused = old.get("paused")
     if isinstance(paused, list):
         for pid in paused:
@@ -2121,9 +2266,13 @@ def _lanes_alive(pid, state):
     counts if it is a Lanes (or Python, from source) that was already running when the state was last written."""
     try:
         p = psutil.Process(int(pid))
-        t = state.get("t") or STATE.stat().st_mtime
         names = {Path(sys.executable).name.lower(), "lanes.exe", "python.exe", "pythonw.exe", "py.exe"}
-        return p.name().lower() in names and p.create_time() <= float(t) + 5
+        if state.get("daemon_born"):
+            return p.name().lower() in names and p.create_time() == state["daemon_born"]
+        t = state.get("t") or STATE.stat().st_mtime
+        return p.name().lower() in names and p.create_time() <= float(t)
+    except psutil.AccessDenied:
+        return True  # don't start a second daemon on an inconclusive lookup
     except (psutil.Error, OSError, ValueError, TypeError):
         return False
 
@@ -2136,16 +2285,18 @@ def _watched():
     """Is this Lanes' crash watcher still running? It notes itself in watcher.json when it starts."""
     w = load(HOME / "watcher.json", {})
     try:
-        return w["of"] == os.getpid() and abs(psutil.Process(w["pid"]).create_time() - w["born"]) < 1
+        return w["of"] == os.getpid() and psutil.Process(w["pid"]).create_time() == w["born"]
+    except psutil.AccessDenied:
+        return True  # check again on the next tick
     except (psutil.Error, KeyError, TypeError, ValueError):
         return False
 
 
 def keep_watched():
     """Start the crash watcher again if something ended it: without it a killed Lanes leaves apps paused."""
-    if _WATCH_T[0] is None or time.time() - _WATCH_T[0] < WATCH_EVERY:
+    if _WATCH_T[0] is None or time.monotonic() - _WATCH_T[0] < WATCH_EVERY:
         return
-    _WATCH_T[0] = time.time()
+    _WATCH_T[0] = time.monotonic()
     if not _watched():
         log("the crash watcher was gone: started again")
         spawn_watcher()
@@ -2157,10 +2308,22 @@ def watch(pid):
         save(HOME / "watcher.json", {"pid": os.getpid(), "of": pid, "born": psutil.Process().create_time()})
     except OSError as e:
         log(f"watcher note: {e!r}")
+    initial = load(STATE, {})
+    if initial.get("daemon_pid") not in (pid, None):
+        return
+    born = initial.get("daemon_born")
     try:
-        psutil.Process(pid).wait()
-    except psutil.Error:
+        parent = psutil.Process(pid)
+        if not born or parent.create_time() == born:
+            parent.wait()  # the watcher lives for the lifetime of this daemon
+    except psutil.NoSuchProcess:
         pass
+    except psutil.Error:
+        return  # a failed wait is not proof of exit
+    current = load(STATE, {})
+    if current.get("daemon_pid") not in (pid, None) or (
+            current.get("daemon_pid") == pid and born and current.get("daemon_born") != born):
+        return
     try:  # every screen's colours back to its own
         import monitors
         monitors.release_layers()
@@ -2231,7 +2394,7 @@ def watch(pid):
 
 
 def spawn_watcher():
-    _WATCH_T[0] = time.time()
+    _WATCH_T[0] = time.monotonic()
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, "--watch", str(os.getpid())]
     else:
@@ -2255,6 +2418,8 @@ def daemon():
         old = {}
     if old.get("daemon_pid") and old["daemon_pid"] != os.getpid() and _lanes_alive(old["daemon_pid"], old):
         sys.exit(f"Lanes daemon already running (pid {old['daemon_pid']}).")
+    _MODE_IDS.clear()
+    _DAEMON_BORN[0] = psutil.Process().create_time()
     pending = recover(old)
     save(STATE, {**old, **pending, "t": time.time(),
                  "daemon_pid": os.getpid()})
@@ -2280,27 +2445,25 @@ def daemon():
         _TOUCHED.setdefault(pid, old.get("t"))
     mode_changed(None, None)  # a look left on by a crash goes back
     print("Lanes running. Ctrl+C to stop (running jobs keep going).")
-    STOP.clear()
     vib = threading.Thread(target=vibrance_loop, daemon=True)
     vib.start()
     try:
         loop([], paused, boosted, focus)
     finally:
         STOP.set()
+        _JOB_PROCS.clear()
         vib.join(timeout=3)  # puts the desktop vibrance back
         paused.intersection_update(resume(paused))
         restore_priority(boosted)
         restore_priority(focus)
         mouse(mouse_off)
-        if ON_MODE[0]:
-            mode_changed(ON_MODE[0], None, wait=True)
+        mode_changed(ON_MODE[0], None, wait=True)
         save(STATE, {**load(STATE, {}), "paused": sorted(paused), "profile": None, "daemon_pid": None,
                      "boosted": {str(k): v for k, v in {**boosted, **focus}.items()}})
 
 
 def loop(running, paused, boosted, focus):
     global ACTIVE
-    STOP.clear()
     applied_rule=None
     cur = None  # name of the profile currently in effect
     state = load(STATE, {})
@@ -2343,13 +2506,14 @@ def loop(running, paused, boosted, focus):
     while not STOP.is_set():
         try:
             keep_watched()
-            stats = load(STATS, {})
-            profs = profiles()
-            prof = profs.get(ACTIVE) if ACTIVE else None
+            stats = load(STATS, {}) if running else None
+            active = ACTIVE
+            profs = profiles() if active else {}
+            prof = profs.get(active) if active else None
             names = by_name() if prof else {}
             trig = [t.lower() for t in prof.get("trigger", [])] if prof else []
             rule=None
-            if prof and ACTIVE=="Gaming":
+            if prof and active=="Gaming":
                 import graphics_pref
                 rule=graphics_pref.match(names)
                 if rule:
@@ -2359,12 +2523,16 @@ def loop(running, paused, boosted, focus):
             if prof and prof.get("auto_games"):
                 trig += [g for g in auto_games() if g not in trig]  # never paused or calmed either
             waits = bool(trig) or bool(prof and prof.get("auto_games"))  # off until a game runs
-            want = ACTIVE if prof and (not waits or any(t in names for t in trig)) else None
+            want = active if prof and (not waits or any(t in names for t in trig)) else None
 
             alive = []
             for job in running:
-                procs = tree(job["pid"])
+                procs = job_tree(job, tracking=True)
+                if procs is None:
+                    alive.append(job)
+                    continue
                 if not procs:
+                    _JOB_PROCS.pop(job["id"], None)
                     stats[job["kind"]] = round(max(stats.get(job["kind"], 0), job["peak_gb"]), 2)
                     save(STATS, stats)
                     print(f"done  {job['id']} {job['kind']} peak {job['peak_gb']:.1f} GB")
@@ -2417,12 +2585,14 @@ def loop(running, paused, boosted, focus):
                     except Exception as e:  # what was changed so far is on record and will be undone
                         log(f"tweaks: {e!r}")
                     if profs[cur].get("measure") and sess["game"]:
+                        save(STATE, {**load(STATE, {}), "session": dict(sess, measuring=True)})
                         why = tweaks.fps_start(sess["game"])
                         sess["measuring"] = why is None
                         sess["fps_why"] = why
                     curve = game_mouse(sess["game"]) or profs[cur].get("rawaccel")  # a game's own curve wins
                     if curve:
                         sess["mouse"] = True
+                        save(STATE, {**load(STATE, {}), "session": sess})
                         mouse(mouse_on, curve)
                     if profs[cur].get("free_ram"):  # once, as the profile starts; never the apps it boosts
                         # in the background: trimming 600 apps takes many seconds when memory is tight,
@@ -2437,20 +2607,17 @@ def loop(running, paused, boosted, focus):
                         threading.Thread(target=trim_all, daemon=True).start()
                 low = bool(profs.get(cur, {}).get("pause_heavy_jobs")) if cur else False
                 for job in running:
-                    set_priority(job, low)  # only a gaming-style profile slows other Lanes jobs
+                    set_priority(job, low, boosted)  # only a gaming-style profile slows other Lanes jobs
             on = profs.get(cur, {}) if cur else {}
             if cur:  # every tick, so an app opened mid-session is caught too
                 targets = named_pids(names, on.get("pause", []) + (net_pause() if on.get("limit_net") else []))
                 if on.get("pause_heavy_jobs"):
-                    targets |= {p.pid for j in running if j["heavy"] for p in tree(j["pid"])}
+                    targets |= {p.pid for j in running if j["heavy"] for p in job_tree(j)}
                 todo = targets - paused
-                if todo:  # retry only after the recovery record is on disk
-                    save(STATE, {**load(STATE, {}), "t": time.time(), "paused": sorted(paused | todo)})
                 newly = pause(todo, skip=trig)
                 paused.update(newly)
                 sess["paused"].update({str(pid): {"name": n, "before_gb": gb} for pid, (n, gb) in newly.items()})
-                for pid in named_pids(names, on.get("boost", [])) - paused:
-                    raise_priority(pid, boosted)
+                raise_priorities(named_pids(names, on.get("boost", [])) - paused, boosted)
                 for pid in set(boosted) - set(map(int, sess["boosted"])):
                     try:
                         sess["boosted"][str(pid)] = psutil.Process(pid).name()
@@ -2462,7 +2629,7 @@ def loop(running, paused, boosted, focus):
                     except psutil.Error:
                         rec["now_gb"] = 0.0
                 if on.get("calm_cpu"):
-                    keep = paused | set(boosted) | {front_pid()} | {p.pid for j in running for p in tree(j["pid"])}
+                    keep = paused | set(boosted) | {front_pid()} | {p.pid for j in running for p in job_tree(j)}
                     calm(calmed, keep, trig)
                     for pid in set(calmed) - set(map(int, sess["calmed"])):
                         try:
@@ -2479,8 +2646,8 @@ def loop(running, paused, boosted, focus):
                 track_heat(sess, gn, time.time())
                 pk["ram_gb"] = max(pk["ram_gb"], round(psutil.virtual_memory().used / GB, 1))
 
-            front_pid()  # every tick: remembers which app is in front for when Lanes' own window is
-            fg = front_pid() if FOCUS.is_set() or on.get("focus") else None
+            front = front_pid()  # every tick: remembers which app is in front for when Lanes' own window is
+            fg = front if FOCUS.is_set() or on.get("focus") else None
             if fg not in focus:
                 restore_priority(focus)
                 if fg and fg not in paused and fg not in boosted:
@@ -2499,8 +2666,12 @@ def loop(running, paused, boosted, focus):
             avail = psutil.virtual_memory().available / GB - pending
 
             queued = queue_read()
-            pending_video=video_reservations(running)
-            job = pick(queued, avail, bool(cur), stats, float(on.get("reserve_gb", 0)), bool(on.get("pause_heavy_jobs")),pending_video)
+            job = None
+            if queued:
+                if stats is None:
+                    stats = load(STATS, {})
+                job = pick(queued, avail, bool(cur), stats, float(on.get("reserve_gb", 0)),
+                           bool(on.get("pause_heavy_jobs")), video_reservations(running))
             game = bool(on.get("pause_heavy_jobs"))
             if job:
                 try:
@@ -2521,12 +2692,17 @@ def loop(running, paused, boosted, focus):
                         pass
                 else:
                     job.update(rss_gb=0.0, peak_gb=0.0, started=time.time())
-                    if game:
-                        set_priority(job, True)
+                    job_tree(job, tracking=True)
                     running.append(job)
+                    if game:
+                        set_priority(job, True, boosted)
                     print(f"start {job['id']} {job['kind']} (~{estimate(job, stats):.1f} GB) pid {job['pid']}")
                     queued.remove(job)
 
+            tracked = paused | boosted.keys() | calmed.keys() | focus.keys()
+            for pid in list(_MODE_IDS):
+                if int(pid) not in tracked:
+                    _MODE_IDS.pop(pid)
             save(STATE, {"daemon_pid": os.getpid(), "t": time.time(), "profile": cur, "avail_gb": round(avail, 1), "paused": sorted(paused),
                          "running": running, "queued": sorted(queued, key=lambda j: j["created"]),
                          "session": sess, "last": last, "vibrance": VIB_NOW,
@@ -2556,7 +2732,7 @@ def submit(cmd, cwd=None, kind=None, heavy=False, mem_gb=None, video_gb=None, ad
     save(QUEUE / f"{job['id']}.json", job)
     print(f"queued {job['id']} ({job['kind']})")
     state = load(STATE, {})
-    if not (state.get("daemon_pid") and psutil.pid_exists(state["daemon_pid"])):
+    if not (state.get("daemon_pid") and _lanes_alive(state["daemon_pid"], state)):
         print("note: the daemon isn't running. Start it with: py lanes.py daemon")
 
 
@@ -2570,7 +2746,7 @@ def claude(repo, branch=None, extra=()):
 
 def status():
     s = load(STATE, {})
-    up = s.get("daemon_pid") and psutil.pid_exists(s["daemon_pid"])
+    up = s.get("daemon_pid") and _lanes_alive(s["daemon_pid"], s)
     print(f"daemon: {'running' if up else 'NOT running'}   profile: {s.get('profile') or 'off'}"
           f"   usable free RAM: {s.get('avail_gb', '?')} GB   paused processes: {len(s.get('paused', []))}")
     for j in s.get("running", []):
