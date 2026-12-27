@@ -94,7 +94,9 @@ check("a page on this PC is refused", "error" in fetch.page("file:///c:/x"))
 check("a link is looked up", fetch.probe(B + "v")["title"] == "T" and "error" in fetch.probe("file:///c:/x"))
 for n in ("one", "two", "crash", "fail", "outside"):
     fetch.add(B + n, "best")
-check("the same download isn't queued twice", fetch.add(B + "outside", "best") != "" and fetch.add(B + "one", "4k") != "")
+fetch.add(B + "later", "best", at=time.time() + 3600)  # not due yet, so it can't finish before the next line
+check("the same download isn't queued twice", fetch.add(B + "later", "best") != "" and fetch.add(B + "one", "4k") != "")
+fetch.cancel(job(B + "later")["id"])
 fetch.tools, keep = lambda: bare, fetch.tools
 check("a format this PC can't make is refused", "ffmpeg" in fetch.add(B + "z", "sound", "", "mp3-320") and fetch.add(B + "z", "best", "", "exe") == "Pick a format.")
 check("odd subtitle languages are refused", all(fetch.add(B + "z", "best", "", "", s) for s in (".*", "en,es", "all;", "a" * 40)))
