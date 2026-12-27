@@ -181,7 +181,7 @@ class Serve:
 
     # -- the pipe
     def start(self, key=None):
-        if self.on:
+        if self.on or self.thread and self.thread.is_alive():
             return
         self.key = key or key_file(self.side).read_bytes()
         self.on, self.error = True, ""
@@ -196,13 +196,18 @@ class Serve:
         for e in list(self.waits.values()):
             e["closed"] = True
             e["event"].set()
-        t, self.thread = self.thread, None
+        t, end = self.thread, time.monotonic() + 5
         while t and t.is_alive():
+            if time.monotonic() >= end:
+                self.error = "The private channel is still closing."
+                return
             try:
                 (_pipe_file(pipe_name(self.side)) if self.side == "ai" else open(pipe_name(self.side), "r+b", buffering=0)).close()  # wakes the loop so it can end
             except OSError:
                 pass
             t.join(0.2)
+        if self.thread is t:
+            self.thread = None
 
     def _loop(self, ready):
         import ctypes, msvcrt
@@ -235,6 +240,9 @@ class Serve:
                 continue
             first = 0
             ready.set()
+            if not self.on:
+                k.CloseHandle(h)
+                break
             if not k.ConnectNamedPipe(h, None) and ctypes.get_last_error() != 535 or not self.on:
                 k.CloseHandle(h)
                 continue
@@ -443,7 +451,10 @@ class Serve:
                 or tidy.go(p["id"])
         if why:
             return _no(why)
+        end = time.monotonic() + 120
         while tidy._JOB["running"]:
+            if time.monotonic() >= end:
+                return _no("Tidy is still working. Check its progress in Lanes.")
             time.sleep(0.1)
         r = tidy._JOB["result"] or {}
         if r.get("error"):
@@ -543,6 +554,18 @@ def _path(add):
     ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "Environment", 2, 2000, None)  # new terminals see it at once
 
 
+def cmd_path(path):
+    """A path for a .cmd file. Those can't hold every letter, so an unusual Windows user name goes in by its variable."""
+    text = str(path)
+    try:
+        text.encode("oem")
+    except UnicodeEncodeError:
+        home = os.environ.get("USERPROFILE", "")
+        if home and text.lower().startswith(home.lower() + "\\"):
+            return "%USERPROFILE%" + text[len(home):].replace("%", "%%")
+    return text.replace("%", "%%")
+
+
 def hook(exe=None):
     """Make the "lanes" starter. Returns "exe" or "script", or raises with a reason in plain words."""
     import shutil, subprocess
@@ -567,7 +590,7 @@ def hook(exe=None):
             pass
     if not kind:
         out.unlink(missing_ok=True)
-        q = lambda p: str(p).replace("%", "%%")
+        q = cmd_path
         (BIN / "lanes.cmd").write_text(f'@echo off\nsetlocal\nset "LANES_HOME={q(HOME.absolute())}"\n"{q(py)}" -B -s -E "{q(me)}" %*\n', encoding="oem", errors="replace", newline="\r\n")
         sh = lambda p: "'" + str(p).replace("\\", "/").replace("'", "'\\''") + "'"
         (BIN / "lanes").write_text(f"#!/bin/sh\nLANES_HOME={sh(HOME.absolute())} exec {sh(py)} -B -s -E {sh(me)} \"$@\"\n", encoding="utf-8", newline="\n")

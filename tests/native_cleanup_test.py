@@ -28,8 +28,8 @@ class NativeAndCleanupTest(unittest.TestCase):
 
     def test_theme_toggle_and_undo(self):
         state = {"theme": "dark"}
-        with patch.object(nt, "_read_theme", side_effect=lambda: state["theme"]), \
-                patch.object(nt, "_write_theme", side_effect=lambda t: state.update(theme=t)):
+        with patch.object(nt, "_theme_values", return_value=[0, 0]), patch.object(nt, "_read_theme", side_effect=lambda: state["theme"]), \
+                patch.object(nt, "_write_theme", side_effect=lambda t, v=None: state.update(theme=t)):
             self.assertEqual(nt.windows_theme()["current"], "dark")
             res = nt.windows_theme("light")
             self.assertEqual(res["current"], "light")
@@ -38,6 +38,63 @@ class NativeAndCleanupTest(unittest.TestCase):
             back = nt.windows_theme(undo=True)
             self.assertEqual(back["current"], "dark")
             self.assertFalse(back["undo"])
+
+    def test_theme_undo_keeps_a_mix(self):
+        now = [[1, 0]]  # light apps on a dark Windows
+        with patch.object(nt, "_theme_values", side_effect=lambda: list(now[0])), \
+                patch.object(nt, "_write_theme", side_effect=lambda t, v=None: now.__setitem__(0, v or [int(t == "light")] * 2)):
+            nt.windows_theme("light")
+            self.assertEqual(now[0], [1, 1])
+            nt.windows_theme(undo=True)
+            self.assertEqual(now[0], [1, 0])
+
+    def test_refresh_undo_is_for_the_same_screen(self):
+        disp = {"width": 1920, "height": 1080, "current": 60, "rates": [60, 144]}
+        with patch.object(nt, "_display_query", side_effect=lambda: dict(disp)), \
+                patch.object(nt, "_display_set_hz", side_effect=lambda hz: disp.update(current=hz)):
+            nt.refresh_rate(144)
+            disp.update(width=2560, height=1600, rates=[60, 144, 240])  # undocked: another screen
+            self.assertFalse(nt.refresh_rate()["undo"])
+            with self.assertRaises(ValueError):
+                nt.refresh_rate(undo=True)
+            self.assertEqual(disp["current"], 144)
+
+    def test_hand_edits_and_unusual_names(self):
+        import cli, store
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "p.json"
+            for data in ('{"a": "Zoë 林"}'.encode("utf-8"), '{"a": "Zoë 林"}'.encode("utf-8-sig")):
+                f.write_bytes(data)
+                self.assertEqual(store.text_of(f), '{"a": "Zoë 林"}')
+        with patch.dict(os.environ, USERPROFILE="C:\\Users\\林"):
+            self.assertEqual(cli.cmd_path("C:\\Users\\林\\100%\\x.py"), "%USERPROFILE%\\100%%\\x.py")
+            self.assertEqual(cli.cmd_path("C:\\Lanes\\x.py"), "C:\\Lanes\\x.py")
+
+    def test_names_that_lead_home(self):
+        import fetch
+        at = lambda *ips: patch.object(fetch.socket, "getaddrinfo", return_value=[(0, 0, 0, "", (ip, 0)) for ip in ips])
+        for ips, ok in ((["93.184.215.14"], True), (["127.0.0.1"], False), (["93.184.215.14", "192.168.1.1"], False), (["::1"], False), ([], False)):
+            with at(*ips):
+                self.assertEqual(fetch.outside("files.example.com"), ok, ips)
+        with patch.object(fetch.socket, "getaddrinfo", side_effect=OSError):
+            self.assertFalse(fetch.outside("files.example.com"))
+
+    def test_backup_keeps_undo_and_damage_is_kept(self):
+        store.put("native_theme_undo", {"before": "dark"})
+        store.put("profiles", {"Mine": {}})
+        with tempfile.TemporaryDirectory() as d:
+            store.backup(Path(d) / "b.db")
+            store.put("native_theme_undo", {"before": "light"})
+            store.put("tune_undo", [1])
+            store.restore(Path(d) / "b.db")
+        self.assertEqual(store.get("native_theme_undo"), {"before": "light"})
+        self.assertEqual(store.get("tune_undo"), [1])
+        store.delete("tune_undo")
+        with store._db() as con:
+            con.execute("UPDATE settings SET value='{\"Mine\": ' WHERE key='profiles'")
+        self.assertIsNone(store.get("profiles"))
+        self.assertEqual(store.DB.with_name("damaged-profiles.txt").read_text(encoding="utf-8"), '{"Mine": ')
+        store.delete("profiles")
 
     def test_refresh_rate_and_undo(self):
         disp = {"width": 1920, "height": 1080, "current": 60, "rates": [60, 144, 240]}
@@ -68,7 +125,7 @@ class NativeAndCleanupTest(unittest.TestCase):
             self.assertFalse(sc.eligible(msft))
 
             tok = sc.token(dict(good, digest=sc.fingerprint(good)))
-            with patch.object(sc.system_tools, "ps", side_effect=[[good], {"ok": True, "size": 512}, {"removed": True}]):
+            with patch.object(sc.system_tools, "ps", side_effect=[[good], {"ok": True, "size": 512}, [good], {"removed": True}]):
                 res = sc.remove_orphan(tok)
                 self.assertEqual(res["removed"], "OldMakerUpdater")
                 self.assertTrue(res["backup"].endswith(".reg"))

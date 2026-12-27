@@ -1,6 +1,8 @@
 /* The command line (Settings) and the question a command may ask. Uses app.js' helpers. */
+let cliRev = 0;
 async function loadCli() {
-  const s = await call("cli_state");
+  const mine = ++cliRev, s = await call("cli_state");
+  if (mine !== cliRev) return;
   $("#cli-on").checked = s.wanted;
   $("#cli-body").innerHTML = (s.error ? `<div class="small bad">${esc(s.error)}</div>` : "") + (!s.on ? "" : `
     <div class="small">Open a new terminal and try one of these. An AI app that can run commands can use them too; tell it to start with <code>lanes help</code>.</div>
@@ -10,8 +12,9 @@ async function loadCli() {
 }
 $("#cli-on").onchange = async e => {
   e.target.disabled = true;
-  try { const why = await call("cli_set", e.target.checked); if (why) toast(why, 6000); } finally { e.target.disabled = false; }
-  loadCli();
+  try { const why = await call("cli_set", e.target.checked); if (why) toast(why, 6000); }
+  catch { /* call already showed the error */ }
+  finally { e.target.disabled = false; loadCli(); }
 };
 window.cliAsk = async q => {
   const yes = !!(await modal({ title: q.title, body: q.text, ok: q.yes, cancel: "Don't" }));

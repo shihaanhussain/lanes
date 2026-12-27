@@ -13,6 +13,11 @@ updater.py; this file only connects them to the page, the tray icon and the glob
 import ctypes, json, os, queue, shlex, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
+if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--watch" and sys.argv[2].isdecimal():
+    import lanes
+    lanes.watch(int(sys.argv[2]))
+    raise SystemExit
+
 import psutil
 
 if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
@@ -21,11 +26,11 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
-import lanes, store, weather, shots, recorder, apphub, torrents, phone, aihelp, proxies, tweaks, gpu, hw, startup, vibrance, updater, cleaner, checkup, monitors, mousecurve, gamescreen, storage, disks, battery, modelook, temps, netuse, events, installed, dupes, mousedpi, machine, tobin, junk, leftovers, finder, fetch, filedl, dltools, ramkeep, winapps, tune, boxes, tidy, cli, appreport, pagecache, reddit, siteview, speed, browserlink, filekit, filer, papers, convert, nextup
+import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies, tweaks, gpu, hw, startup, vibrance, updater, cleaner, monitors, mousecurve, gamescreen, disks, battery, modelook, temps, netuse, installed, mousedpi, machine, tobin, junk, finder, fetch, filedl, dltools, ramkeep, tune, boxes, tidy, cli, pagecache, reddit, siteview, speed, browserlink, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.68.0"
+VERSION = "1.68.1"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -435,12 +440,15 @@ class Api(controls.Controls):
         return self._thread is not None and self._thread.is_alive()
 
     def start_stop(self):
-        if self.running():
+        with self._activation_lock:
+            if not self.running():
+                lanes.STOP.clear()
+                self._thread = threading.Thread(target=self._daemon, daemon=True)
+                self._thread.start()
+                return self.running()
+            stopping = self._thread
             lanes.STOP.set()
-            self._thread.join(timeout=8)
-        else:
-            self._thread = threading.Thread(target=self._daemon, daemon=True)
-            self._thread.start()
+        stopping.join(timeout=8)
         return self.running()
 
     def _daemon(self):
@@ -546,7 +554,8 @@ class Api(controls.Controls):
 
     def toggle(self, name):
         """The page's Activate/Deactivate button: decided on Lanes' real state, not the page's last poll."""
-        return self.activate(None if lanes.ACTIVE else name)
+        with self._activation_lock:
+            return self.activate(None if lanes.ACTIVE else name)
 
     def key_actions(self):
         return action_keys.state()
@@ -754,29 +763,36 @@ class Api(controls.Controls):
 
     # -- storage map (read-only) ---------------------------------------------------------
     def storage_drives(self):
+        import storage
         return {"drives": storage.drives(), "scans": storage.status()}
 
     def storage_scan(self, root):
+        import storage
         try:
             return storage.start(str(root))
         except ValueError as e:
             return {"error": str(e)}
 
     def storage_status(self, root):
+        import storage
         return storage.status(str(root))
 
     def storage_cancel(self, root):
+        import storage
         return storage.cancel(str(root))
 
     def storage_view(self, root, parts=None):
+        import storage
         return storage.view(str(root), [str(p) for p in (parts or [])])
 
     def storage_reveal(self, path):
         """Show a file or folder from the map in File Explorer."""
+        import storage
         return storage.reveal(str(path))
 
     def storage_recycle(self, path):
         """Move one file or folder from the map to the Recycle Bin."""
+        import storage
         return storage.recycle(str(path))
 
     # -- keep list, project junk, old installers, uninstall leftovers -----------------------
@@ -812,15 +828,19 @@ class Api(controls.Controls):
         return junk.reveal(str(kind), str(path))
 
     def leftovers(self):
+        import leftovers
         return leftovers.listing()
 
     def leftover_recycle(self, app_id):
+        import leftovers
         return leftovers.recycle(str(app_id))
 
     def leftover_keep(self, app_id):
+        import leftovers
         leftovers.forget(str(app_id))
 
     def leftover_open(self, app_id):
+        import leftovers
         return leftovers.reveal(str(app_id))
 
     # -- search -------------------------------------------------------------------------
@@ -921,6 +941,7 @@ class Api(controls.Controls):
         return filer.picture(path)
 
     def files_preview(self, path):
+        import filekit
         r = filer.preview(path)
         if r.get("ext") == "zip" and not r.get("cloud") and not r.get("text"):
             r["text"] = filekit.peek(r["path"])
@@ -957,30 +978,39 @@ class Api(controls.Controls):
         return filer.undo()
 
     def files_rename_plan(self, paths, how, a="", b=""):
+        import filekit
         return filekit.rename_plan(paths, str(how), a, b)
 
     def files_rename_many(self, paths, how, a="", b=""):
+        import filekit
         return filekit.rename_many(paths, str(how), a, b)
 
     def files_zip(self, paths):
+        import filekit
         return filekit.zip_up(paths)
 
     def files_unzip(self, path):
+        import filekit
         return filekit.unzip(path)
 
     def files_join(self, paths):
+        import filekit
         return filekit.join(paths)
 
     def files_pages(self, path, pages, each=False):
+        import filekit
         return filekit.take(path, str(pages or ""), bool(each))
 
     def files_details(self, path):
+        import filekit
         return filekit.details(path)
 
     def files_checksum(self, path):
+        import filekit
         return filekit.checksum(path)
 
     def files_same(self, a, b):
+        import filekit
         return filekit.same(a, b)
 
     def files_tag(self, paths, name, on):
@@ -1031,45 +1061,57 @@ class Api(controls.Controls):
     # -- apps -----------------------------------------------------------------------------
     def apps_list(self, fresh=False):
         """Installed apps and their updates. Not fresh: the last list if there is one, at once."""
+        import apphub
         return apphub.installed(bool(fresh))
 
     def apps_good(self):
+        import apphub
         return apphub.GOOD_FREE
 
     def apps_search(self, text):
+        import apphub
         return apphub.search(text)
 
     def apps_details(self, i):
+        import apphub
         return apphub.details(i)
 
     def apps_plan(self, action, ids):
         """What would happen, for the user to read first. Nothing changes until apps_run gets this same plan back."""
+        import apphub
         return apphub.plan(action, ids)
 
     def apps_run(self, plan):
+        import apphub
         if in_game():
             return {"ok": False, "error": "Wait until your game ends."}
         return apphub.run(plan)
 
     def apps_job(self):
+        import apphub
         return apphub.job()
 
     def apps_stop(self):
+        import apphub
         return apphub.stop()
 
     def apps_hold(self, i, on):
+        import apphub
         return apphub.hold(i, on)
 
     def apps_skip(self, i, version):
+        import apphub
         return apphub.skip(i, version)
 
     def apps_save(self):
+        import apphub
         import webview
         r = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename="My apps.json", file_types=("List of apps (*.json)",))
         path = r if isinstance(r, str) else (r[0] if r else None)
         return apphub.save_list(path) if path else None
 
     def apps_open(self):
+        import apphub
         import webview
         r = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=("List of apps (*.json)", "All files (*.*)"))
         return apphub.read_list(r[0]) if r else None
@@ -1431,6 +1473,7 @@ class Api(controls.Controls):
         return netuse.usage(str(period), bool(fresh))
 
     def win_events(self, period="7d", fresh=False):
+        import events
         return events.report(str(period), bool(fresh))
 
     def event_viewer(self):
@@ -1447,15 +1490,18 @@ class Api(controls.Controls):
             return {"apps": [], "error": str(e)}
 
     def app_report(self, app_id):
+        import appreport
         return appreport.report(app_id)
 
     def app_uninstall(self, app_id):
         return installed.uninstall(str(app_id))
 
     def win_apps(self):
+        import winapps
         return {**winapps.listing(), "programs": winapps.programs(), "admin": tweaks.admin_ready()}
 
     def win_apps_remove(self, ids, everyone=False):
+        import winapps
         ids = ids if isinstance(ids, list) else []
         return winapps.remove_all(ids) if everyone else winapps.remove(ids)
 
@@ -1487,6 +1533,7 @@ class Api(controls.Controls):
         return boxes.turn(bool(on))
 
     def win_apps_restore(self, pfn):
+        import winapps
         return winapps.restore(str(pfn))
 
     def machine(self):
@@ -1541,24 +1588,30 @@ class Api(controls.Controls):
             return False
 
     def dupes_start(self, root, min_mb=1):
+        import dupes
         try:
             return dupes.start(str(root), int(float(min_mb) * 2 ** 20))
         except (ValueError, TypeError) as e:
             return {"error": str(e)}
 
     def dupes_status(self):
+        import dupes
         return dupes.status()
 
     def dupes_cancel(self):
+        import dupes
         return dupes.cancel()
 
     def dupes_result(self):
+        import dupes
         return dupes.result()
 
     def dupes_reveal(self, path):
+        import dupes
         return dupes.reveal(str(path))
 
     def dupes_recycle(self, path):
+        import dupes
         return dupes.recycle(str(path))
 
     def procs(self):
@@ -1816,7 +1869,7 @@ class Api(controls.Controls):
         job = self._job(jid)
         if not job:
             return "That job hasn't started yet."
-        pids = [p.pid for p in lanes.tree(job["pid"])]
+        pids = [p.pid for p in lanes.job_tree(job)]
         if pause:
             marked = lanes.job_hold(pids, True)
             if not marked:
@@ -1839,7 +1892,7 @@ class Api(controls.Controls):
         if not job:
             lanes.cancel(jid)
             return
-        procs = lanes.tree(job["pid"])
+        procs = lanes.job_tree(job)
         lanes.resume([p.pid for p in procs])  # a frozen process can't exit cleanly
         lanes.apply(procs, lambda p: p.kill())
         self._manual.discard(jid)
@@ -2127,11 +2180,11 @@ class Api(controls.Controls):
             self._update_msg = "Downloading…"
             new = Path(sys.executable).with_name("Lanes.new.exe")
             updater.download(self._update, new, lambda f: setattr(self, "_update_msg", f"Downloading… {f:.0%}"))
+            self._update_msg = "Restarting…"
+            updater.install(new)
         except (OSError, ValueError) as e:
             self._update_msg = None
             return f"Update failed: {e}"
-        self._update_msg = "Restarting…"
-        updater.install(new)
         threading.Thread(target=quit_all, daemon=True).start()  # puts everything back, then the swap runs
 
     # -- window ---------------------------------------------------------------------
@@ -2294,6 +2347,7 @@ class Api(controls.Controls):
     def problem_report(self):
         """What a "Report a problem" issue would say: versions, hardware and the last errors, with the user's name,
         PC name and email-like text taken out. Nothing is sent: the page shows it, the user opens GitHub and posts."""
+        import checkup
         import platform, re, urllib.parse
         w = checkup.windows()
         b = checkup.board()
@@ -2332,6 +2386,7 @@ class Api(controls.Controls):
     def checkup(self, force=False, updates=True):
         """BIOS, chipset and Windows (instant, read now), plus Windows Update and problem devices: asked at most
         once a day unless force, because Windows' own search takes 10 to 60 seconds."""
+        import checkup
         out = checkup.check(do_updates=False)
         cached = store.get("checkup_updates") or {}
         if updates and (force or time.time() - cached.get("t", 0) > 86400):
@@ -2371,6 +2426,7 @@ class Api(controls.Controls):
 
     def open_link(self, url):
         """Only official pages (GitHub, NVIDIA, AMD, Intel, board makers) and Windows' own Update and Device Manager."""
+        import checkup
         from urllib.parse import urlparse
         u = urlparse(url)
         if url in checkup.LINK_SPECIAL or (u.scheme == "https" and u.hostname in checkup.LINK_HOSTS):
@@ -2752,7 +2808,8 @@ def quit_all():
         attempt("screenshots", shots.stop)
         attempt("files", filer.stop)
         attempt("convert", convert.stop)
-        attempt("apps", apphub.stop)
+        if "apphub" in sys.modules:
+            attempt("apps", lambda: sys.modules["apphub"].stop())
         attempt("torrents", torrents.stop)
         attempt("proxies", proxies.stop)
         attempt("ai apps", AI.stop)
@@ -3141,9 +3198,19 @@ def selftest():
         res.append({"check": name, "ok": bool(ok), "info": str(info)[:200], "at": round(time.time() - test_started, 1)})
 
     def drive():
+        import appreport, events
         try:
-            while API._window is None:
-                time.sleep(0.2)
+            def until(cond, secs=15):
+                end = time.monotonic() + secs
+                while not cond():
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        return False
+                    time.sleep(min(0.3, left))
+                return True
+
+            if not until(lambda: API._window is not None, 30):
+                raise TimeoutError("The window didn't open.")
             w = API._window
             js = lambda code: w.evaluate_js(code)
             for _ in range(80):
@@ -3189,13 +3256,6 @@ def selftest():
             js("document.getElementById('eq-space').click()")
             check("equalizer components",js("document.querySelectorAll('#eq-bands input').length===10 && !!document.getElementById('eq-file').onchange"))
             check("Windows input controls",len(API.input_options()["values"])==4)
-            def until(cond, secs=15):
-                end = time.time() + secs
-                while time.time() < end:
-                    if cond():
-                        return True
-                    time.sleep(0.3)
-                return False
             js("showTab('files')")
             for _ in range(40):
                 if js("!!document.querySelector('#fx-cols .fx-col') && !!document.querySelector('#fx-places .fx-r')"):
@@ -3216,8 +3276,7 @@ def selftest():
             check("page layouts are kept", js("Layouts.get('px')==='route' && JSON.parse(localStorage['lanes-ui-layouts']).ai==='words' && document.querySelectorAll('.lay button').length===6"))
             js("Layouts.set('px','wires'); Layouts.set('ai','lanes')")
             js("showTab('convert')")
-            time.sleep(.5)
-            check("Convert is ready for files", js("!!CV.s && !!document.getElementById('cv-drop').onclick && typeof filesDropped==='function'"))
+            check("Convert is ready for files", until(lambda: js("!!CV.s && !!document.getElementById('cv-drop').onclick && typeof filesDropped==='function'")))
             check("device control buttons",js("['input-read','onboard-read','thermal-open'].every(k=>!!document.getElementById(k).onclick)"))
             check("video memory field",js("document.getElementById('ai-video').type==='number'"))
             check("network comparison and recovery controls",js("['path-test','path-watch','path-stop'].every(id=>typeof document.getElementById(id).onclick==='function') && document.getElementById('path-stop').hidden"))
@@ -3293,13 +3352,14 @@ def selftest():
             check("CPU-only ignores VRAM",js("document.getElementById('ai-video').disabled && document.getElementById('ai-adapter').disabled"))
             check("local access history controls",js("!!document.getElementById('privacy-read').onclick && !!document.getElementById('privacy-hide').onclick"))
             js("document.querySelector('#ai-cancel').click()")
-            js("document.getElementById('q-classic-read').click();document.getElementById('game-preset').value='capture';document.getElementById('game-preset').dispatchEvent(new Event('change'))")
+            js("document.getElementById('quick').showModal();document.getElementById('q-classic-read').click();document.getElementById('game-preset').value='capture';document.getElementById('game-preset').dispatchEvent(new Event('change'))")
             check("capture rule explained",js("document.getElementById('game-explain').textContent.includes('capture')"))
             for _ in range(40):
                 if js("!document.getElementById('q-classic-read').disabled"):
                     break
                 time.sleep(.1)
             check("Bluetooth endpoint scan rendered",js("document.getElementById('q-classic-list').textContent.length>0"))
+            js("document.getElementById('quick').close()")
             check("device controls initialized", js("document.querySelector('#tool-mode').options.length > 0 && document.querySelector('#link-run') !== null"))
             check("world clocks", js("document.querySelectorAll('.clock .t')[0]?.textContent.length > 3"))
             js("document.querySelector('#new-mode').click(); document.querySelector('.modal-bg [data-f]').value='Trial mode'; document.querySelector('.modal-bg [data-ok]').click()")
@@ -3325,13 +3385,21 @@ def selftest():
             check("connected devices",until(lambda: js("document.querySelector('#q-hardware-list').textContent.length>0")))
             js("document.querySelector('#q-close').click()")
             check("PC inventory", until(lambda: js("document.querySelectorAll('#machine-body dt').length > 0 && document.querySelector('#maker-body').dataset.loaded === 'yes'")))
-            live = lambda name: lanes.load(lanes.STATE, {}).get("profile") == name
-            js("document.querySelector('.tile[data-name=\"Code\"]').click(); document.querySelector('#activate').click()")
-            check("Code mode on from the page", until(lambda: lanes.ACTIVE == "Code" and live("Code")),
-                  f"active={lanes.ACTIVE}")
+            live = lambda name: lanes.load(lanes.STATE, {}).get("profile", False) == name
+            if not until(lambda: js("!!document.querySelector('.tile[data-name=\"Code\"]:enabled') && !S.armed")):
+                raise TimeoutError("Code couldn't be selected.")
+            js("document.querySelector('.tile[data-name=\"Code\"]').click()")
+            if not until(lambda: js("!!document.querySelector('.tile.sel[data-name=\"Code\"]') && !!document.querySelector('#activate:enabled')")):
+                raise TimeoutError("The Code button didn't become available.")
             js("document.querySelector('#activate').click()")
-            check("Code mode off, session remembered", until(lambda: lanes.ACTIVE is None and live(None) and any(
-                r.get("profile") == "Code" for r in store.sessions())))
+            on = until(lambda: lanes.ACTIVE == "Code" and live("Code") and
+                       js("S.armed==='Code' && !!document.querySelector('#activate:enabled')"), 45)
+            check("Code mode on from the page", on, f"active={lanes.ACTIVE} saved={live('Code')} page=" + str(js("JSON.stringify([S.armed, document.querySelector('#activate')?.disabled, document.querySelector('#activate')?.textContent, document.hidden])")))
+            if on:
+                js("document.querySelector('#activate').click()")
+            check("Code mode off, session remembered", on and until(lambda: lanes.ACTIVE is None and live(None)
+                  and js("!S.armed && !!document.querySelector('#activate:enabled')")
+                  and any(r.get("profile") == "Code" for r in store.sessions()), 45))
             ACTIONS.put(("hotkey", "F"))
             check("Focus on by hotkey", until(lambda: lanes.ACTIVE == "Focus" and live("Focus")))
             ACTIONS.put(("hotkey", "O"))
@@ -3500,7 +3568,8 @@ def _windows_light():
 
 if __name__ == "__main__":
     if sys.argv[1:]==["--verify-install"]:
-        # Reaching this point confirms Windows allowed startup and core imports.
+        # Include pages and proxy support that normally load on first use.
+        import asyncio, apphub, appreport, filekit, events, winapps, storage, dupes, leftovers, checkup
         sys.exit(42)
     if sys.argv[1:]==["--pc-check"]:
         import pc_check

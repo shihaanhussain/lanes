@@ -8,9 +8,9 @@ import psutil
 def suggestions(cpu, ram, disks, startup):
     actions = []
     if ram >= 85:
-        actions.append([f"Memory is {ram:.0f}% in use.", "Review memory", "overview", "#free-ram"])
+        actions.append([f"Memory is {ram:.0f}% in use.", "Review memory", "modes", "#free-ram"])
     if cpu >= 80:
-        actions.append([f"CPU usage averaged {cpu:.0f}% during the sample.", "Review background apps", "overview", "#free-cpu"])
+        actions.append([f"CPU usage averaged {cpu:.0f}% during the sample.", "Review background apps", "modes", "#free-cpu"])
     for d in disks:
         if d["percent"] >= 90:
             actions.append([f"{d['drive']} is {d['percent']:.0f}% full.", "Find large files", "clean", "#st-card"])

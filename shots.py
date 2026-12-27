@@ -4,6 +4,7 @@ A small process of its own (`shots.py --shots`, tkinter) takes a picture of the 
 picture and lets the user pick from it, so what you pick is what you get. It answers with one JSON line and ends.
 Everything stays on this PC. Lanes doesn't start any of this while a game's mode is on, and nothing is ever put over a game.
 """
+import worker
 import base64, ctypes, io, json, os, re, subprocess, sys, threading, time
 from ctypes import wintypes as w
 from pathlib import Path
@@ -14,6 +15,7 @@ KEPT = 60  # captures listed in Lanes
 KINDS = (".png", ".mp4", ".gif")
 NAME = re.compile(r"^(Screenshot|Recording|Still) [\w .,()'-]{1,120}\.(png|mp4|gif)$")
 busy = [lambda: False]  # a game's mode is on
+_CHILDREN, _generation = threading.Lock(), 0
 _LOCK, _PICKING, _PINS, _THUMBS = threading.Lock(), [None], [], {}
 
 
@@ -214,28 +216,39 @@ def _spawn(first):
     cmd = [sys.executable, "--shots"] if getattr(sys, "frozen", False) else [sys.executable, "-B", os.path.abspath(__file__), "--shots"]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", creationflags=NOWIN)
     ctypes.windll.user32.AllowSetForegroundWindow(p.pid)
-    p.stdin.write(json.dumps(first) + "\n")
-    p.stdin.flush()
-    return p
+    return worker.send_first(p, first)
 
 
 def pick(mode):
     """Let the user pick something on the screen. The answer, {} when they pressed Esc, or {"error"}."""
+    generation = _generation
     if mode not in MODES:
         return {"error": "That isn't something Lanes can capture."}
     if busy[0]():
         return {"error": "Screenshots are off while a game's mode is on."}
     if not _LOCK.acquire(blocking=False):
         return {}
+    p = None
     try:
         out = str(fresh("Screenshot", ".png")) if mode in ("area", "screen", "long") else ""
-        p = _PICKING[0] = _spawn({"do": mode, "out": out})
+        p = _spawn({"do": mode, "out": out})
+        with _CHILDREN:
+            if generation == _generation:
+                _PICKING[0] = p
+        if _PICKING[0] is not p:
+            worker.end(p)
+            return {}
         line = p.stdout.readline()
         p.stdin.close()
         p.wait(20)
         got = json.loads(line) if line.strip() else {}
         return got if isinstance(got, dict) else {}
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        if p and p.poll() is None:
+            try:
+                worker.end(p)
+            except OSError:
+                pass
         return {"error": f"The screenshot didn't work: {e}"}
     finally:
         _PICKING[0] = None
@@ -244,26 +257,38 @@ def pick(mode):
 
 def pin(name):
     """Keep a picture on top of everything until it's closed."""
+    generation = _generation
     p = path_of(name)
     if not p or p.suffix != ".png":
         return "That picture is gone."
     if busy[0]():
         return "Pinned pictures wait while a game's mode is on."
-    _PINS[:] = [x for x in _PINS if x.poll() is None]
-    if len(_PINS) >= 12:
-        return "Twelve pictures are pinned already. Close one first."
-    _PINS.append(_spawn({"do": "pin", "path": str(p)}))
-    return ""
+    with _CHILDREN:
+        _PINS[:] = [x for x in _PINS if x.poll() is None]
+        if len(_PINS) >= 12:
+            return "Twelve pictures are pinned already. Close one first."
+    child = _spawn({"do": "pin", "path": str(p)})
+    with _CHILDREN:
+        if generation == _generation and len(_PINS) < 12:
+            _PINS.append(child)
+            return ""
+    worker.end(child)
+    return "The picture couldn't be pinned."
 
 
 def stop():
     """Close the picker and every pinned picture: a game starts, or Lanes ends."""
-    for p in [x for x in [_PICKING[0], *_PINS] if x and x.poll() is None]:
-        try:
-            p.terminate()
-        except OSError:
-            pass
-    _PINS.clear()
+    global _generation
+    with _CHILDREN:
+        _generation += 1
+        children = [_PICKING[0], *_PINS]
+        _PINS.clear()
+    for p in children:
+        if p:
+            try:
+                worker.end(p)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
 
 
 # ---------- the picker's own process ----------

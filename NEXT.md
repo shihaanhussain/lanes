@@ -2,6 +2,14 @@
 
 Run `build/install_runtime.py` with Python 3.14. It starts and checks the new copy before replacing the installed one. Quit Lanes first. Keep Smart App Control enabled. Only the latest version stays on this PC, by the owner's request on 20 December 2026. The 1.40.0 executable remains in the GitHub releases.
 
+# Lanes 1.68.1
+
+- Fixes only, the build meant for going public. Codex, Antigravity, Grok Build and Grok Bot each looked for faults in their own part; every finding was read, tested and often changed before it went in.
+- `tests/page_walk.mjs` clicks and types through every page by itself. `busy_pages`, `busy_faults` and `engine_faults` hold the faults it and the reviews found.
+- Fixed a crash of the Home animation in 1.68.0 when snow fell (20 to 31 December, or with the Snow mood).
+- README has the privacy and code signing policy SignPath Foundation asks for. The owner chose on 26 December 2026 to keep Lanes completely free and open source.
+- Not tried: a real phone, a real paid proxy, a real AI app, a public torrent, AMD graphics.
+
 # Lanes 1.68.0
 
 - AI and Proxies pages. The owner picked AI 2 (three lanes) and Proxies C (wires) on 26 December 2026, with every other layout as a choice in Settings, Page layouts (`Layouts` in `web/ai.js`).

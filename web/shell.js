@@ -75,8 +75,8 @@ function shellList(v) {  // one row for each section, in the page's order; two p
   const stack = $(`#v-${v} > .stack`);
   const box = $(":scope > .sec-list", stack) || stack.insertAdjacentElement("afterbegin", Object.assign(document.createElement("div"), { className: "sec-list" }));
   const seen = new Set((FIRST[v] || []).map(f => f[0]));
-  box.innerHTML = (FIRST[v] || []).map(([n, w], i) => listRow(n, w, `data-first="${i}"`)).join("")
-    + units(v).filter(u => !u.hidden).map(u => secOf(v, u)).filter(([n]) => !seen.has(n) && seen.add(n)).map(([n, w]) => listRow(n, w, `data-sec="${esc(n)}"`)).join("");
+  setVal(box, (FIRST[v] || []).map(([n, w], i) => listRow(n, w, `data-first="${i}"`)).join("")
+    + units(v).filter(u => !u.hidden).map(u => secOf(v, u)).filter(([n]) => !seen.has(n) && seen.add(n)).map(([n, w]) => listRow(n, w, `data-sec="${esc(n)}"`)).join(""));
   return box;
 }
 
@@ -152,6 +152,7 @@ function shellDraw() {
   const area = AREAS[v]?.[0] || PLACES[placeOf(v)][0], back = shellSec ? area : "";
   $("#place-title").textContent = shellSec || area;
   $("#place-back").hidden = !back;
+  $("#place-back").setAttribute("aria-label", back ? `Back to ${back}` : "");
   $("#place-back span").textContent = back;
   dockMark();
 }
@@ -185,7 +186,7 @@ $(".scroll").addEventListener("click", e => {
   else if (b.dataset.first) FIRST[shellAt][+b.dataset.first][2]();
   else { openSection(b.dataset.sec); $("#place-back").focus({ focusVisible: false }); }
 });
-document.addEventListener("keydown", e => { if (e.altKey && e.key === "ArrowLeft" && !$(".modal-bg")) { e.preventDefault(); shellBack(); } });
+document.addEventListener("keydown", e => { if (e.altKey && e.key === "ArrowLeft" && !$("dialog[open], .modal-bg, .pop") && !$(".app")?.matches(".tools-on, .look-on")) { e.preventDefault(); shellBack(); } });
 for (const v in SECTIONS) new MutationObserver(() => { if (shellAt === v && !shellSec) shellDraw(); })
   .observe($(`#v-${v} > .stack`), { attributes: true, attributeFilter: ["hidden"], subtree: true });
 tools.inert = true;

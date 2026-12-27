@@ -6,7 +6,7 @@ const AP_ASK = { yes: "Windows will ask", no: "No permission needed", unknown: "
 const AP_END = { skipped: "Left alone", cancelled: "Stopped", restart_needed: "Restart to finish", restarting: "Restart to finish", already_installed: "You have it", checking: "Checking…" };
 const apKey = a => a.id || "local:" + a.name, apMine = id => (AP.items || []).find(a => a.id && a.id.toLowerCase() === String(id).toLowerCase());
 const apDue = a => a.available && !a.held && !a.skipped, apCount = n => n === 1 ? "1 app" : `${n} apps`;
-const apLogo = a => { const u = AP.ico[a?.ico]; return `<span class="ap-ic${u ? " real" : ""}" ${u ? `style="background-image:url('${u}')"` : ""}>${u ? "" : icon("cube")}</span>`; };
+const apLogo = a => { const u = AP.ico[a?.ico]; return `<span class="ap-ic${u ? " real" : ""}" ${u ? `style="background-image:url('${esc(u)}')"` : ""}>${u ? "" : icon("cube")}</span>`; };
 
 function apRows() {
   const all = AP.items || [], q = AP.q.trim().toLowerCase();
@@ -54,8 +54,10 @@ function apView() {
     + (mine.id || mine.key ? `<button class="btn ${due ? "ghost" : ""}" data-ap="remove">Uninstall</button>` : "");
   const more = !mine?.id ? "" : (due && !mine.held ? `<button class="btn sm ghost" data-ap="skip">${mine.skipped ? `Don't skip ${esc(mine.available)}` : `Skip ${esc(mine.available)}`}</button>` : "")
     + `<button class="btn sm ghost" data-ap="hold">${mine.held ? "Allow updates" : `Stay on ${esc(mine.version || "this version")}`}</button>`;
-  setVal($("#ap-view"), `${apLogo(a)}<h2>${esc(a.name)}</h2>${good ? `<p>${esc(good.line)}</p>` : ""}<div class="ap-acts">${acts}</div>
+  const el = $("#ap-view"), had = el.contains(document.activeElement) ? document.activeElement.dataset.ap : "";
+  setVal(el, `${apLogo(a)}<h2>${esc(a.name)}</h2>${good ? `<p>${esc(good.line)}</p>` : ""}<div class="ap-acts">${acts}</div>
     <dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>${more ? `<div class="ap-acts less">${more}</div>` : ""}${i.ok === false ? `<p>${esc(i.error)}</p>` : ""}${mine && !a.id ? "<p>Windows' app installer doesn't know this one, so it updates itself or through its maker.</p>" : ""}`);
+  if (had && !el.contains(document.activeElement)) $$("[data-ap]", el).find(b => b.dataset.ap === had)?.focus({ preventScroll: true });
 }
 let apInfoT = 0;
 function apInfo() {  // asked once the choice has settled: each question starts winget
@@ -96,7 +98,9 @@ function apWork() {
     foot = (ready ? `<button class="btn primary${act === "remove" ? " danger" : ""}" data-do="go">${verb}${ready > 1 ? ` ${apCount(ready)}` : ""}</button>` : "") + `<button class="btn ghost" data-do="back">Back</button><span class="spacer"></span><small>From winget, Windows' app installer</small>`;
   }
   if (tab === "apps") $("#place-title").textContent = title;
-  setVal($("#ap-work"), `<p role="status">${esc(text)}</p>${rows}<div class="ap-go">${foot}</div>`);
+  const el = $("#ap-work"), had = el.contains(document.activeElement) ? document.activeElement.dataset.do : "";
+  setVal(el, `<p role="status">${esc(text)}</p>${rows}<div class="ap-go">${foot}</div>`);
+  if (had && !el.contains(document.activeElement)) $$("[data-do]", el).find(b => b.dataset.do === had)?.focus({ preventScroll: true });
 }
 function apLine(i, act, state, error) {
   const m = AP.had?.[i.id], have = m?.version;
@@ -115,11 +119,12 @@ async function apLoad(fresh) {
   AP.loading = true; AP.err = ""; apDraw();
   try {
     const r = await call("apps_list", !!fresh);
-    if (r.ok) { AP.items = r.items.sort((a, b) => a.name.localeCompare(b.name)); AP.at = Date.now() - r.age * 1000; AP.stale = false; } else AP.err = r.error;
+    if (r?.ok) { AP.items = r.items.sort((a, b) => a.name.localeCompare(b.name)); AP.at = Date.now() - r.age * 1000; AP.stale = false; } else AP.err = r?.error || "Lanes couldn't read your apps.";
   } catch { AP.err = "Lanes couldn't read your apps."; } finally { AP.loading = false; }
   apDraw(); apIcons();
 }
 const apPoll = pagePoll("apps", 700, () => call("apps_job"), j => {
+  if (!j) return !!AP.checking;
   const was = AP.job; AP.job = j;
   const live = j.running && AP_DO[j.what];
   if (live && !AP.started && !AP.checking) AP.started = true;  // the page was opened again while it works
@@ -130,7 +135,7 @@ const apPoll = pagePoll("apps", 700, () => call("apps_job"), j => {
 async function loadApps() {
   if (!AP.items || AP.stale || Date.now() - AP.at > 15 * 60000) apLoad(!!AP.items); else apDraw();
   apPoll();
-  if (!AP.good.length) { AP.good = await call("apps_good"); apDraw(); }
+  if (!AP.good.length) { AP.good = (await call("apps_good")) || []; apDraw(); }
 }
 async function apReview(what, ask) {
   if (AP.checking || AP.started) return;
@@ -166,7 +171,7 @@ function apSearch() {
   apFindT = setTimeout(async () => {
     let r; try { r = await call("apps_search", q); } catch { r = { ok: false, error: "The search didn't work." }; }
     if (n !== apFindN) return;
-    AP.found = r.ok ? r.items.slice(0, 40) : Object.assign([], { error: r.error }); apDraw();
+    AP.found = r?.ok ? r.items.slice(0, 40) : Object.assign([], { error: r?.error || "The search didn't work." }); apDraw();
   }, 600);
 }
 $("#ap-q").addEventListener("input", e => { AP.q = e.target.value; AP.sel = ""; apSearch(); });

@@ -47,14 +47,23 @@ document.addEventListener("click", e => {
     { label: "Open", ...go("open") }, { label: "Show in its folder", ...go("show") }, "-", { label: "Move to the Recycle Bin", ...go("bin") }]);
 });
 $("#sh-go").addEventListener("click", async e => {
-  const b = e.target.closest("[data-take]"); if (!b) return;
-  const r = await busy(b, () => call("shots_take", b.dataset.take));
-  loadShots();
-  if (r.error) return toast(r.error, 6000);
-  if (r.color) return toast(`${r.color} copied`);
-  if (r.name) { toast(r.copied ? "Saved and copied" : "Saved"); if (r.open) shMark(r.name); }
+  const b = e.target.closest("[data-take]"); if (!b || SH.taking) return;
+  SH.taking = true;
+  try {
+    const r = await busy(b, () => call("shots_take", b.dataset.take));
+    loadShots();
+    if (!r) return;
+    if (r.error) return toast(r.error, 6000);
+    if (r.color) return toast(`${r.color} copied`);
+    if (r.name) { toast(r.copied ? "Saved and copied" : "Saved"); if (r.open) shMark(r.name); }
+  } finally { SH.taking = false; }
 });
-for (const k of ["copy", "open"]) $(`#sh-${k}`).onchange = e => call("shots_option", k, e.target.checked);
+for (const k of ["copy", "open"]) $(`#sh-${k}`).onchange = async e => {
+  const box = e.target; box.disabled = true;
+  try { const why = await call("shots_option", k, box.checked); if (why) toast(why, 6000); }
+  catch { /* call already showed the error */ }
+  finally { box.disabled = false; loadShots(); }
+};
 $("#sh-folder").onclick = $("#rec-folder").onclick = () => call("shots_open", "", true);
 
 // ---------- marking up ----------
@@ -62,11 +71,11 @@ async function shMark(name) {
   const src = await call("shots_picture", name);
   if (!src) return toast("That picture isn't there any more.");
   const im = new Image(); im.src = src; await im.decode();
-  const bg = document.createElement("div"), marks = [], COLS = ["#e5484d", "#ffd60a", "#30a46c", "#2f55d8", "#14161b", "#ffffff"];
-  let tool = "arrow", col = COLS[0], now = null, saved = 0;
+  const bg = document.createElement("div"), marks = [], COLS = [["#e5484d", "Red"], ["#ffd60a", "Yellow"], ["#30a46c", "Green"], ["#2f55d8", "Blue"], ["#14161b", "Black"], ["#ffffff", "White"]];
+  let tool = "arrow", col = COLS[0][0], now = null, saved = 0, acting = false;
   bg.className = "modal-bg mk"; bg.tabIndex = -1;
   bg.innerHTML = `<div class="mk-bar" role="toolbar" aria-label="Mark up"><div class="seg">${[["arrow", "Arrow"], ["box", "Box"], ["pen", "Draw"], ["text", "Text"], ["num", "Number"], ["hide", "Hide"]].map(([v, t]) => `<button data-v="${v}">${t}</button>`).join("")}</div>
-    <div class="mk-cols">${COLS.map(c => `<button data-col="${c}" style="--c:${c}" aria-label="Colour ${c}"></button>`).join("")}</div>
+    <div class="mk-cols">${COLS.map(([c, n]) => `<button data-col="${c}" style="--c:${c}" aria-label="${n}" aria-pressed="${c === col}"></button>`).join("")}</div>
     <button class="btn sm ghost" data-do="undo">Undo</button><span class="spacer"></span>
     <button class="btn sm ghost" data-do="close">Close</button><button class="btn sm" data-do="copy">Copy</button><button class="btn sm primary" data-do="save">Save</button></div><div class="mk-stage"><canvas></canvas></div>`;
   const unmount = mountModal(bg);
@@ -97,7 +106,7 @@ async function shMark(name) {
     }
   }
   const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
-  const cols = () => $$("[data-col]", bg).forEach(b => b.classList.toggle("on", b.dataset.col === col));
+  const cols = () => $$("[data-col]", bg).forEach(b => { const on = b.dataset.col === col; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
   function words(e, x, y) {
     const i = Object.assign(document.createElement("input"), { className: "field mk-text", placeholder: "Text", ariaLabel: "Text to add" });
     i.style.left = `${Math.min(e.clientX, innerWidth - 240)}px`; i.style.top = `${e.clientY - 8}px`;
@@ -119,10 +128,10 @@ async function shMark(name) {
   const close = async () => { if (marks.length > saved && !(await modal({ title: "Close without saving?", body: "What you drew on this picture will be lost. The screenshot itself stays.", ok: "Close", danger: true }))) return bg.focus(); unmount(); };
   const act = {
     undo: () => { marks.pop(); draw(); }, close,
-    copy: async () => { const why = await call("shots_copy_marked", cv.toDataURL("image/png")); toast(why || "Copied"); if (!why) saved = marks.length; },
-    save: async () => { const [, why] = await call("shots_save", name, cv.toDataURL("image/png")); if (why) return toast(why, 6000); toast("Saved as a new picture"); unmount(); loadShots(); },
+    copy: async () => { if (acting) return; acting = true; try { const why = await call("shots_copy_marked", cv.toDataURL("image/png")); toast(why || "Copied"); if (!why) saved = marks.length; } finally { acting = false; } },
+    save: async () => { if (acting) return; acting = true; try { const [, why] = await call("shots_save", name, cv.toDataURL("image/png")); if (why) return toast(why, 6000); toast("Saved as a new picture"); unmount(); loadShots(); } finally { acting = false; } },
   };
-  bg.addEventListener("click", e => { const d = e.target.closest("[data-do]")?.dataset.do, c = e.target.closest("[data-col]")?.dataset.col; if (d) act[d](); if (c) { col = c; cols(); } });
+  bg.addEventListener("click", e => { const b = e.target.closest("[data-do]"), d = b?.dataset.do, c = e.target.closest("[data-col]")?.dataset.col; if (d) (d === "copy" || d === "save" ? busy(b, () => act[d]()) : act[d]()); if (c) { col = c; cols(); } });
   bg.addEventListener("keydown", e => {
     const k = e.ctrlKey && { z: "undo", c: "copy", s: "save" }[e.key.toLowerCase()];
     if (k) { e.preventDefault(); act[k](); } else if (e.key === "Escape") { e.stopPropagation(); close(); }
@@ -148,9 +157,14 @@ const loadRec = pagePoll("record", 500, () => Promise.all([call("rec_state"), ca
   drawFilm(film);
   return r.state || r.helper.busy || SH.f.busy;
 });
-const recSet = async (k, v) => { const why = await call("rec_option", k, v); if (why) toast(why); loadRec(); };
-$("#rec-sound").onchange = e => recSet("sound", e.target.checked);
-$("#rec-mic").onchange = e => recSet("mic", e.target.checked);
+const recSet = async (k, v, box) => {
+  if (box) box.disabled = true;
+  try { const why = await call("rec_option", k, v); if (why) toast(why); }
+  catch { /* call already showed the error */ }
+  finally { if (box) box.disabled = false; loadRec(); }
+};
+$("#rec-sound").onchange = e => recSet("sound", e.target.checked, e.target);
+$("#rec-mic").onchange = e => recSet("mic", e.target.checked, e.target);
 $("#rec-go").addEventListener("click", async e => {
   const w = e.target.closest("[data-rec]")?.dataset.rec;
   if (!w || SH.starting) return;
@@ -161,8 +175,8 @@ $("#rec-go").addEventListener("click", async e => {
     await loadRec();
   } finally { SH.starting = false; }
 });
-$("#rec-stop").onclick = async () => { await call("rec_stop"); loadRec(); };
-$("#rec-get").onclick = async () => { const why = await getHelper("ffmpeg"); if (why) toast(why); loadRec(); };
+$("#rec-stop").onclick = e => busy(e.currentTarget, async () => { await call("rec_stop"); loadRec(); });
+$("#rec-get").onclick = async e => { if (await busy(e.currentTarget, async () => { const why = await getHelper("ffmpeg"); if (why) toast(why); return 1; })) loadRec(); };
 
 // ---------- stills from a video ----------
 function drawFilm(f) {
@@ -198,4 +212,4 @@ $("#film-open").onclick = e => busy(e.currentTarget, async () => {
 $("#film-at").oninput = e => filmLook(+e.target.value);
 $("#film-view").addEventListener("click", e => { const n = e.target.closest("[data-step]")?.dataset.step; if (n) filmLook(SH.t + (n.endsWith("s") ? parseFloat(n) : n / SH.f.fps)); });
 $("#film-save").onclick = e => busy(e.currentTarget, async () => { const [name, why] = await call("film_save", SH.t); toast(why || `Saved: ${SH.f.w} × ${SH.f.h}`); if (name) loadShots(); });
-$("#film-all").onclick = async () => { const why = SH.f.busy ? (await call("film_stop"), "") : await call("film_scenes"); if (why) toast(why); loadRec(); };
+$("#film-all").onclick = e => busy(e.currentTarget, async () => { const why = SH.f.busy ? (await call("film_stop"), "") : await call("film_scenes"); if (why) toast(why); loadRec(); });

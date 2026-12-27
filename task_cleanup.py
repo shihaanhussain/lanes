@@ -34,8 +34,11 @@ function Read-LanesCandidate($t) {
  try {
   $text=$t.Xml
   $fingerprint=[Convert]::ToBase64String($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($text)))
+  # Compare the same task across just an enable/disable switch.
+  $d.Settings.Enabled=$true
+  $identity=[Convert]::ToBase64String($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($d.XmlText)))
  } finally {$hash.Dispose()}
- @{name=$t.Name;exe=$exe;enabled=[bool]$t.Enabled;digest=$fingerprint}
+ @{name=$t.Name;exe=$exe;enabled=[bool]$t.Enabled;digest=$fingerprint;identity=$identity}
 }
 """
 SCAN=PS+r"""
@@ -76,7 +79,8 @@ def token(row):
 def scan():
     saved=store.get("paused_orphan_tasks",{})
     return {token(row):row for row in system_tools.ps(SCAN,timeout=35)
-            if eligible(row) and (row["enabled"] or saved.get(row["name"])==token(row))}
+            if eligible(row) and (row["enabled"] or saved.get(row["name"])==token(row)
+                or row.get("identity") and saved.get(row["name"])=={"pending":row["identity"]})}
 
 def manage(selected=None):
     with _lock:
@@ -86,6 +90,10 @@ def manage(selected=None):
             if not row or not eligible(row):
                 raise ValueError("The task changed. Check again before continuing.")
             next_state=not row["enabled"]
+            if not next_state and row.get("identity"):
+                saved=store.get("paused_orphan_tasks",{})
+                saved[row["name"]]={"pending":row["identity"]}
+                store.put("paused_orphan_tasks",saved)
             new=system_tools.ps(CHANGE,env={**os.environ,"LANES_TASK":row["name"],
                 "LANES_NEW_STATE":"on" if next_state else "off","LANES_DIGEST":row["digest"]})
             if (not new or new.get("enabled") is not next_state or new.get("name")!=row["name"]

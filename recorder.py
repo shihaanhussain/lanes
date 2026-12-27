@@ -9,7 +9,7 @@ import ctypes, json, os, re, shutil, subprocess, sys, threading, time
 from ctypes import wintypes as w
 from pathlib import Path
 
-import shots
+import shots, worker as helpers
 
 NOWIN = 0x08000000
 GIF_MOST = 60  # seconds; a longer GIF is too big to be of use
@@ -17,14 +17,19 @@ FILMS = (".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".wmv", ".ts", ".m2ts"
 _LOCK = threading.Lock()
 _S = {"state": "", "since": 0, "error": "", "last": "", "proc": None}  # state: "", "picking", "recording", "saving"
 _FILM = {"path": "", "info": {}, "busy": False, "stop": False, "done": 0, "of": 0, "saved": [], "error": ""}
+_FF = {"at": 0.0, "path": ""}
 
 
 # ---------- Lanes' side ----------
 def ffmpeg():
     """ffmpeg's path when it's here and Windows lets it run, else ""."""
+    if time.monotonic() - _FF["at"] < 3:
+        return _FF["path"]
     import dltools
     p = dltools.find("ffmpeg")
-    return str(p) if p and dltools.runs(p) else ""
+    path = str(p) if p and dltools.runs(p) else ""
+    _FF.update(at=time.monotonic(), path=path)
+    return path
 
 
 def options():
@@ -60,14 +65,14 @@ def start(what):
     with _LOCK:
         if _S["state"]:
             return "Lanes is recording already."
-        _S.update(state="picking", error="", last="")
+        _S.update(state="picking", error="", last="", stop=False)
     threading.Thread(target=_run, args=(what, tool, options()), daemon=True).start()
     return ""
 
 
 def _run(what, tool, o):
     import store
-    end = {}
+    end, p = {}, None
     try:
         box = None
         if what == "area":
@@ -77,7 +82,14 @@ def _run(what, tool, o):
                 return
             box = got["box"]
         out = str(shots.fresh("Recording", "." + o["kind"]))
-        p = _S["proc"] = shots._spawn({"do": "take", "box": box, "out": out, "ffmpeg": tool, "how": store.get("recorder_how") or "", **o})
+        if _S.get("stop"):
+            return
+        p = shots._spawn({"do": "take", "box": box, "out": out, "ffmpeg": tool, "how": store.get("recorder_how") or "", **o})
+        with _LOCK:
+            _S["proc"] = p
+            stopping = _S.get("stop")
+        if stopping:
+            stop()
         for line in p.stdout:
             m = json.loads(line)
             if m.get("on"):
@@ -90,6 +102,12 @@ def _run(what, tool, o):
         p.wait(20)
         end = end or {"error": "The recording stopped by itself."}
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        if p and p.poll() is None:
+            try:
+                p.stdin.close()  # it stops and saves what it has
+                p.wait(60)
+            except (OSError, subprocess.TimeoutExpired):
+                helpers.end(p)
         end = {"error": f"The recording didn't work: {e}"}
     finally:
         _S.update(state="", proc=None, error=end.get("error", ""), last=Path(end["path"]).name if end.get("path") else "")
@@ -102,7 +120,15 @@ done = [None]  # Lanes' own "it's saved" notice: done(name, error)
 
 def stop():
     """End the recording and keep it. True when there was one."""
-    p = _S["proc"]
+    with _LOCK:
+        p = _S["proc"]
+        early = not p and _S["state"] == "picking"
+        if early:
+            _S["stop"] = True
+    if early:
+        if picker := shots._PICKING[0]:
+            helpers.end(picker)  # nothing is left on the screen to choose
+        return True
     if not p or p.poll() is not None:
         return False
     try:
@@ -285,8 +311,7 @@ class Take:
             if self.proc.poll() is None and self.frames:
                 self.how = how
                 return True
-            self.proc.kill()
-            self.proc.wait()
+            helpers.end(self.proc)
         return False
 
     def follow(self, proc, going):
@@ -317,8 +342,7 @@ class Take:
             self.proc.stdin.flush()
             self.proc.wait(20)
         except (OSError, subprocess.TimeoutExpired):
-            self.proc.kill()
-            self.proc.wait()
+            helpers.end(self.proc)
         pic = str(self.work / "picture.mkv")
         long = info(self.tool, pic).get("secs", 0)
         heard = [s for s in self.sounds if s.stop(when)]

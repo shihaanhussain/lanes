@@ -25,8 +25,12 @@ const Look = (() => {
     for (let k = 0; k <= 1; k += .05) { const m = c.map(v => v + (to - v) * k); if (ratio(lum(m), lum(on)) >= 4.8) return m; }
     return [to, to, to];
   }
-  const isDark = () => { const t = light(); return t === "dark" || t === "black" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches)
-    || L.back === "Night sky" || L.back === "Northern lights" || (L.back === "Yours" && !!photo?.dark); };
+  const isDark = () => {
+    if (L.back === "Yours" && photo) return !!photo.dark;
+    const t = light();
+    return t === "dark" || t === "black" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches)
+      || L.back === "Night sky" || L.back === "Northern lights";
+  };
   function mood() {
     const d = new Date(), m = d.getMonth(), n = d.getDate();
     if (L.days && m === 11 && n >= 20) return "Christmas";
@@ -35,12 +39,13 @@ const Look = (() => {
   }
 
   function apply() {
-    const a = colour(), c = rgb(a), dark = isDark(), ink = darkInk(c), black = light() === "black";
+    const a = colour(), c = rgb(a), dark = isDark(), ink = darkInk(c), black = light() === "black" && dark;
     root.dataset.theme = dark ? "dark" : "light";
     root.toggleAttribute("data-black", black);
     root.style.setProperty("--a", a);
-    root.style.setProperty("--accent", css(readable(c, dark ? [32, 33, 38] : [255, 255, 255])));
+    root.style.setProperty("--accent", css(readable(c, dark ? [56, 59, 68] : [224, 227, 234])));
     root.style.setProperty("--on-a", ink ? "#14161b" : "#fff");
+    root.style.setProperty("--fill-2", `color-mix(in oklab, ${a} 86%, ${ink ? "#fff" : "#000"})`);
     root.style.setProperty("--go-ink", ink ? "#fff" : css(readable(c, [255, 255, 255])));
     for (const f of ["Frost", "Crystal", "Basalt"]) app.classList.toggle(f.toLowerCase(), f === L.finish);
     for (const [k, v] of Object.entries({ pic: L.back !== "Plain", photo: L.back === "Yours", row: L.layout === "One row" && !window.Home?.picking, names: L.layout === "Just names" && !window.Home?.picking, picking: !!window.Home?.picking && L.layout !== "One at a time", "dock-shown": L.dock, "no-read": !L.read,
@@ -242,17 +247,26 @@ const Look = (() => {
     const d = new Date(), f = /^en-US/i.test(navigator.language), t = weather && `${Math.round(f ? weather.temp * 1.8 + 32 : weather.temp)}°`;
     setVal($("#h-clock"), `${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}<small>${t ? t + " · " : ""}${d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</small>`);
   }
+  let clkT = 0, wthT = 0, wthAt = 0, wthRev = 0, askingPlace = false;
   async function readWeather() {
-    if (L.mood !== "Live weather" && !L.clock) return;
-    try { const w = await api.weather(); weather = w?.place ? w : null; } catch { weather = null; }
+    if (document.hidden || (L.mood !== "Live weather" && !L.clock) || !window.pywebview?.api) return;
+    const mine = ++wthRev;
+    wthAt = Date.now();
+    try { const w = await api.weather(); if (mine !== wthRev) return; weather = w?.place ? w : null; } catch { if (mine !== wthRev) return; weather = null; }
     sync(); clock(); play();
   }
   async function askPlace() {
-    const r = await modal({ title: "Your town", ok: "Use this town", body: "Lanes asks Open-Meteo, a free weather service, about this town and nothing else. Your exact location isn't used.", fields: [{ label: "Town or city", placeholder: "Lisbon", value: weather?.place || "" }] });
-    if (!r || !r[0].trim()) return false;
-    const w = await call("weather", r[0].trim());
-    if (w?.error) { toast(w.error, 6000); return false; }
-    weather = w; sync(); clock(); play(); return true;
+    if (askingPlace) return false;
+    askingPlace = true;
+    try {
+      const r = await modal({ title: "Your town", ok: "Use this town", body: "Lanes asks Open-Meteo, a free weather service, about this town and nothing else. Your exact location isn't used.", fields: [{ label: "Town or city", placeholder: "Lisbon", value: weather?.place || "" }] });
+      if (!r || !r[0].trim()) return false;
+      const mine = ++wthRev;
+      const w = await call("weather", r[0].trim());
+      if (mine !== wthRev) return false;
+      if (w?.error) { toast(w.error, 6000); return false; }
+      weather = w; sync(); clock(); play(); return true;
+    } finally { askingPlace = false; }
   }
 
   // ---------- the panel ----------
@@ -273,7 +287,7 @@ const Look = (() => {
     $$("[data-k]", panel).forEach(b => b.setAttribute("aria-pressed", L[b.dataset.k] === b.dataset.v && !(b.dataset.k === "theme" && L.own)));
     $$("[data-s]", panel).forEach(b => b.setAttribute("aria-checked", !!L[b.dataset.s]));
     $$("#theme button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === light()));
-    $("#own").setAttribute("aria-pressed", !!L.own); $("#own-colour").value = colour(); $("#own-photo").setAttribute("aria-pressed", L.back === "Yours");
+    $("#own").dataset.on = !!L.own; $("#own-colour").value = colour(); $("#own-photo").setAttribute("aria-pressed", L.back === "Yours");
     const w = $("#look-weather"); w.hidden = L.mood !== "Live weather";
     if (!w.hidden) setVal(w, weather?.place ? `${esc(weather.place)}: ${esc(weather.words)}. <button class="link" data-place>Change town</button><br>Weather by Open-Meteo.` : `No town yet, or no internet. <button class="link" data-place>Choose a town</button>`);
   }
@@ -291,7 +305,7 @@ const Look = (() => {
     else if (b.dataset.k) { L[b.dataset.k] = b.dataset.v; if (b.dataset.k === "theme") L.own = ""; } else return;
     apply(); save();
   });
-  const readPlace = async () => { try { const w = await api.weather(); if (w?.place) weather = w; } catch { /* asked for instead */ } };
+  const readPlace = async () => { const mine = ++wthRev; try { const w = await api.weather(); if (mine === wthRev && w?.place) weather = w; } catch { /* asked for instead */ } };
   $("#own-colour").oninput = e => { L.own = e.target.value; apply(); save(); };
   $("#photo-file").onchange = e => { const f = e.target.files[0]; if (f) pickPhoto(f); e.target.value = ""; };
   function open(on = !app.classList.contains("look-on")) {
@@ -306,11 +320,18 @@ const Look = (() => {
 
   const kept = localStorage.getItem("lanes-ui-photo");
   if (L.back === "Yours") { if (kept) usePhoto(kept).then(apply); else L.back = "Plain"; } else if (kept) usePhoto(kept);
+  function syncTimers() {
+    clearInterval(clkT); clearInterval(wthT); clkT = wthT = 0;
+    if (document.hidden) return;
+    clkT = setInterval(() => { clock(); play(); }, 5000);
+    wthT = setInterval(readWeather, 30 * 60e3);
+    if (wthAt && Date.now() - wthAt >= 30 * 60e3) readWeather();
+  }
   addEventListener("focus", play); addEventListener("resize", () => { clearTimeout(apply.t); apply.t = setTimeout(apply, 120); });
-  document.addEventListener("visibilitychange", () => { clock(); play(); }); reduced.addEventListener("change", apply);
+  document.addEventListener("visibilitychange", () => { clock(); play(); syncTimers(); }); reduced.addEventListener("change", apply);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", apply);
-  setInterval(() => { clock(); play(); }, 5000);
-  addEventListener("pywebviewready", readWeather); setInterval(readWeather, 30 * 60e3);
+  syncTimers();
+  addEventListener("pywebviewready", readWeather);
   return { L, apply, save, open, play, arrive, mood, still, colour, rgb, darkInk };
 })();
 window.Look = Look;

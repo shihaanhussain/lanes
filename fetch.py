@@ -7,11 +7,11 @@ the part files stay when Lanes closes, so downloads carry on the next time it op
 
 ffmpeg (joining the best picture and sound, making MP3) and Deno or Node (some YouTube videos) are used when the PC
 has them; without them the simpler choices still work."""
-import contextlib, hashlib, json, mimetypes, os, re, shutil, subprocess, sys, threading, time, uuid
+import contextlib, hashlib, ipaddress, json, mimetypes, os, re, shutil, socket, subprocess, sys, threading, time, uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import dltools, filedl, store, reddit, siteview
+import dltools, filedl, store, reddit, siteview, worker
 
 NOWIN = 0x08000000
 KEEP = 40
@@ -322,16 +322,18 @@ def _start(job):
     env.update(road[0]())
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8",
                          creationflags=NOWIN | 0x4000, env=env)
-    p.stdin.write(json.dumps(job) + "\n")
-    p.stdin.flush()
-    return p
+    return worker.send_first(p, job)
 
 
 def _end(p):
     """End a worker and the ffmpeg it started."""
     import psutil
     try:
+        if p.poll() is not None:
+            return
         me = psutil.Process(p.pid)
+        if p.poll() is not None:
+            return  # its number was reused during the lookup
         me.suspend()  # so it can't start another one between the count and the end
         kids = me.children(recursive=True)
     except psutil.Error:
@@ -341,6 +343,14 @@ def _end(p):
             x.kill()
         except (psutil.Error, OSError):
             pass
+
+
+def _finish(p):
+    try:
+        p.wait(5)  # the output pipe has closed
+    except subprocess.TimeoutExpired:
+        _end(p)
+        p.wait(3)
 
 
 _checking = 0
@@ -366,6 +376,15 @@ def proxied():
         return True
 
 
+def outside(host):
+    """Is this name out on the internet, and not a device at home behind a public-looking name?"""
+    try:
+        ips = [ipaddress.ip_address(r[4][0]) for r in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
+    except (OSError, ValueError):
+        return False
+    return bool(ips) and all(ip.is_global and not ip.is_multicast for ip in ips)
+
+
 @checking()
 def _ask(job, limit):
     """One short question to a worker: its last answer, or {}."""
@@ -382,9 +401,11 @@ def _ask(job, limit):
             except ValueError:
                 pass
     finally:
-        t.cancel()
-        p.wait()
-        p.stdin.close()
+        try:
+            _finish(p)
+        finally:
+            t.cancel()
+            p.stdin.close()
     return out
 
 
@@ -772,7 +793,7 @@ def _one(job):
                 job.update(title=str(m["title"])[:200], resume=bool(m["resume"]), kind="file", fmt=AS_IS)  # only a plain file says this
             else:
                 end = m
-        p.wait()
+        _finish(p)
     finally:
         with _LOCK:
             _RUN["procs"].pop(job["id"], None)
