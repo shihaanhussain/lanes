@@ -11,7 +11,7 @@ tests=[a for a in sys.argv[1:] if not a.startswith("-")] or tests  # names given
 failed=[]
 for name in tests:
     with tempfile.TemporaryDirectory(prefix="lanes-suite-",ignore_cleanup_errors=True) as tmp:
-        root=Path(tmp)
+        root=Path(tmp).resolve()  # GitHub's temp folder has a short name (RUNNER~1)
         path=src/"tests"/(name+"_test.py")
         args=[str(root/"scratch")] if name=="security" else [str(src),str(root/"scratch")]
         env={**os.environ,"LANES_HOME":str(root/"profile"),"LANES_DB":str(root/"profile"/"lanes.db"),"PYTHONUTF8":"1"}
