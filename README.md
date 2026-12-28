@@ -125,7 +125,7 @@ Everything else goes out only when you use or switch on that feature:
 
 - **Downloads, torrents and proxies** connect to the sites, people and servers you pick. In a torrent, others sharing the same file can see your IP address.
 - **Weather** sends the town you type to Open-Meteo.
-- **Speed test** uses Cloudflare. The connection check uses microsoft.com.
+- **Speed test** uses Cloudflare (speed.cloudflare.com, and stun.cloudflare.com to count lost data). It sees your internet address, as any website does. The connection check uses microsoft.com.
 - **Apps and drivers** ask winget, NVIDIA or your PC maker's site.
 - **AI** gives an AI app only what you allow in Lanes. What that app then does with it is covered by its own privacy policy.
 

@@ -151,7 +151,8 @@ def windows_theme(theme=None, undo=False):
     with _LOCK:
         before = _read_theme()
         saved = store.get("native_theme_undo")
-        if not undo and (theme is None or theme == before):
+        mixed = _theme_values() not in ([0, 0], [1, 1])  # light apps on a dark taskbar, or the other way round
+        if not undo and (theme is None or theme == before and not mixed):
             return dict(current=before, undo=bool(saved and saved.get("after") == before))
         if undo:
             if not saved or saved.get("after") != before:
@@ -160,7 +161,7 @@ def windows_theme(theme=None, undo=False):
         if theme not in ("dark", "light"):
             raise ValueError("Choose dark or light theme.")
         values = _theme_values()
-        if theme != before:
+        if theme != before or mixed or undo:
             _write_theme(theme, saved.get("values") if undo else None)
             if _read_theme() != theme:
                 raise RuntimeError("Windows did not confirm the theme switch.")
@@ -232,7 +233,9 @@ def refresh_rate(hz=None, undo=False):
         if undo:
             store.delete("native_hz_undo")
         else:
-            store.put("native_hz_undo", dict(before=info["current"], after=hz, screen=screen))
+            # a second change in a row still goes back to the first rate
+            again = saved and saved.get("after") == info["current"] and saved.get("screen", screen) == screen
+            store.put("native_hz_undo", dict(before=saved["before"] if again else info["current"], after=hz, screen=screen))
         final = _display_query() or dict(info, current=hz)
         return dict(supported=len(final["rates"]) > 1, **final, undo=not undo)
 
@@ -248,6 +251,8 @@ def dnd_control(enable=None):
         target = 2 if enable else 0
         if not tweaks.dnd_set(target):
             raise RuntimeError("Windows declined the Do Not Disturb change.")
+        if bool(tweaks.dnd_get()) != enable:
+            raise RuntimeError("Windows didn't keep the Do Not Disturb change.")
         return dict(supported=True, enabled=enable, level=target)
 
 

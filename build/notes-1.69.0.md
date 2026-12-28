@@ -7,6 +7,9 @@
 - **Live downloads:** with a style on, the speed, the time left and a moving bar show above the dock on every page.
 - **A new speed test:** speed both ways, delay, lost data, and how much your connection slows down when it's busy. It says whether calls, games and 4K will be fine, and whether the trouble is at home or with your provider.
 - **Memory is a page now,** not a pop-up.
+- **Desktop boxes come back** when Lanes starts, and step aside while a game's mode is on. Pinned pictures and recordings stop too. That part never ran before.
+- **Home shows how long a mode has been on.** It used to stay on "Turning on…".
+- **Undo after two refresh rate changes** goes back to the first rate, and importing a backup keeps more of this PC's own Undo notes.
 
 The speed test follows [Blip](https://picogeeks.com/tools/blip/) by Soumitri Pattnaik (MIT).
 
@@ -37,6 +40,8 @@ Good to know: while downloads use a proxy, Reddit links, looking inside a page a
 - **Apps:** update, install and uninstall your programs in one place, through winget. See each app's maker first, skip a version, or save your list for a new PC.
 - **Undo you can trust:** picking the same power mode, theme or refresh rate twice no longer loses the way back. If one setting can't be put back, Lanes still restores the others and tries that one again.
 - **Nothing written over:** screenshots, recordings and backups no longer replace a file that's already there.
+- **Small protections are back:** a damaged backup never replaces your settings, stopping Lanes lets go of jobs you paused by hand, a waiting job that has just started is not ended, and screens go back to their own colours and brightness more reliably.
+- **A more careful cleaner:** it never follows a folder that is really a link, and says so when Windows Update doesn't start again.
 - **Long documents:** search and PDF conversion no longer drop the end of very long files.
 - **The right results:** quickly switching drives, folders or time ranges no longer shows an older answer. Double-clicking doesn't start the same job twice.
 - **Quieter when hidden:** more of the window's work stops while you can't see it.
@@ -55,9 +60,9 @@ Sound and video need ffmpeg. Word, Excel and PowerPoint files need Microsoft Off
 
 ## How to install or update
 
-1. Download `Lanes-Setup-1.68.1.exe` and open it.
+1. Download `Lanes-Setup-1.69.0.exe` and open it.
 2. Choose Install on a new PC, or Update if you have Lanes. Repair and Uninstall are there too.
 
-`Lanes-1.68.1-win64.zip` is the same thing as a folder. This download isn't signed yet, so Windows may warn you or Smart App Control may block it. If it does, leave Smart App Control on and use [the Python way](https://github.com/shihaanhussain/lanes#the-python-way).
+`Lanes-1.69.0-win64.zip` is the same thing as a folder. This download isn't signed yet, so Windows may warn you or Smart App Control may block it. If it does, leave Smart App Control on and use [the Python way](https://github.com/shihaanhussain/lanes#the-python-way).
 
 If you use the admin tweaks, Windows asks once for permission to update their helper.

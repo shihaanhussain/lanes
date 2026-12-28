@@ -12,13 +12,18 @@ LMSTUDIO_HOST = "http://127.0.0.1:1234"
 NOWIN = 0x08000000
 
 
+class _Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a):
+        return None  # a local AI app never sends Lanes on to another address
+
+
 def _local_json(url, payload=None, timeout=2.5):
     if not url.startswith(("http://127.0.0.1:", "http://localhost:")):
         raise ValueError("Provider probes are strictly limited to local loopback endpoints.")
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {"Content-Type": "application/json"} if data is not None else {}
     req = urllib.request.Request(url, data=data, headers=headers)
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:  # never by way of a proxy
+    with urllib.request.build_opener(urllib.request.ProxyHandler({}), _Stay()).open(req, timeout=timeout) as r:  # never by way of a proxy
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
@@ -51,7 +56,8 @@ def unload_ollama_model(model_name):
     _local_json(f"{OLLAMA_HOST}/api/generate", payload={"model": model, "keep_alive": 0}, timeout=8.0)
     after = probe_ollama()
     still_loaded = any(m["name"] == model for m in after.get("loaded", []))
-    return dict(model=model, unloaded=not still_loaded, remaining_vram_gb=after.get("vram_gb", 0.0))
+    return dict(model=model, unloaded=bool(after.get("online")) and not still_loaded,
+                remaining_vram_gb=after.get("vram_gb", 0.0) if after.get("online") else None)
 
 
 def probe_lmstudio():
@@ -130,7 +136,7 @@ def recommend_gguf_placement(model_gb, total_layers=32, adapter_identity=None, h
     if not info or info.get("free") is None:
         return dict(placement="cpu", gpu_layers=0, free_gb=None, reason="No selectable GPU VRAM reading; using CPU.")
     usable = max(0.0, float(info["free"]) - float(headroom_gb))
-    if usable < 0.5:
+    if usable < 0.5 or usable < model_gb / total_layers:  # not even one layer fits
         return dict(placement="cpu", gpu_layers=0, free_gb=info["free"], reason="Insufficient free VRAM after headroom.")
     if usable >= model_gb * 1.05:
         return dict(

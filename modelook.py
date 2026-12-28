@@ -51,6 +51,10 @@ def switch(old, new):
             if not isinstance(prev, dict):  # the first mode with a look: note what each screen had
                 on = store.get("mon_look_on") or {}
                 store.put(PREV, {"ids": [m["id"] for m in ms], "on": {m["id"]: on[m["id"]] for m in ms if m["id"] in on}})
+            elif new_ones := [m["id"] for m in ms if m["id"] not in prev.get("ids", [])]:  # plugged in since
+                on = store.get("mon_look_on") or {}
+                store.put(PREV, {**prev, "ids": [*prev.get("ids", []), *new_ones],
+                                 "on": {**(prev.get("on") or {}), **{i: on[i] for i in new_ones if i in on}}})
             done = [m["id"] for m in ms if monitors.apply_look(m["id"], look).get("ok")]
             return {"look": look, "screens": done}
         if not isinstance(prev, dict):

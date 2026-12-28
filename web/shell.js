@@ -104,6 +104,7 @@ function runTool(name) {
   if (name !== "Look and feel") Look.open(false);
   if (name === "Home") { Home.pick(false); return shellGo("overview"); }
   if (typeof t[3] === "function") return t[3]();
+  if (name === "Memory") return showHogs("all");
   shellGo(t[2]); if (t[3]) openSection(t[3]);
 }
 function toolsOpen(on = !frame.classList.contains("tools-on"), choose = false) {

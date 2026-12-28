@@ -143,6 +143,9 @@ def start(root, min_bytes=1 << 20):
         raise ValueError("That drive or folder isn't there.")
     if any(_never_name(x) for x in Path(root).parts):
         raise ValueError("Lanes doesn't look inside Riot's folders.")
+    windir = os.path.normcase(os.environ.get("SystemRoot", r"C:\Windows"))
+    if os.path.normcase(os.path.realpath(root) + "\\").startswith(windir + "\\"):
+        raise ValueError("Those are Windows' own files. Pick another folder.")
     with _LOCK:
         s = _S["scan"]
         if s and s["running"]:

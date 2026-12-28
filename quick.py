@@ -57,8 +57,10 @@ def set_saver(value,undo=False):
             err=ctypes.windll.powrprof.PowerWriteDCValueIndex(None,guid(plan),guid(_group),guid(_threshold),n)
             return not err and tweaks.power_get()[0]==plan and tweaks.power_set(plan) and dc_value(plan)==n
         if not update(value):
-            if dc_value(plan)==value:
-                update(before)
+            if dc_value(plan)==value:  # back on its own plan, even when another plan is the active one by now
+                ctypes.windll.powrprof.PowerWriteDCValueIndex(None,guid(plan),guid(_group),guid(_threshold),before)
+                if tweaks.power_get()[0]==plan:
+                    tweaks.power_set(plan)
             raise RuntimeError("Windows could not confirm the threshold. Check Power & battery.")
         if undo:
             store.delete("saver_undo")
