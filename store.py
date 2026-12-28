@@ -201,6 +201,7 @@ def checkpoint():
 KEEP_ON_RESTORE = ("rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo",
                    "slot_restore","desktop_mouse_restore","res_on","mon_before","mon_ramp_before","mon_look_on","mode_look_prev","mon_layer",
                    "tidy","tidy_seen","tidy_log","cli","phone","ai_on","ai_apps","proxies","proxy_use","proxy_undo",
+                   "input_previous","onboard_previous","tone_restore","nv_fan_override","store_removed",
                    "removed_services","apo_config_backup","onboard_last_backup")  # which folder's DLL Lanes loads is never taken from a backup file
 
 
@@ -227,7 +228,9 @@ def restore(src):
         # settings that name a folder on the PC the backup came from stay as they are here.
         settings = []
         for key, value, when in other.execute("SELECT key, value, updated FROM settings"):
-            if not isinstance(key, str) or not isinstance(value, str) or _stays(key):
+            if not isinstance(key, str) or not isinstance(value, str):
+                raise ValueError("not a Lanes backup")  # damaged: nothing here is replaced
+            if _stays(key):
                 continue
             json.loads(value)
             settings.append((key, value, float(when or 0)))

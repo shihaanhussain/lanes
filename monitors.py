@@ -639,7 +639,8 @@ def _layer_apply(m, p):
         if m.id not in before and m.id not in layers:
             return 1.0  # Lanes never touched this screen's colours: nothing to undo, a calibration stays
         old = before.get(m.id)
-        if not m.ramp_set(old if isinstance(old, list) and len(old) == 768 else IDENTITY):
+        # no curve on record: Lanes has already put it back, so what the screen shows now is its own
+        if m.id in before and not m.ramp_set(old if isinstance(old, list) and len(old) == 768 else IDENTITY):
             return None
         layers.pop(m.id, None)
         store.put("mon_layer", layers)
@@ -690,11 +691,11 @@ def reset_layer(mid):
 def keep_layers(first=False):
     """Put each screen's picture back on after Windows reset it (sleep, a display change, a restart: first=True).
     A curve someone else set (a game's own brightness, another colour app) is left alone. Screens fixed."""
-    layers = store.get("mon_layer") or {}
-    if not layers:
+    if not store.get("mon_layer"):
         return 0
     fixed = 0
     with _open() as shown:
+        layers = store.get("mon_layer") or {}  # read once it's our turn: another change may have just ended
         before = store.get("mon_ramp_before") or {}
         for m in shown:
             p = layers.get(m.id)
@@ -712,18 +713,18 @@ def keep_layers(first=False):
 def release_layers():
     """Quitting, or Lanes went away: every screen gets the colour curve it had before. The user's picture
     settings stay saved and go back on at the next start."""
-    before = store.get("mon_ramp_before") or {}
-    if not before:
+    if not store.get("mon_ramp_before"):
         return 0
     done = 0
     with _open() as shown:
+        before = store.get("mon_ramp_before") or {}
         for m in shown:
             old = before.get(m.id)
             if isinstance(old, list) and len(old) == 768 and m.ramp_set(old):
                 before.pop(m.id)
                 _STRENGTH.pop(m.id, None)
                 done += 1
-    store.put("mon_ramp_before", before)
+        store.put("mon_ramp_before", before)
     return done
 
 
@@ -835,6 +836,8 @@ def restore(mid):
         m = _find(shown, mid)
         if not m:
             return {"ok": False, "left": sorted(before) + (["picture"] if layered else [])}
+        rec = store.get("mon_before") or {}  # again: another screen's change may have just ended
+        before = rec.get(mid) or {}
         left = []
         if layered and _layer_apply(m, {}) is None:
             left.append("picture")
@@ -847,12 +850,24 @@ def restore(mid):
                 for key in ORDER:
                     if key not in before or before[key] == (now.get(key) or {}).get("v"):
                         continue
-                    if key not in now or not m.set(FEATURES.get(key) or CHOICES[key][0], before[key]):
+                    code = FEATURES.get(key) or CHOICES[key][0]
+                    if key not in now or not m.set(code, before[key]):
                         left.append(key)
+                        continue
                     if key in CHOICES:
                         time.sleep(0.25)
                         info = _info(m)
                         now = {**info["controls"], **info["choices"]}
+                        ok = (now.get(key) or {}).get("v") == before[key]
+                    else:  # some screens say yes and do nothing; others are slow, or miss a reply after taking it
+                        for wait in (0, 0.15, 0.4):
+                            time.sleep(wait)
+                            got = m.get(code)
+                            ok = got is None or min(got[0], got[1]) == min(before[key], got[1])
+                            if ok:
+                                break
+                    if not ok:
+                        left.append(key)
         if not [k for k in left if k != "picture"]:
             rec.pop(mid, None)
             store.put("mon_before", rec)

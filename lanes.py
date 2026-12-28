@@ -345,6 +345,9 @@ def _valid_profiles(data):
                 q[k] = [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
         if any(x.lower() in CLOUD_SYNC for x in q["pause"]):  # never frozen: see CLOUD_SYNC
             q["pause"] = [x for x in q["pause"] if x.lower() not in CLOUD_SYNC]
+        for k in ("pause_updates", "power", "pause_heavy_jobs", "limit_net"):
+            if isinstance(q.get(k), str) and q[k].strip().lower() in ("false", "no", "off", "0", ""):
+                q[k] = False  # typed as text by hand: a word is never a yes
         r = q.get("reserve_gb", 0)
         if isinstance(r, bool) or not isinstance(r, (int, float)) or not 0 <= r <= 256:
             q["reserve_gb"] = 0
@@ -460,6 +463,8 @@ def ra(cmd, file=None, extra=None):
 
 def mouse_save(name):
     """Save the mouse settings active right now as <name>.json; a profile name also points the profile at it."""
+    if not isinstance(name, str) or not name.strip() or name.startswith("_") or name[-1] in ". " or re.search(r'[<>:"/\\|?*\x00-\x1f]', name):
+        raise RuntimeError("That name can't be used for a file.")
     MOUSE.mkdir(parents=True, exist_ok=True)
     f = MOUSE / f"{name}.json"
     cfg = ra("read")
@@ -2389,8 +2394,9 @@ def watch(pid):
             gamescreen.restore_all()
         except Exception as e:
             log(f"watch resolution: {e!r}")
-        save(STATE, {**old, **pending, "profile": None,
-                     "session": None, "daemon_pid": None})
+        if load(STATE, {}).get("daemon_pid") in (pid, None):  # a new Lanes may have started meanwhile: its notes stay
+            save(STATE, {**old, **pending, "profile": None,
+                         "session": None, "daemon_pid": None})
 
 
 def spawn_watcher():
@@ -2614,7 +2620,7 @@ def loop(running, paused, boosted, focus):
                 if on.get("pause_heavy_jobs"):
                     targets |= {p.pid for j in running if j["heavy"] for p in job_tree(j)}
                 todo = targets - paused
-                newly = pause(todo, skip=trig)
+                newly = pause(todo, skip=[*trig, *CLOUD_SYNC])
                 paused.update(newly)
                 sess["paused"].update({str(pid): {"name": n, "before_gb": gb} for pid, (n, gb) in newly.items()})
                 raise_priorities(named_pids(names, on.get("boost", [])) - paused, boosted)
@@ -2756,6 +2762,8 @@ def status():
 
 
 def cancel(job_id):
+    if not re.fullmatch(r"[\w-]{1,64}", str(job_id)):  # a name in the queue folder, never a path
+        return print(f"{job_id} isn't a job")
     f = QUEUE / f"{job_id}.json"
     if f.exists():
         f.unlink()

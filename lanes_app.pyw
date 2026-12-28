@@ -447,6 +447,10 @@ class Api(controls.Controls):
                 self._thread.start()
                 return self.running()
             stopping = self._thread
+            held = set(lanes.JOBS_HELD)  # jobs paused by hand leave the list with the engine, so nobody could resume them
+            if held:
+                lanes.job_hold(held - set(lanes.resume(held)), False)
+            self._manual.clear()
             lanes.STOP.set()
         stopping.join(timeout=8)
         return self.running()
@@ -512,7 +516,7 @@ class Api(controls.Controls):
                   "ram": "—", "state": ("Waiting · "+str(j["video_gb"])+" GB VRAM minimum"+(" · "+j["adapter"] if j.get("adapter") else "") if j.get("video_gb") else "Waiting")} for j in queued]
         return {
             "version": VERSION, "running": on, "armed": armed, "live": live,
-            "since": st.get("start") if live else None,
+            "since": (st.get("session") or {}).get("start") if live else None,
             "status": "on" if live else "waiting" if armed and on else "stopped" if armed else "off",
             "modes": [{"name": n, "custom":bool(p.get("custom_tile")) and n not in lanes.DEFAULT_PROFILES, "desc": p.get("desc", ""), "icon": ICONS.get(n, "spark"), "look": modelook.get(n),
                        "auto": bool(p.get("trigger") or p.get("auto_games"))} for n, p in profs.items()],
@@ -531,6 +535,8 @@ class Api(controls.Controls):
     # -- modes ------------------------------------------------------------------
     def activate(self, name):
         with self._activation_lock:
+            if name and (not isinstance(name, str) or name not in lanes.profiles()):
+                return lanes.ACTIVE  # that mode is gone: what is on stays on
             self._plug.owned=False
             lanes.ACTIVE = name or None
             if lanes.ACTIVE and not self.running():
@@ -1902,11 +1908,13 @@ class Api(controls.Controls):
                 return "Some apps are still paused. Try again."
             self._manual.discard(jid)
 
-    def end_job(self, jid):
+    def end_job(self, jid, waiting=False):
         job = self._job(jid)
         if not job:
             lanes.cancel(jid)
             return
+        if waiting:  # it began between the click and now, and nobody said yes to losing its work
+            return "It has just started, so Lanes left it running."
         procs = lanes.job_tree(job)
         lanes.resume([p.pid for p in procs])  # a frozen process can't exit cleanly
         lanes.apply(procs, lambda p: p.kill())
@@ -2444,7 +2452,8 @@ class Api(controls.Controls):
         import checkup
         from urllib.parse import urlparse
         u = urlparse(url)
-        if url in checkup.LINK_SPECIAL or (u.scheme == "https" and u.hostname in checkup.LINK_HOSTS):
+        # the whole address part must be one of ours: "https://bad.site\\@github.com" opens bad.site in a browser
+        if url in checkup.LINK_SPECIAL or (u.scheme == "https" and u.netloc.lower() in checkup.LINK_HOSTS and "\\" not in url):
             os.startfile(url)
 
 
@@ -2507,7 +2516,8 @@ def admin_clean(adm):
         time.sleep(1)
     why = "the admin task didn't start, so nothing here was done" if not r else \
         "the admin task stopped answering; scan again to see what is left"
-    return got or {i: dict(freed=0, files=0, skipped=0, why=why) for i in adm}
+    got = got if isinstance(got, dict) else {}
+    return {i: got[i] if isinstance(got.get(i), dict) else dict(freed=0, files=0, skipped=0, why=why) for i in adm}
 
 
 def clean_worker(ids):
@@ -3101,7 +3111,7 @@ def main():
         threading.Thread(target=setup_files.listen_for_upgrade,
                          args=(HERE / "lanes_app.pyw", request_exit, lambda: QUITTING[0]), daemon=True).start()
     for t in (hotkey_thread, tray_thread, action_thread, update_thread, pomo_thread, heat_thread, ram_thread, tidy_install,
-              screen_thread, keep_index, keep_tidy):
+              screen_thread, keep_index, keep_tidy, keep_boxes):
         threading.Thread(target=t, daemon=True).start()
     lanes.HOME.mkdir(parents=True, exist_ok=True)
     try:

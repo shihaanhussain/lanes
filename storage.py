@@ -363,7 +363,7 @@ def view(root, parts=()):
 def reveal(path):
     """Show a file or folder in File Explorer, selected. Only for paths inside a finished scan, never Riot's."""
     p = Path(str(path))
-    if not any(os.path.normcase(str(p)).startswith(os.path.normcase(r)) for r in _SCANS):
+    if _trail(path)[0] is None and str(p) not in _SCANS:
         return False
     if any(_never_name(x) for x in p.parts):
         return False

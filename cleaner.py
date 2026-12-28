@@ -240,7 +240,7 @@ _OWN = os.path.normcase(os.path.realpath(getattr(sys, "_MEIPASS", ""))) if getat
 def _expand(cat):
     out = []
     for pat in cat.get("paths", []):
-        hits = glob.glob(pat) if any(c in pat for c in "*?[") else ([pat] if os.path.exists(pat) else [])
+        hits = glob.glob(pat) if any(c in pat for c in "*?[") and not os.path.exists(pat) else ([pat] if os.path.exists(pat) else [])
         out += [h for h in hits if not _never(h) and not _never(os.path.realpath(h))]
     return sorted(set(out))
 
@@ -283,6 +283,8 @@ def _tree(path, deadline):
 
 def _units(root, cat, deadline):
     """What clean() would remove under one root: [(path, bytes, files, is_dir)]."""
+    if _junction(root):
+        return []  # the folder is a link: what it leads to isn't a cache Lanes knows
     if os.path.isfile(root):
         if is_kept(root):
             return []
@@ -409,12 +411,20 @@ def _remove(path, is_dir):
             return b, 1, 0
         except OSError:
             try:  # read-only files: clear the flag once and try again
+                st = os.stat(path)
+                if not st.st_file_attributes & 1 or st.st_nlink > 1:  # in use, or the same file under another name too
+                    return 0, 0, 1
                 os.chmod(path, 0o666)
-                b = os.stat(path).st_size
-                os.remove(path)
-                return b, 1, 0
+                try:
+                    os.remove(path)
+                except OSError:
+                    os.chmod(path, 0o444)  # it stays, so it stays as it was
+                    return 0, 0, 1
+                return st.st_size, 1, 0
             except OSError:
                 return 0, 0, 1
+    if _junction(path):  # swapped for a link since it was listed
+        return 0, 0, 1
     # Our own walk: os.walk treats a junction as a plain folder and would delete what it points to.
     freed = done = skipped = 0
     order, stack = [], [path]
@@ -538,8 +548,10 @@ def _optimize(letter, r, elevated):
 
 
 def _svc_running(name):
-    return "RUNNING" in subprocess.run(["sc", "query", name], capture_output=True, text=True, timeout=30,
-                                       creationflags=NOWIN).stdout
+    p = subprocess.run(["sc", "query", name], capture_output=True, text=True, timeout=30, creationflags=NOWIN)
+    if p.returncode:
+        raise OSError(f"Windows didn't say whether {name} is running.")  # not knowing isn't "stopped"
+    return "RUNNING" in p.stdout
 
 
 def _clean_one(c, r, elevated):
@@ -607,6 +619,8 @@ def _clean_one(c, r, elevated):
     finally:
         if restart:
             subprocess.run(["net", "start", "wuauserv"], capture_output=True, timeout=120, creationflags=NOWIN)
+            if not _svc_running("wuauserv"):
+                r["why"] = "Windows Update didn't start again. Restart the PC, or start it in Windows Services."
 
 
 def run_job(home):

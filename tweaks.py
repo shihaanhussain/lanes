@@ -31,7 +31,7 @@ def power_get():
 
 
 def power_plans():
-    return dict(re.findall(r"([0-9a-f-]{36})\s+\((.*?)\)", _run("powercfg", "/list").stdout))
+    return dict(re.findall(r"([0-9a-f-]{36})\s+\((.*)\)", _run("powercfg", "/list").stdout))
 
 
 def power_best():
@@ -465,7 +465,15 @@ def _save_admin(state):
         tmp = path.with_suffix("." + os.urandom(8).hex() + ".tmp")
         with tmp.open("x") as f:
             json.dump(data,f)
-        os.replace(tmp,path)
+        for n in range(20):
+            try:
+                os.replace(tmp,path)
+                break
+            except PermissionError:  # Lanes is reading it at this very moment
+                if n == 19:
+                    tmp.unlink(missing_ok=True)
+                    raise
+                time.sleep(0.05)
 
 
 def _admin_do(req):

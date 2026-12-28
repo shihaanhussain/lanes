@@ -3064,6 +3064,7 @@ function showTab(v) {
   if(v!=="pc" && !$("#noise-stop").disabled)$("#noise-stop").click();
   tab = v;
   $$(".view").forEach(el => el.classList.toggle("on", el.id === "v-" + v));
+  $$(".view:not(.on) dialog[open]").forEach(d => d.close());  // a page that is left must not keep the window blocked
   pagePolls.forEach(update => { if (update.view !== v) update(); });
   if (v !== "memory") closeHogs?.();
   window.shellTab?.(v);
@@ -3126,7 +3127,7 @@ document.addEventListener("click", async e => {
       busyJobs.add(id);
       renderJobs();
       try {
-        const r = await call(act === "end" ? "end_job" : "pause_job", ...(act === "end" ? [id] : [id, act === "pause"]));
+        const r = await call(act === "end" ? "end_job" : "pause_job", ...(act === "end" ? [id, !job?.running] : [id, act === "pause"]));
         if (r) toast(r);
       } finally {
         busyJobs.delete(id);
@@ -3302,7 +3303,7 @@ function searchItems() {
     ["Event log, crashes and errors", "PC", () => goTab("pc", "#ev-card")],
     ["Uninstall apps, app sizes", "PC", () => goTab("pc", "#ia-card")],
     ["Find duplicate files", "PC", () => goTab("pc", "#du-card")],
-    ["Memory: what is running", "Your PC", () => showHogs()],
+    ["Memory manager: what is running", "Your PC", () => showHogs()],
     ["Processes", "Memory", () => showHogs("procs")],
     ["Services", "Memory", () => showHogs("svcs")],
     ["Performance graphs", "Memory", () => showHogs("perf")],
@@ -4036,7 +4037,7 @@ wirePC();
     finally { clearTimeout(timer); }
   });
   $("#s-releases").onclick = () => call("open_link", "https://github.com/shihaanhussain/lanes/releases");
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && !e.defaultPrevented && !$("dialog[open], .modal-bg, .pop")) call("hide"); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !e.defaultPrevented && !$("dialog[open], .modal-bg, .pop")) tab === "memory" ? goTab("overview") : call("hide"); });
 }
 
 window.addEventListener("pywebviewready", () => {

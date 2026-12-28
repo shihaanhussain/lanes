@@ -44,13 +44,19 @@ def status():
                 result[key] = default(A,kind,1)
             except (OSError,COMError):
                 result[key] = None
-        if result.get("output"):
-            result["volume"] = round(A.GetSpeakers().volume_percent)
-            result["mute"]=bool(A.GetSpeakers().EndpointVolume.GetMute())
-        if result.get("input"):
-            d=A.CreateDevice(A.GetMicrophone())
-            result["mic_mute"]=bool(d.EndpointVolume.GetMute())
-            result["gain"]=round(d.volume_percent)
+        try:
+            if result.get("output"):
+                result["volume"] = round(A.GetSpeakers().volume_percent)
+                result["mute"]=bool(A.GetSpeakers().EndpointVolume.GetMute())
+        except (OSError,COMError,AttributeError):  # unplugged a moment ago
+            result["output"] = None
+        try:
+            if result.get("input"):
+                d=A.CreateDevice(A.GetMicrophone())
+                result["mic_mute"]=bool(d.EndpointVolume.GetMute())
+                result["gain"]=round(d.volume_percent)
+        except (OSError,COMError,AttributeError):
+            result["input"] = None
         return result
 
 
@@ -237,8 +243,12 @@ def sessions(A):
 def session_levels():
     with _LOCK, audio() as A:
         current={}
+        from _ctypes import COMError
         for _,name,v in sessions(A):
-            current[name]=round(v.GetMasterVolume()*100)
+            try:
+                current[name]=round(v.GetMasterVolume()*100)
+            except (OSError,COMError):  # that app closed a moment ago
+                continue
         return {"current":current,"saved":store.get("app_levels",{})}
 
 
@@ -270,17 +280,21 @@ def mix(A,mode,seen=None):
         ceiling=None
     if not levels and ceiling is None:
         return
+    from _ctypes import COMError
     log=store.get("sound_restore",[])
     for token,name,control in sessions(A):
         explicit=name in levels
         value=levels[name] if explicit else ceiling
         if type(value) is not int or not 0<=value<=100:
             continue
+        if seen is not None and token in seen:
+            continue
+        try:
+            before=round(control.GetMasterVolume()*100)
+        except (OSError,COMError):  # it closed: the others still get their level
+            continue
         if seen is not None:
-            if token in seen:
-                continue
             seen.add(token)
-        before=round(control.GetMasterVolume()*100)
         if value==before or (not explicit and before<value):
             continue
         log.append(["session:"+token,before,value])

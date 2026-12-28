@@ -117,7 +117,9 @@ def updates(timeout=180):
     try:
         p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_UPDATES],
                            capture_output=True, text=True, timeout=timeout, creationflags=NOWIN)
-        r = json.loads(p.stdout.strip() or "{}")
+        if p.returncode or not p.stdout.strip():  # no answer isn't "no updates"
+            return {"updates": [], "devices": [], "reboot": False, "error": "Windows Update didn't answer. Try again."}
+        r = json.loads(p.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         return {"updates": [], "devices": [], "reboot": False, "error": repr(e)[:200]}
     for k in ("updates", "devices"):  # ConvertTo-Json turns a one-item list into an object

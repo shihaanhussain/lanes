@@ -408,6 +408,25 @@ async function regression() {
   })()`);
   await visit("index.html");
 }
+// What 1.69 got wrong on its two new pages.
+async function pagesOf169() {
+  await size(1440,"light");
+  await js('toolsOpen(false);shellGo("speed")'); await wait(100);
+  await check("Speed page does not say who sees your address and that it can use GB",'(p=>!!p && p.checkVisibility() && /Cloudflare/.test(p.textContent) && /GB/.test(p.textContent))($("#sp-note"))');
+  await js('$("#sp-dialog").showModal();shellGo("overview")');
+  await check("A page that was left keeps its dialog open",'!$("dialog[open]")');
+  await js('runTool("Memory")'); await wait(100);
+  await check("Memory in the dock is not All apps",'tab==="memory" && $("#hog-view .s,#hog-view .on,#hog-view [aria-pressed=true]")?.dataset.v==="all"');
+  await js('$("#hog-view [data-v=perf]").click();shellGo("overview");runTool("Memory")'); await wait(100);
+  await check("Memory in the dock opens the last view, not All apps",'$("#hog-view .s,#hog-view .on,#hog-view [aria-pressed=true]")?.dataset.v==="all"');
+  await check("Memory in the dock is not lit",'!!$("#dock [data-tool=Memory]")?.classList.contains("s") || !$("#dock [data-tool=Memory]")');
+  await js('walk.calls.length=0;document.activeElement.blur()'); await key("Escape");
+  await check("Esc on Memory hides Lanes instead of going back",'tab==="overview" && !walk.calls.includes("hide")');
+  await js('walk.calls.length=0'); await key("Escape");
+  await check("Esc on Home no longer hides Lanes",'walk.calls.includes("hide")');
+  await check("Memory manager is not in the search",'searchItems().some(i=>/memory manager/i.test(i.label))');
+  await js('walk.calls.length=0');
+}
 async function pages() {
   return js('(async()=>{const routes=[];for(const view of $$(".view")){const v=view.id.slice(2);shellGo(v);await Promise.resolve();routes.push([v,""],...$$(".view.on [data-sec]").map(b=>[v,b.dataset.sec]));}return routes})()');
 }
@@ -498,7 +517,9 @@ async function sweep(v,sec,root,keyboard,count,setup="") {
   await dismiss();
 }
 async function run(){
-  await regression(); await endurance();
+  await pagesOf169(); await regression();
+  if (process.argv.includes("--quick")) return;
+  await endurance();
   const routes=await pages();
   console.log(routes.length,"pages and sections");
   await layout(routes);

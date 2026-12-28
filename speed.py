@@ -101,10 +101,26 @@ def _check():
         raise _Told(_GAME)
 
 
+def _family(ip):
+    return socket.AF_INET6 if ":" in ip else socket.AF_INET
+
+
+def _reachable(ips):
+    """The first address this PC has a way to, IPv4 first. Connecting a UDP socket only looks up the way: nothing is sent."""
+    for ip in sorted(ips, key=lambda ip: ":" in ip):
+        with socket.socket(_family(ip), socket.SOCK_DGRAM) as s:
+            try:
+                s.connect((ip, 443))
+                return ip
+            except OSError:
+                pass
+    raise OSError()
+
+
 def _resolve(host):
-    """Cancellable IPv4 lookup on Windows. A blocking lookup can outlast Stop."""
+    """Cancellable lookup on Windows. A blocking lookup can outlast Stop."""
     if os.name != "nt":
-        return socket.gethostbyname(host)
+        return _reachable([x[4][0] for x in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)])
     import ctypes as ct
     from ctypes import wintypes as wt
     ws = ct.WinDLL("ws2_32")
@@ -124,7 +140,7 @@ def _resolve(host):
     if not event:
         raise OSError()
     op = Overlapped(event=event)
-    hints = Address(family=socket.AF_INET)
+    hints = Address(family=socket.AF_UNSPEC)
     result, cancel = ct.POINTER(Address)(), wt.HANDLE()
     try:
         code = ws.GetAddrInfoExW(host, None, 0, None, ct.byref(hints), ct.byref(result),
@@ -140,7 +156,14 @@ def _resolve(host):
         _check()
         if code or not result:
             raise OSError()
-        return socket.inet_ntoa(ct.string_at(result.contents.addr + 4, 4))
+        ips, entry = [], result
+        while entry:
+            family = entry.contents.family
+            if family in (socket.AF_INET, socket.AF_INET6):
+                at, size = (4, 4) if family == socket.AF_INET else (8, 16)
+                ips.append(socket.inet_ntop(family, ct.string_at(entry.contents.addr + at, size)))
+            entry = ct.cast(entry.contents.next, ct.POINTER(Address))
+        return _reachable(ips)
     finally:
         if result:
             ws.FreeAddrInfoExW(result)
@@ -186,7 +209,7 @@ class _Workers:
         try:
             if isinstance(c, http.client.HTTPSConnection):
                 # Make the socket visible to Stop before connect and the TLS handshake.
-                c.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                c.sock = socket.socket(_family(_server), socket.SOCK_STREAM)
                 c.sock.settimeout(5)
                 c.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 c.sock.connect((_server, c.port))
@@ -282,13 +305,13 @@ def _loss(group, result, key, count, gap, start, finished=None):
     result[key] = None
     pending = set()
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            host, port = STUN
-            if host == "stun.cloudflare.com":
-                if connect[0] is not _https:
-                    return
-                host = _resolve(host)
-                start = max(start, clock())
+        host, port = STUN
+        if host == "stun.cloudflare.com":
+            if connect[0] is not _https:
+                return
+            host = _resolve(host)
+            start = max(start, clock())
+        with socket.socket(_family(host), socket.SOCK_DGRAM) as s:
             s.connect((host, port))
             s.setblocking(False)
             sent = 0
@@ -316,7 +339,7 @@ def _loss(group, result, key, count, gap, start, finished=None):
 
 def route(ip):
     """Ask Windows for the route to the actual server. Keep the gateway address local."""
-    if os.name != "nt" or not ip:
+    if os.name != "nt" or not ip or ":" in ip:  # this Windows call only knows IPv4
         return "Unknown", None
     import ctypes as ct
     api = ct.WinDLL("iphlpapi")
@@ -486,6 +509,7 @@ class _Transfer:
         self.rate = (100 if hint >= 2000 else 30) if way == "up" and hint >= 500 else 0
         self.payload = memoryview(os.urandom(1 << 20)) if way == "up" else None
         self.cpu = 0
+        self.took = {}
 
     def line(self, group, index):
         tries, cpu = 0, time.thread_time()
@@ -545,6 +569,10 @@ class _Transfer:
     def upload(self, group, index, c):
         tier = sum(self.rate >= n for n in (8, 30, 100, 300, 700, 1500, 3000))
         size = (128, 256, 512, 1024, 4096, 8192, 16384, 24576)[tier] * 1024
+        # A slow line needs small pieces, or none is confirmed before the time is up. Each line starts small to show its pace.
+        if self.took.get(index, 0 if self.rate else 9) > 2:
+            size = 16384
+        began = clock()
         size = self.reserve(min(PIECE["up"], size if index % 2 == 0 else size * 3 // 4))
         if not size:
             return False
@@ -565,6 +593,7 @@ class _Transfer:
             with self.lock:
                 self.confirmed += size
                 self.acks.append((clock() - self.start, self.confirmed))
+                self.took[index] = clock() - began
         return True
 
 

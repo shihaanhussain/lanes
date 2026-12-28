@@ -72,7 +72,7 @@ def remember(counters, now=None):
         last[i] = {**c, "t": now}
         h = hist.get(i) or []
         point = [round(now), c.get("wear"), c.get("hours"), c.get("temp")]
-        if h and now - h[-1][0] < 20 * 3600:
+        if h and time.localtime(now)[:3] == time.localtime(h[-1][0])[:3]:
             h[-1] = point
         else:
             h.append(point)
