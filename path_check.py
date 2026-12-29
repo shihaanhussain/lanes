@@ -131,7 +131,8 @@ $result | ConvertTo-Json -Compress
 
 def observe_gateway():
     if not _GATEWAY_LOCK.acquire(False):
-        raise ValueError("A gateway check is already running.")
+        # A previous watch can still be completing its last read after Stop.
+        return dict(state="busy")
     try:
         return system_tools.ps(_GATEWAY,timeout=8)
     finally:

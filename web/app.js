@@ -1735,10 +1735,6 @@ function wireControls() {
     if(document.activeElement===stopButton)watchButton.focus();
     stopButton.hidden=true;
   };
-  stopButton.onclick=()=>{
-    stopWatch();
-    $("#path-summary").append(" · Stopped");
-  };
   watchButton.onclick=()=>{
     if(watchButton.disabled)return;
     const id=++watchId,start=performance.now(),history=$("#path-history"),summary=$("#path-summary");
@@ -1756,6 +1752,11 @@ function wireControls() {
       stopWatch();
       summary.textContent=count?passed+"/"+count+verified+" · Watch complete":"No checks completed.";
     }
+    stopButton.onclick=()=>{
+      if(id!==watchId || stopButton.hidden)return;
+      stopWatch();
+      summary.textContent=count?passed+"/"+count+verified+" · Stopped":"Stopped";
+    };
     watchEnd=setTimeout(complete,90000);
     async function sample(){
       if(id!==watchId)return;
@@ -1765,6 +1766,11 @@ function wireControls() {
       if(id!==watchId)return;
       const t=performance.now(),elapsed=Math.floor((t-start)/1000);
       if(t-start>=90000)return complete();
+      if(local && r?.state==="busy"){
+        summary.textContent="Waiting for the previous gateway check to finish…";
+        watchTimer=setTimeout(sample,1000);
+        return;
+      }
       const online=local?r?.state==="reachable":r?.online===true;
       const offline=local?r?.state==="unreachable":r?.online===false;
       let path="Check unavailable";
@@ -1794,7 +1800,9 @@ function wireControls() {
   document.addEventListener("visibilitychange",()=>{
     if(document.hidden && !stopButton.hidden)stopButton.click();
   });
-  window.addEventListener("pagehide",stopWatch);
+  window.addEventListener("pagehide",()=>{
+    if(!stopButton.hidden)stopButton.click();
+  });
   watchOptions.hidden=false;
   watchButton.hidden=false;
   add("#route-check",async()=>{

@@ -68,8 +68,7 @@ function Get-FixtureNeighbor {
         reading=dict(state="reachable",name="Fixture Ethernet")
         with patch.object(p.system_tools,"ps",side_effect=[RuntimeError,reading]) as ps:
             with p._GATEWAY_LOCK:
-                with self.assertRaises(ValueError):
-                    Controls().observe_gateway()
+                self.assertEqual(Controls().observe_gateway(),dict(state="busy"))
                 ps.assert_not_called()
             with self.assertRaises(RuntimeError):
                 Controls().observe_gateway()
