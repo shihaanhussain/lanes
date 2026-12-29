@@ -51,12 +51,14 @@ def verify():
     names = windows("""Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorID |
         Where-Object Active | ForEach-Object { -join [char[]]($_.UserFriendlyName | Where-Object {$_}) }""")
     names = [name.strip() for name in names if isinstance(name, str) and name.strip()]
-    if not names:
-        print("UNVERIFIED Windows reported no active monitor model names")
-        failures.append("Display identification")
-    for name in names:
-        check("Display model " + name, any(name.casefold() in (s["model"] + " " + s["name"]).casefold()
-                                           for s in screens))
+    check("Model name for every active screen", len(names) == len(screens) > 0)
+    unmatched = list(screens)
+    for name in sorted(names, key=len, reverse=True):
+        match = next((s for s in unmatched
+                      if name.casefold() in (s["model"] + " " + s["name"]).casefold()), None)
+        check("Display model " + name, match is not None)
+        if match is not None:
+            unmatched.remove(match)
 
     audio = windows("Get-PnpDevice -Class AudioEndpoint -PresentOnly | Where-Object Status -eq OK "
                     "| Select-Object -ExpandProperty FriendlyName")
