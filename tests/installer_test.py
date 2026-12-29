@@ -59,6 +59,9 @@ other.cmdline.return_value = ["pythonw.exe", str(W / "other" / "lanes_app.pyw")]
 with patch("psutil.process_iter", return_value=[other]):
     check("another Lanes copy isn't mistaken for the installed one", rt.running() == [])
 
+    other.cmdline.return_value = ["pythonw.exe", "-B", str(rt.APP_DIR) + "/LANES_APP.pyw"]
+    check("mixed Windows separators still identify the installed app", rt.running() == [123])
+
 # Real staging and swaps, with the Windows integration confined to stand-ins.
 import setup_files
 

@@ -94,12 +94,12 @@ def choices(have, new):
 def running():
     """Process ids of the installed Lanes, whichever Python or exe runs it. Never this setup."""
     import psutil
-    app, exe, found = str(APP_DIR / "lanes_app.pyw").casefold(), str(INSTALL_ROOT / "Lanes.exe").casefold(), []
+    app, exe, found = APP_DIR / "lanes_app.pyw", INSTALL_ROOT / "Lanes.exe", []
     for p in psutil.process_iter(["name"]):
         if (p.info["name"] or "").casefold() not in ("python.exe", "pythonw.exe", "lanes.exe") or p.pid == os.getpid():
             continue
         try:
-            if p.exe().casefold() == exe or app in (a.casefold() for a in p.cmdline()):
+            if Path(p.exe()) == exe or any(Path(a) == app for a in p.cmdline()):
                 found.append(p.pid)
         except (psutil.Error, OSError):
             continue
