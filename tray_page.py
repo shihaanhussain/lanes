@@ -1,90 +1,140 @@
-"""Keep the WinForms shell and engine alive while its WebView2 rests in the tray."""
+"""One gateway to the main WebView2. Keep the shell and engine alive in the tray."""
+import json
 import threading
 import time
 
 
+SLEEP_AFTER, CLOSE_AFTER = 3, 600
+ASK = """(() => {
+  const callbacks = window.pywebview?._returnValuesCallbacks;
+  const waiting = !callbacks || Object.values(callbacks).some(group => Object.keys(group).length);
+  const open = !!document.querySelector(".modal-bg,dialog[open],[aria-modal=true]:not([hidden])");
+  const keep = open || (window.lanesCanRest ? !window.lanesCanRest() : !window.typedLeft || window.typedLeft());
+  return {waiting, keep};
+})()"""
+READY = "typeof api !== 'undefined' && !!api"
+
+
+def next_step(phase, away, waiting, keep, can_sleep=True, delay=SLEEP_AFTER, seconds=CLOSE_AFTER):
+    """Pending replies must keep running. Drafts may sleep but must survive."""
+    if waiting or phase not in ("hidden", "asleep"):
+        return None
+    if away >= seconds and not keep and (phase == "asleep" or not can_sleep):
+        return "close"
+    if phase == "hidden" and can_sleep and away >= delay:
+        return "sleep"
+    return None
+
+
+def _controller(control):
+    from System.Reflection import BindingFlags as F
+    kind = control.GetType()
+    while kind:
+        for field in kind.GetFields(F.Instance | F.NonPublic | F.Public | F.DeclaredOnly):
+            if field.FieldType.Name == "CoreWebView2Controller":
+                return field.GetValue(control)
+        kind = kind.BaseType
+    return None
+
+
 class TrayPage:
-    def __init__(self, window, busy, log, seconds=600, delay=2):
+    def __init__(self, window, busy, log, seconds=CLOSE_AFTER, delay=SLEEP_AFTER, auto=True):
         self.w, self.busy, self.log = window, busy, log
-        self.seconds, self.delay = seconds, delay
+        self.seconds, self.delay, self.auto = seconds, delay, auto
         self.lock = threading.RLock()
         self.timer = self.asleep = self.since = None
-        self.closed = self.stopped = False
-        self.serial = 0
+        self.phase, self.stopped = "shown", False
+        self._told = set()
+        self.keep = False
 
-    def ui(self, operation):
+    @property
+    def closed(self):
+        return self.phase == "closed"
+
+    def _try(self, what, fn):
+        try:
+            fn()
+            return True
+        except Exception as exc:
+            if what not in self._told:
+                self._told.add(what)
+                self.log("tray " + what, repr(exc))
+            return False
+
+    def _ui(self, operation):
         from System import Action
         form = self.w.native
-        errors = []
+        results = []
         def run():
             try:
-                operation(form)
+                results.append((operation(form), None))
             except Exception as exc:
-                errors.append(exc)
+                results.append((None, exc))
         form.Invoke(Action(run))
-        if errors:
-            raise errors[0]
+        value, error = results[0]
+        if error:
+            raise error
+        return value
 
     def _later(self, delay):
-        self.timer = threading.Timer(delay, self._rest, (self.serial,))
+        if not self.auto:
+            return
+        self.timer = threading.Timer(delay, self._rest, (self.since,))
         self.timer.daemon = True
         self.timer.start()
 
     def hide(self):
         with self.lock:
-            if self.stopped or self.since is not None:
+            if self.stopped or self.phase != "shown":
                 return
-            # Hiding just the form leaves the browser controller visible.
-            self.ui(lambda form: setattr(form.webview, "Visible", False))
+            # Hiding only the form can leave document.hidden false.
+            self._try("hide browser", lambda: self._visible(False))
             self.w.hide()
-            self.since = time.monotonic()
+            self.phase, self.since, self.keep = "hidden", time.monotonic(), False
             self._later(self.delay)
 
-    def _rest(self, serial):
+    def _rest(self, since):
+        self._try("rest", lambda: self.tick(expected=since))
         with self.lock:
-            if self.stopped or self.serial != serial or self.since is None or self.closed:
+            if self.stopped or self.since != since or self.closed:
                 return
-            try:
-                if self.busy() or not self.w.events.loaded.is_set():
-                    return self._later(5)
-                if self.asleep is None:
-                    # Never discard a document that could still be awaiting a reply.
-                    # Bound the wait so a stalled page cannot block Show or Quit.
-                    checks = []
-                    self.ui(lambda form: checks.append(form.webview.ExecuteScriptAsync(
-                        "window.lanesCanRest?.() === true")))
-                    if not checks[0].Wait(1500) or checks[0].Result != "true":
-                        return self._later(5)
-                    def sleep(form):
-                        if not form.Visible:
-                            form.webview.Visible = False
-                            self.asleep = form.webview.CoreWebView2.TrySuspendAsync()
-                    self.ui(sleep)
-                    if self.asleep is None:
-                        return
-                if not self.asleep.IsCompleted:
-                    return self._later(.25)
-                if self.asleep.IsFaulted or self.asleep.IsCanceled or not self.asleep.Result:
-                    self.asleep = None
-                    return self._later(5)
-                remaining = self.seconds - (time.monotonic() - self.since)
-                if remaining > 0:
-                    return self._later(remaining)
-                def release(form):
-                    if form.Visible or not form.webview.CoreWebView2.IsSuspended:
-                        return
-                    form.webview.Dispose()
-                    self.closed = True
-                    self.w.events.loaded.clear()
-                    self.w.events._pywebviewready.clear()
-                self.ui(release)
-                if self.closed:
-                    self.asleep = None
-            except Exception as exc:
-                self.log("tray sleep", repr(exc))
+            remaining = self.seconds - (time.monotonic() - since)
+            self._later(remaining if self.phase == "asleep" and remaining > 0 else 5)
+
+    def _ask(self):
+        # A slow page must not block Show or Quit.
+        query = self._ui(lambda form: form.webview.ExecuteScriptAsync(ASK))
+        if query.Wait(1500):
+            return json.loads(query.Result)
+        return None
+
+    def tick(self, now=None, expected=None):
+        with self.lock:
+            phase, since, keep = self.phase, self.since, self.keep
+            if self.stopped or since is None or self.closed or (expected is not None and expected != since):
+                return
+        waiting = False
+        if phase == "hidden":
+            if not self.w.events.loaded.is_set() or not self.w.events._pywebviewready.is_set():
+                return
+            state = self._ask()
+            if not isinstance(state, dict):
+                return
+            waiting, keep = state.get("waiting", True), state.get("keep", True)
+        busy = self.busy()
+        with self.lock:
+            if self.stopped or (self.phase, self.since) != (phase, since):
+                return
+            away = (time.monotonic() if now is None else now) - since
+            step = next_step(phase, away, waiting, keep or busy, "sleep" not in self._told,
+                             self.delay, self.seconds)
+            if step == "sleep" and self._try("sleep", self._sleep):
+                self.phase, self.keep = "asleep", keep
+            elif step == "close" and self._try("release", self._close):
+                self.phase, self.asleep = "closed", None
+            return step
 
     def _cancel(self):
-        self.serial += 1
         if self.timer:
             self.timer.cancel()
         self.timer = self.since = None
@@ -94,19 +144,12 @@ class TrayPage:
             if self.stopped:
                 return
             self._cancel()
-            def wake(form):
-                if self.closed:
-                    from webview.platforms import winforms
-                    browser = winforms.Chromium.EdgeChrome(form, self.w, winforms.cache_dir)
-                    form.browser, form.webview = browser, browser.webview
-                    self.closed = False
-                else:
-                    core = form.webview.CoreWebView2
-                    if core is not None:
-                        core.Resume()
-                    form.webview.Visible = True
-            self.ui(wake)
-            self.asleep = None
+            if self.closed:
+                if not self._try("reopen", self._open):
+                    raise RuntimeError("Could not reopen Lanes. Try opening it again.")
+            elif self.phase != "shown":
+                self._try("wake", self._wake)
+            self.phase, self.asleep = "shown", None
             self.w.show()
             self.w.restore()
 
@@ -114,7 +157,7 @@ class TrayPage:
         with self.lock:
             if self.stopped:
                 return
-            if self.since is not None or self.closed:
+            if self.phase != "shown":
                 self.show()
             if not self.w.events.loaded.wait(12):
                 raise RuntimeError("Lanes is still opening. Try again.")
@@ -124,3 +167,59 @@ class TrayPage:
         with self.lock:
             self.stopped = True
             self._cancel()
+
+    def _visible(self, on):
+        def visible(form):
+            form.webview.Visible = on
+            controller = _controller(form.webview)
+            if controller is None:
+                raise RuntimeError("WebView2 controller unavailable. Using control visibility.")
+            controller.IsVisible = on
+        self._ui(visible)
+
+    def _memory(self, core, low):
+        from Microsoft.Web.WebView2.Core import CoreWebView2MemoryUsageTargetLevel as Level
+        core.MemoryUsageTargetLevel = Level.Low if low else Level.Normal
+
+    def _sleep(self):
+        def sleep(form):
+            if form.Visible:
+                raise RuntimeError("The window is visible.")
+            core = form.webview.CoreWebView2
+            self._try("memory target", lambda: self._memory(core, True))
+            return core.TrySuspendAsync()
+        self.asleep = self._ui(sleep)
+        if not self.asleep.Wait(1500) or not self.asleep.Result:
+            raise RuntimeError("WebView2 did not suspend.")
+
+    def _wake(self):
+        def wake(form):
+            core = form.webview.CoreWebView2
+            if core is not None:
+                core.Resume()
+                self._try("memory target", lambda: self._memory(core, False))
+        try:
+            self._ui(wake)
+        finally:
+            self._visible(True)
+
+    def _close(self):
+        def release(form):
+            if form.Visible:
+                raise RuntimeError("The window is visible.")
+            if self.phase == "asleep" and not form.webview.CoreWebView2.IsSuspended:
+                self.phase = "hidden"
+                raise RuntimeError("The browser woke up. Rechecking before disposal.")
+            form.Controls.Remove(form.webview)
+            form.webview.Dispose()
+        self._ui(release)
+        events = self.w.events
+        for event in (events.loaded, events.before_load, events._pywebviewready):
+            event.clear()
+
+    def _open(self):
+        def create(form):
+            old = form.browser
+            browser = type(old)(form, self.w, old.user_data_folder)
+            form.browser, form.webview = browser, browser.webview
+        self._ui(create)

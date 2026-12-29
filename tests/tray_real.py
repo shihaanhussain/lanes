@@ -24,13 +24,13 @@ def run():
         page.send("window.edited = true")
         page.hide()
         time.sleep(.7)
-        assert page.asleep is None and not page.closed
+        assert page.phase == "asleep" and not page.closed
         page.show()
         page.send("window.edited = false")
         busy[0]=True
         page.hide()
         time.sleep(.7)
-        assert not page.closed and page.asleep is None
+        assert not page.closed and page.phase == "asleep"
         page.show()
         busy[0]=False
         assert page.send("window.lanesCanRest()")

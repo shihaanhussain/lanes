@@ -1271,7 +1271,7 @@ class Api(controls.Controls):
     def shots_take(self, mode, ours=True):
         """Take one. Lanes' own window steps aside first when it was asked from there."""
         if ours and not in_game():
-            self._window.hide()
+            self._page.hide()
             time.sleep(.3)
         try:
             r = shots.pick(str(mode))
@@ -2655,9 +2655,9 @@ def tray_refresh():
 def page_busy():
     server = phone._server
     return bool(COMMANDS.waits or AI.waits or recorder._S["state"] or
-                (server and (server.pending or server.receiving or server.clients)) or
+                (server and (server.pending or server.receiving or phone.moving())) or
                 convert._S["running"] or filer._JOB["running"] or speed._S["running"] or
-                dltools.STATE["busy"] or any(j.get("state") in ("waiting", "running") for j in fetch.JOBS) or
+                dltools.STATE["busy"] or fetch._busy_jobs() or
                 any(j.get("state") in ("running", "metadata", "sharing", "waiting")
                     for j in list((torrents._jobs or {}).values())))
 

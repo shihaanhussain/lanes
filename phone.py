@@ -170,6 +170,11 @@ def _table(con):
                 raise
 
 
+def moving():
+    """Include outbound transfers as well as incoming ones."""
+    return bool(_sql("SELECT 1 FROM phone_files WHERE state='moving' LIMIT 1"))
+
+
 def _sql(text, *args):
     with store._db() as con:
         _table(con)
