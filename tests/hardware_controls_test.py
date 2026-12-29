@@ -7,11 +7,12 @@ import hardware_controls as hc, store
 
 class HardwareControlsTest(unittest.TestCase):
     def test_partial_fan_target(self):
-        nv = Mock()
+        nv = self.fake_nv()
         nv.nvmlDeviceGetNumFans.side_effect = lambda d,p: setattr(p._obj,"value",2) or 0
         nv.nvmlDeviceGetFanSpeed.return_value = 3
         nv.nvmlDeviceSetDefaultFanSpeed_v2.return_value = 0
-        nv.nvmlDeviceSetFanSpeed_v2.side_effect = [0,3]
+        write = nv.nvmlDeviceSetFanSpeed_v2.side_effect
+        nv.nvmlDeviceSetFanSpeed_v2.side_effect = lambda d,i,v: write(d,i,v) if i.value == 0 else 3
         with patch.object(hc.gpu,"_init",return_value=(nv,1)):
             with self.assertRaises(RuntimeError):
                 hc.desktop_gpu_fan(60)
@@ -19,9 +20,11 @@ class HardwareControlsTest(unittest.TestCase):
             self.assertFalse(store.get("nv_fan_override"))
 
     def test_partial_fan_restore(self):
-        nv = Mock()
+        nv = self.fake_nv()
         nv.nvmlDeviceGetNumFans.side_effect = lambda d,p: setattr(p._obj,"value",2) or 0
         nv.nvmlDeviceGetFanSpeed.return_value = 3
+        nv.nvmlDeviceGetFanControlPolicy_v2.side_effect = lambda d,i,p: setattr(p._obj, "value", 1) or 0
+        nv.nvmlDeviceGetTargetFanSpeed.side_effect = lambda d,i,p: setattr(p._obj, "value", 60) or 0
         nv.nvmlDeviceSetDefaultFanSpeed_v2.side_effect = [3,0]
         store.put("nv_fan_override",dict(fans=2,target=60))
         with patch.object(hc.gpu,"_init",return_value=(nv,1)):
@@ -30,7 +33,152 @@ class HardwareControlsTest(unittest.TestCase):
             self.assertEqual(nv.nvmlDeviceSetDefaultFanSpeed_v2.call_count,2)
             self.assertTrue(store.get("nv_fan_override"))
 
+    def fake_nv(self):
+        nv = Mock()
+        nv.nvmlDeviceGetTemperature.side_effect = lambda d,i,p: setattr(p._obj, "value", 49) or 0
+        nv.nvmlDeviceGetTemperatureThreshold.side_effect = lambda d,i,p: setattr(p._obj, "value", 90) or 0
+        modes = [0, 0]
+        targets = [55, 45]
+        nv.nvmlDeviceGetNumFans.side_effect = lambda d,p: setattr(p._obj, "value", 2) or 0
+        nv.nvmlDeviceGetUUID.side_effect = lambda d,p,n: setattr(p, "value", b"GPU-A") or 0
+        nv.nvmlDeviceGetFanControlPolicy_v2.side_effect = lambda d,i,p: setattr(p._obj, "value", modes[i.value]) or 0
+        nv.nvmlDeviceGetTargetFanSpeed.side_effect = lambda d,i,p: setattr(p._obj, "value", targets[i.value]) or 0
+
+        def manual(d, i, value):
+            targets[i.value], modes[i.value] = value.value, 1
+            return 0
+
+        def auto(d, i):
+            modes[i.value] = 0
+            return 0
+
+        nv.nvmlDeviceSetFanSpeed_v2.side_effect = manual
+        nv.nvmlDeviceSetDefaultFanSpeed_v2.side_effect = auto
+        return nv
+
+    def test_policy_verification(self):
+        nv = self.fake_nv()
+        with patch.object(hc.gpu, "_init", return_value=(nv, 1)):
+            self.assertEqual(hc.desktop_gpu_fan()["targets"], [55, 45])
+            nv.nvmlDeviceGetTargetFanSpeed.side_effect = lambda d,i,p: setattr(p._obj, "value", 60) or 0
+            with self.assertRaisesRegex(RuntimeError, "did not confirm"):
+                hc.desktop_gpu_fan(70)
+            nv.nvmlDeviceSetDefaultFanSpeed_v2.assert_called_once()
+            self.assertFalse(store.get("nv_fan_override"))
+            nv.nvmlDeviceGetTargetFanSpeed.side_effect = lambda *a: 3
+            self.assertFalse(hc.desktop_gpu_fan()["supported"])
+            with self.assertRaises(RuntimeError):
+                hc.desktop_gpu_fan(80)
+            self.assertEqual(nv.nvmlDeviceSetFanSpeed_v2.call_count, 1)
+
+    def test_unconfirmed_auto_and_changed_card(self):
+        nv = self.fake_nv()
+        with patch.object(hc.gpu, "_init", return_value=(nv, 1)):
+            hc.desktop_gpu_fan(70)
+            nv.nvmlDeviceSetDefaultFanSpeed_v2.side_effect = lambda *a: 0
+            with self.assertRaisesRegex(RuntimeError, "automatic control"):
+                hc.desktop_gpu_fan(undo=True)
+            self.assertTrue(store.get("nv_fan_override"))
+            nv.nvmlDeviceGetUUID.side_effect = lambda d,p,n: setattr(p, "value", b"GPU-B") or 0
+            with self.assertRaisesRegex(RuntimeError, "changed"):
+                hc.desktop_gpu_fan(undo=True)
+            self.assertEqual(nv.nvmlDeviceSetDefaultFanSpeed_v2.call_count, 2)
+
+    def test_external_target_survives_undo(self):
+        nv = self.fake_nv()
+        with patch.object(hc.gpu, "_init", return_value=(nv, 1)):
+            hc.desktop_gpu_fan(70)
+            nv.nvmlDeviceGetTargetFanSpeed.side_effect = lambda d,i,p: setattr(p._obj, "value", [65, 70][i.value]) or 0
+            with self.assertRaisesRegex(RuntimeError, "left untouched"):
+                hc.desktop_gpu_fan(undo=True)
+            self.assertEqual([c.args[1].value for c in nv.nvmlDeviceSetDefaultFanSpeed_v2.call_args_list], [1])
+            self.assertFalse(store.get("nv_fan_override"))
+
+    def test_guard_retries_failed_restoration_and_stops(self):
+        nv = self.fake_nv()
+        with patch.object(hc.gpu, "_init", return_value=(nv, 1)):
+            hc.desktop_gpu_fan(65)
+            nv.nvmlDeviceGetTemperature.side_effect = lambda *a: 3
+            restore = nv.nvmlDeviceSetDefaultFanSpeed_v2.side_effect
+            attempts = []
+
+            def flaky(d, i):
+                attempts.append(i.value)
+                return 3 if len(attempts) == 1 else restore(d, i)
+
+            nv.nvmlDeviceSetDefaultFanSpeed_v2.side_effect = flaky
+            with patch.object(hc.threading, "Thread") as thread, patch.object(hc.time, "sleep", side_effect=[None, None]):
+                self.real_start()
+                thread.return_value.start.assert_called_once()
+                thread.call_args.kwargs["target"]()
+            self.assertEqual(attempts, [0, 1, 0])
+            self.assertIsNone(hc._fan_guard)
+            self.assertFalse(store.get("nv_fan_override"))
+
+    def test_guard_refuses_missing_threshold(self):
+        nv = self.fake_nv()
+        nv.nvmlDeviceGetTemperatureThreshold.side_effect = lambda *a: 3
+        with patch.object(hc.gpu, "_init", return_value=(nv, 1)):
+            self.assertFalse(hc.desktop_gpu_fan()["supported"])
+            with self.assertRaisesRegex(RuntimeError, "threshold"):
+                hc.desktop_gpu_fan(60)
+            self.start_guard.assert_not_called()
+            nv.nvmlDeviceSetFanSpeed_v2.assert_not_called()
+
+    def test_guard_overheat_and_sensor_failure(self):
+        for sensor in (lambda d,i,p: setattr(p._obj, "value", 85) or 0, lambda *a: 3):
+            nv = self.fake_nv()
+            with patch.object(hc.gpu, "_init", return_value=(nv, 1)):
+                self.assertFalse(hc._fan_guard_step())
+                self.assertEqual(hc.desktop_gpu_fan()["limit"], 85)
+                hc.desktop_gpu_fan(65)
+                self.assertTrue(hc._fan_guard_step())
+                nv.nvmlDeviceGetTemperature.side_effect = sensor
+                self.assertFalse(hc._fan_guard_step())
+                self.assertEqual(nv.nvmlDeviceSetDefaultFanSpeed_v2.call_count, 2)
+                self.assertFalse(store.get("nv_fan_override"))
+
+    def test_no_laptop_target(self):
+        with patch.object(hc.pc_platform, "chassis", return_value=("Portable", True)), patch.object(hc.gpu, "_init") as init:
+            self.assertFalse(hc.desktop_gpu_fan()["supported"])
+            with self.assertRaises(RuntimeError):
+                hc.desktop_gpu_fan(65)
+            init.assert_not_called()
+
+    def test_charge_transition_recovery(self):
+        state = [0x10820020]
+        writes = []
+
+        def ioctl(code, val):
+            if val == 255:
+                return state[0]
+            writes.append(val)
+            if val == 5:
+                state[0] = 0x10820200
+            if val == 3:
+                state[0] = 0x10820020
+            return 0
+
+        with patch.object(hc, "is_legion", return_value=True), patch.object(hc.time, "sleep"), patch.object(hc, "_energy_ioctl", side_effect=ioctl):
+            with self.assertRaisesRegex(RuntimeError, "restored"):
+                hc.set_charge_mode("rapid")
+            self.assertEqual(writes, [5, 7, 3])
+            self.assertEqual(hc.charge_state()["mode"], "conservation")
+
+    def test_fan_recovery_unconfirmed(self):
+        state = dict(supported=True, custom=True, levels=[5]*10)
+        with patch.object(hc, "fan_curve_state", return_value=state), patch.object(hc, "_fw", return_value="6,6,6,6,6,6,6,6,6,6"):
+            with self.assertRaisesRegex(RuntimeError, "recovery was not confirmed"):
+                hc.apply_legion_fan_curve([7]*10)
+
     def setUp(self):
+        self.real_start = hc._start_fan_guard
+        guard = patch.object(hc, "_start_fan_guard")
+        self.start_guard = guard.start()
+        self.addCleanup(guard.stop)
+        chassis = patch.object(hc.pc_platform, "chassis", return_value=("Desktop", False))
+        chassis.start()
+        self.addCleanup(chassis.stop)
         for k in ("charge_mode_undo", "gpu_switch_undo", "kbd_light_undo",
                   "legion_fan_undo", "legion_mode_undo", "nv_fan_override", "spectrum_undo",
                   "gpu_mux_pending", "gpu_mux_last"):
@@ -192,6 +340,8 @@ class HardwareControlsTest(unittest.TestCase):
             out = hc.apply_legion_fan_curve([2, 3, 4, 5, 6, 7, 8, 8, 9, 10])
             self.assertEqual(out["levels"], [2, 3, 4, 5, 6, 7, 8, 8, 9, 10])
             self.assertTrue(out["undo"])
+            hc.apply_legion_fan_curve(out["levels"])
+            hc.set_fan_mode(255)
             self.assertEqual(hc.apply_legion_fan_curve(undo=True)["levels"], [1, 2, 3, 4, 5, 6, 7, 7, 7, 7])
             fw["bad"] = True  # firmware clips the table: Lanes must put the old one back and say so
             with self.assertRaises(RuntimeError):
@@ -244,7 +394,7 @@ class HardwareControlsTest(unittest.TestCase):
         self.assertEqual(calls, [(None, False), (None, False), (6, False)])
 
     def test_desktop_gpu_fan_control(self):
-        nv = Mock()
+        nv = self.fake_nv()
 
         def num_fans(dev, p):
             p._obj.value = 0

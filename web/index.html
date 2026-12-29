@@ -681,13 +681,16 @@
       <span class="small muted" id="hw-fan-status" role="status"></span>
     </div>
     <div class="toolrow" id="hw-fan-levels" role="group" aria-label="Fan level at each CPU temperature step (Custom mode)"></div>
-    <div class="toolrow"><button class="btn sm" id="hw-fan-apply" disabled>Apply fan levels</button><button class="link" id="hw-fan-undo" hidden>Undo fan levels</button>
-      <span class="small muted">Levels 1 to 10 at each firmware temperature step. Custom mode only. Read back after writing.</span></div>
+    <div class="toolrow"><button class="btn sm" id="hw-fan-save" disabled>Save draft</button>
+      <button class="btn sm" id="hw-fan-load" disabled>Load draft</button>
+      <button class="btn sm" id="hw-fan-apply" disabled>Apply fan levels</button><button class="link" id="hw-fan-undo" hidden>Undo fan levels</button>
+      <span class="small muted">Levels 1 to 10 in Custom mode. Loading a draft only fills these fields. Apply writes and checks the levels.</span></div>
     <div class="toolrow">
-      <label class="small">Desktop GPU fan % <input class="field num" id="hw-gpufan-pct" type="number" min="30" max="100" value="60" style="width:76px"></label>
+      <label class="small">Desktop GPU fan target % <input class="field num" id="hw-gpufan-pct" type="number" min="30" max="100" value="60" style="width:76px"></label>
+      <label class="small"><input type="checkbox" id="hw-gpufan-ack" disabled> I understand fixed targets replace automatic cooling. I’ll monitor temperatures and restore auto when done.</label>
       <button class="btn sm" id="hw-gpufan-apply" disabled>Set desktop GPU fan</button>
       <button class="link" id="hw-gpufan-undo" hidden>Restore auto</button>
-      <span class="small muted" id="hw-gpufan-status"></span>
+      <span class="small muted" id="hw-gpufan-status" role="status"></span>
     </div>
   </details>
   <section id="charge-panel" class="power-card" hidden>

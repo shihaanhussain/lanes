@@ -30,6 +30,41 @@ const ControlsV2 = (() => {
   const setDis = (el, off) => { if (!el) return; el.dataset.v2Off = off ? "1" : ""; el.disabled = !!off || busyBtns.has(el); };
 
   // --- 1.41 Hardware controls -----------------------------------------------
+  let gpuOptions = new Map(), fanTable = null;
+  const draftKey = fn => "lanes.fanDraft.1." + JSON.stringify([fn.model, fn.temps]);
+  function validLevels(levels, fn) {
+    return Array.isArray(levels) && levels.length === 10 && levels.every((v, i) =>
+      Number.isInteger(v) && v >= fn.minimum[i] && v <= 10 && (!i || v >= levels[i - 1]));
+  }
+  function savedLevels(fn) {
+    try {
+      const levels = JSON.parse(localStorage.getItem(draftKey(fn)));
+      return validLevels(levels, fn) ? levels : null;
+    } catch { return null; }
+  }
+  const fanInputs = () => [...document.querySelectorAll("#hw-fan-levels input")];
+  function editedLevels() {
+    const levels = fanInputs().map(i => Number(i.value));
+    if (!fanTable?.custom || !validLevels(levels, fanTable)) {
+      throw new Error("Enter ten whole levels in ascending order, from each minimum to 10. Equal levels are fine.");
+    }
+    return levels;
+  }
+  function fanDraft(save) {
+    try {
+      if (!fanTable?.custom || !fanTable.model) return;
+      if (save) {
+        localStorage.setItem(draftKey(fanTable), JSON.stringify(editedLevels()));
+        setDis(byId("hw-fan-load"), false);
+        msg("hw-fan-status", "Draft saved locally. Cooling unchanged.");
+      } else {
+        const levels = savedLevels(fanTable);
+        if (!levels) throw new Error("No valid draft for this model and temperature table.");
+        fanInputs().forEach((input, i) => { input.value = levels[i]; });
+        msg("hw-fan-status", "Draft loaded. Review levels before applying.");
+      }
+    } catch (e) { msg("hw-fan-status", errText(e)); }
+  }
   async function loadHardware() {
     const mine = nextRev("hw");
     try {
@@ -58,16 +93,30 @@ const ControlsV2 = (() => {
       const mux = gs.gsync_pending ?? gs.gsync;
       const last = gs.mux_result && Date.now() / 1000 - gs.mux_result.t < 600 ? gs.mux_result : null;
       msg("hw-gpu-sw-status", !gs.supported ? (gs.reason || "Firmware GPU switching is not available.")
-        : `Graphics: ${gs.gsync ? "Discrete GPU only (MUX)" : "Hybrid, " + (gs.igpu_label || "—")}`
+        : `Graphics: ${gs.gsync ? "Discrete GPU only (MUX)" : gs.igpu_label || "Hybrid"}`
           + (gs.gsync_pending !== null && gs.gsync_pending !== undefined
             ? ` · Restart Windows to switch to ${gs.gsync_pending ? "Discrete GPU only" : "Hybrid"}.` : "")
           + (last ? (last.ok ? " · The switch was applied." : " · The firmware did not apply the last switch.") : ""));
       const gm = byId("hw-gpu-mode");
-      if (gm) { gm.disabled = !gs.supported; if (gs.supported) gm.value = mux ? "d" : "h" + (gs.igpu ?? 0); }
-      setDis(byId("hw-gpu-apply"), !gs.supported);
+      gpuOptions = new Map();
+      const hasMux = gs.gsync === 0 || gs.gsync === 1;
+      if (gs.supported && hasMux) gpuOptions.set("d", [null, 1]);
+      if (gs.supported && Number.isInteger(gs.igpu)) {
+        for (const value of [0, 1, 2]) gpuOptions.set("h" + value, [value, hasMux ? 0 : null]);
+      } else if (gs.supported && hasMux) gpuOptions.set("h0", [null, 0]);
+      if (gm) {
+        gm.disabled = !gpuOptions.size;
+        for (const opt of gm.options || []) opt.disabled = !gpuOptions.has(opt.value);
+        if (gs.supported) gm.value = mux ? "d" : "h" + (gs.igpu ?? 0);
+      }
+      setDis(byId("hw-gpu-apply"), !gpuOptions.size);
       const gu = byId("hw-gpu-undo"); if (gu) gu.hidden = !gs.undo;
 
       const fn = s.fan || {};
+      fanTable = fn;
+      const canDraft = fn.supported && fn.custom && fn.model && fn.temps?.length === 10;
+      setDis(byId("hw-fan-save"), !canDraft);
+      setDis(byId("hw-fan-load"), !canDraft || !savedLevels(fn));
       const fm = byId("hw-fan-mode");
       if (fm) { fm.disabled = !fn.supported; if (fn.supported) fm.value = String(fn.mode); }
       setDis(byId("hw-fan-mode-apply"), !fn.supported);
@@ -87,13 +136,21 @@ const ControlsV2 = (() => {
         }
       }
       setDis(byId("hw-fan-apply"), !(fn.supported && fn.custom));
-      const fu = byId("hw-fan-undo"); if (fu) fu.hidden = !fn.undo;
+      const fu = byId("hw-fan-undo"); if (fu) fu.hidden = !fn.custom || !fn.undo;
 
       const gf = s.gpu_fan || {};
       msg("hw-gpufan-status", gf.supported
-        ? `${gf.fans} desktop GPU fan(s) · current ${gf.speed ?? "—"}%`
+        ? (gf.auto ? "Automatic" : "Manual") + " · Targets (not RPM): " + (gf.targets || []).map(t => t + "%").join(" / ")
+          + " · GPU " + gf.temp + " °C · Restore auto at " + gf.limit + " °C or if temperature is lost."
         : (gf.reason || "Desktop GPU fan control unavailable."));
-      setDis(byId("hw-gpufan-apply"), !gf.supported);
+      const ack = byId("hw-gpufan-ack");
+      if (ack) {
+        ack.checked = false;
+        ack.disabled = !gf.supported;
+        ack.onchange = () => setDis(byId("hw-gpufan-apply"), !gf.supported || !ack.checked);
+      }
+      setDis(byId("hw-gpufan-pct"), !gf.supported);
+      setDis(byId("hw-gpufan-apply"), true);
       const gfUndo = byId("hw-gpufan-undo"); if (gfUndo) gfUndo.hidden = !gf.undo;
     } catch (e) {
       if (isCur("hw", mine)) msg("hw-charge-status", errText(e));
@@ -105,6 +162,7 @@ const ControlsV2 = (() => {
       await call("charge_mode", undo ? null : mode, undo);
       await loadHardware();
     } catch (e) {
+      await loadHardware();
       msg("hw-charge-status", errText(e));
     }
   }
@@ -123,8 +181,9 @@ const ControlsV2 = (() => {
     try {
       if (undo) { await call("gpu_switch", null, null, true); }
       else {
-        const v = byId("hw-gpu-mode")?.value || "h0";
-        const r = v === "d" ? await call("gpu_switch", null, 1, false) : await call("gpu_switch", parseInt(v.slice(1), 10), 0, false);
+        const args = gpuOptions.get(byId("hw-gpu-mode")?.value);
+        if (!args) throw new Error("Choose an available graphics mode.");
+        await call("gpu_switch", ...args, false);
       }
       await loadHardware();
     } catch (e) {
@@ -143,7 +202,7 @@ const ControlsV2 = (() => {
 
   async function setFanLevels(undo = false) {
     try {
-      const lv = undo ? null : [...document.querySelectorAll("#hw-fan-levels input")].map(i => parseInt(i.value, 10));
+      const lv = undo ? null : editedLevels();
       await call("apply_fan_curve", lv, undo);
       await loadHardware();
     } catch (e) {
@@ -153,10 +212,15 @@ const ControlsV2 = (() => {
 
   async function applyDesktopFan(undo = false) {
     try {
-      const pct = undo ? null : parseInt(byId("hw-gpufan-pct")?.value || "60", 10);
+      const ack = byId("hw-gpufan-ack");
+      if (!undo && (!ack?.checked || ack.disabled)) return;
+      if (ack) ack.checked = false;
+      setDis(byId("hw-gpufan-apply"), true);
+      const pct = undo ? null : Number(byId("hw-gpufan-pct")?.value);
       await call("desktop_gpu_fan", pct, undo);
       await loadHardware();
     } catch (e) {
+      await loadHardware();
       msg("hw-gpufan-status", errText(e));
     }
   }
@@ -597,6 +661,8 @@ const ControlsV2 = (() => {
     on("hw-gpu-undo", () => setGpuMode(true));
     on("hw-fan-mode-apply", () => setFanMode(false));
     on("hw-fan-mode-undo", () => setFanMode(true));
+    on("hw-fan-save", () => fanDraft(true));
+    on("hw-fan-load", () => fanDraft(false));
     on("hw-fan-apply", () => setFanLevels(false));
     on("hw-fan-undo", () => setFanLevels(true));
     on("hw-kbd-apply", () => setKeyboard(false));

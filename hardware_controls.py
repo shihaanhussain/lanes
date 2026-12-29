@@ -11,7 +11,7 @@ Every write requires capability confirmation, read-before-write check, independe
 """
 import ctypes, os, threading, time
 from ctypes import wintypes as W
-import gpu, machine, store, system_tools
+import gpu, machine, pc_platform, store, system_tools
 
 _LOCK = threading.RLock()
 
@@ -121,15 +121,32 @@ def set_charge_mode(target=None, undo=False):
             steps.append(CHARGE_CMDS["conservation_on"])
         elif target == "rapid":
             steps.append(CHARGE_CMDS["rapid_on"])
-        for cmd in steps:
-            _energy_ioctl(IOCTL_CHARGE_MODE, cmd)
-        for _ in range(10):  # the firmware can take a moment to report the change
-            after = charge_state()
-            if after["mode"] == target:
-                break
-            time.sleep(0.05)
-        if after["mode"] != target:
-            raise RuntimeError("Firmware did not confirm the requested charge mode.")
+        def confirm(expected):
+            for _ in range(10):
+                if charge_state()["mode"] == expected:
+                    return True
+                time.sleep(0.05)
+            return False
+
+        if len(steps) == 2:
+            _energy_ioctl(IOCTL_CHARGE_MODE, steps[0])
+            if not confirm("normal"):
+                raise RuntimeError("Could not confirm normal charging. The second command was skipped.")
+        try:
+            _energy_ioctl(IOCTL_CHARGE_MODE, steps[-1])
+            if not confirm(target):
+                raise RuntimeError("Firmware did not confirm the requested charge mode.")
+        except (OSError, RuntimeError) as error:
+            # Re-enable the old setting only if the intermediate state is still ours.
+            if len(steps) != 2 or charge_state()["mode"] != "normal":
+                raise
+            try:
+                _energy_ioctl(IOCTL_CHARGE_MODE, CHARGE_CMDS[before["mode"] + "_on"])
+            except OSError:
+                pass
+            if confirm(before["mode"]):
+                raise RuntimeError("Charge switch failed. Previous charge mode restored.") from error
+            raise RuntimeError("Charge switch failed. Check your battery settings, recovery was not confirmed.") from error
         if undo:
             store.delete("charge_mode_undo")
         else:
@@ -160,10 +177,10 @@ FW_SCRIPTS = {
 $out=@{igpu_sup=$false; igpu=$null; gsync_sup=$false; gsync=$null}
 $r=Invoke-CimMethod -InputObject $u[0] -MethodName IsSupportIGPUMode
 if((Test-LegionSuccess $r) -and $r.Data -gt 0){ $out.igpu_sup=$true
-  $g=Invoke-CimMethod -InputObject $u[0] -MethodName GetIGPUModeStatus; if(Test-LegionSuccess $g){$out.igpu=[int]$g.Data} }
+  $g=Invoke-CimMethod -InputObject $u[0] -MethodName GetIGPUModeStatus; if((Test-LegionSuccess $g) -and $null -ne $g.Data){$out.igpu=[int]$g.Data} }
 $r2=Invoke-CimMethod -InputObject $u[0] -MethodName IsSupportGSync
 if((Test-LegionSuccess $r2) -and $r2.Data -gt 0){ $out.gsync_sup=$true
-  $g2=Invoke-CimMethod -InputObject $u[0] -MethodName GetGSyncStatus; if(Test-LegionSuccess $g2){$out.gsync=[int]$g2.Data} }
+  $g2=Invoke-CimMethod -InputObject $u[0] -MethodName GetGSyncStatus; if((Test-LegionSuccess $g2) -and $null -ne $g2.Data){$out.gsync=[int]$g2.Data} }
 $out | ConvertTo-Json -Compress
 """,
     "gpu_set": _GZ + r"""
@@ -329,8 +346,10 @@ def gpu_switch_state():
         return _unsupported(str(e), **blank)
     except Exception:
         return _unsupported("Firmware GPU switching could not be read.", **blank)
-    igpu = raw.get("igpu") if raw.get("igpu_sup") and raw.get("igpu") in IGPU_MODES else None
-    gsync = raw.get("gsync") if raw.get("gsync_sup") and raw.get("gsync") in (0, 1) else None
+    if not isinstance(raw, dict):
+        return _unsupported("GPU switch status unavailable.", **blank)
+    igpu = raw.get("igpu") if type(raw.get("igpu")) is int and raw.get("igpu_sup") and raw.get("igpu") in IGPU_MODES else None
+    gsync = raw.get("gsync") if type(raw.get("gsync")) is int and raw.get("gsync_sup") and raw.get("gsync") in (0, 1) else None
     pend, pending = store.get("gpu_mux_pending"), None
     if pend and gsync is not None:
         if pend.get("boot") == _boot_id():
@@ -465,6 +484,8 @@ def fan_curve_state():
         return _unsupported("Not a supported Lenovo Legion.", mode=None, levels=None, temps=None)
     try:
         raw = _fw("fan_read")
+        if not isinstance(raw, dict):
+            raise ValueError("Missing fan response")
     except NeedsHelper as e:
         return _unsupported(str(e), mode=None, levels=None, temps=None)
     except Exception:
@@ -474,7 +495,7 @@ def fan_curve_state():
         temps = [int(v) for v in str(raw.get("temps", "")).split(",")] if raw.get("temps") else []
     except ValueError:
         levels, temps = [], []
-    if len(levels) != 10 or raw.get("mode") not in FAN_MODES:
+    if len(levels) != 10 or type(raw.get("mode")) is not int or raw.get("mode") not in FAN_MODES:
         return _unsupported("Firmware fan table has an unexpected shape.", mode=None, levels=None, temps=None)
     saved = store.get("legion_fan_undo") or {}
     mode_saved = store.get("legion_mode_undo") or {}
@@ -496,6 +517,8 @@ def set_fan_mode(target=None, undo=False):
             target = saved["before"]
         if type(target) is not int or target not in FAN_MODES:
             raise ValueError("Choose Quiet, Balanced, Performance or Custom.")
+        if target == state["mode"] and not undo:
+            return state
         if target != state["mode"]:
             if _fw("fan_mode_set", before=state["mode"], next=target) != target:
                 raise RuntimeError("Firmware did not confirm the thermal mode.")
@@ -519,15 +542,24 @@ def apply_legion_fan_curve(points=None, undo=False):
             if saved.get("after") != state["levels"]:
                 raise ValueError("Fan levels changed outside Lanes. Refresh first.")
             points = saved["before"]
-        _levels(points)
-        if points != state["levels"]:
+        wanted = _levels(points)
+        original = _levels(state["levels"])
+        if wanted == original and not undo:
+            return state
+        if wanted != original:
             got = _fw("fan_set", before=state["levels"], levels=points)
-            if got != ",".join(map(str, points)):
-                try:
-                    _fw("fan_set", before=[int(v) for v in str(got).split(",")], levels=state["levels"])
-                except Exception:
-                    pass
-                raise RuntimeError("Firmware did not confirm the fan levels; the previous levels were put back.")
+            if got != wanted:
+                restored = got == original
+                if not restored:
+                    try:
+                        observed = [int(v) for v in str(got).split(",")]
+                        _levels(observed)
+                        restored = _fw("fan_set", before=observed, levels=state["levels"]) == original
+                    except Exception:
+                        restored = False
+                if not restored:
+                    raise RuntimeError("Fan levels unconfirmed. Check cooling now, recovery was not confirmed.")
+                raise RuntimeError("Firmware did not confirm the fan levels. Previous levels confirmed.")
         if undo:
             store.delete("legion_fan_undo")
         else:
@@ -535,63 +567,199 @@ def apply_legion_fan_curve(points=None, undo=False):
         return fan_curve_state()
 
 
+def _fan_read(nv, dev, idx, api):
+    getter = getattr(nv, api, None)
+    out = ctypes.c_uint(0xFFFFFFFF)
+    try:
+        if getter and getter(dev, ctypes.c_uint(idx), ctypes.byref(out)) == 0:
+            return out.value
+    except OSError:
+        pass
+    return None
+
+
+# Firmware calls can wait on an elevated helper. Keep the thermal guard independent.
+_GPU_FAN_LOCK = threading.RLock()
+_fan_guard = None
+
+
+def _gpu_thermal(nv, dev):
+    # NVML_TEMPERATURE_GPU = 0, NVML_TEMPERATURE_THRESHOLD_SLOWDOWN = 1.
+    # Leave five degrees of margin before the manufacturer's slowdown threshold.
+    temp = _fan_read(nv, dev, 0, "nvmlDeviceGetTemperature")
+    slowdown = _fan_read(nv, dev, 1, "nvmlDeviceGetTemperatureThreshold")
+    if temp is None or slowdown is None or not 0 < temp < 150 or not 5 < slowdown < 150:
+        raise RuntimeError("GPU temperature or slowdown threshold unavailable.")
+    limit = slowdown - 5
+    if temp >= limit:
+        raise RuntimeError(f"GPU at {temp} °C. Automatic cooling required at {limit} °C.")
+    return temp, limit
+
+
+def _fan_guard_step():
+    with _GPU_FAN_LOCK:
+        saved = store.get("nv_fan_override")
+        if not saved:
+            return False
+        try:
+            nv, dev = gpu._init()
+            _gpu_thermal(nv, dev)
+            for idx in range(saved["fans"]):
+                if (_fan_read(nv, dev, idx, "nvmlDeviceGetFanControlPolicy_v2") != 1
+                        or _fan_read(nv, dev, idx, "nvmlDeviceGetTargetFanSpeed") != saved["target"]):
+                    raise RuntimeError("GPU fan control changed.")
+        except Exception:
+            desktop_gpu_fan(undo=True)
+            return False
+        return True
+
+
+def _start_fan_guard():
+    global _fan_guard
+    if _fan_guard is not None and _fan_guard.is_alive():
+        return
+
+    def watch():
+        global _fan_guard
+        restoring = False
+        while True:
+            time.sleep(1)
+            with _GPU_FAN_LOCK:
+                try:
+                    if restoring and store.get("nv_fan_override"):
+                        desktop_gpu_fan(undo=True)
+                    if not _fan_guard_step():
+                        _fan_guard = None
+                        return
+                except Exception:
+                    # Failed restoration retains the marker. Keep attempting auto even after cooling.
+                    restoring = True
+
+    _fan_guard = threading.Thread(target=watch, name="LanesGPUFanGuard", daemon=True)
+    _fan_guard.start()
+
+
 def desktop_gpu_fan(percent=None, undo=False):
-    """Capability-gated desktop NVIDIA GPU fan target (30-100%) via NVML, with automatic restore to firmware auto."""
-    with _LOCK:
+    """Manual targets require control policy and target readback on every channel."""
+    desktop = undo or pc_platform.chassis()[1] is False
+    with _GPU_FAN_LOCK:
+        saved = store.get("nv_fan_override") or {}
+
+        def unavailable(reason, recoverable=False):
+            if undo or percent is not None:
+                raise RuntimeError(reason)
+            return dict(supported=False, fans=0, speed=None, undo=recoverable, reason=reason)
+
+        if not desktop:
+            return unavailable("Manual GPU fans require a confirmed desktop chassis.", bool(saved))
         try:
             nv, dev = gpu._init()
         except OSError:
-            return dict(supported=False, fans=0, speed=None, undo=False, reason="No NVIDIA GPU detected.")
-        count = ctypes.c_uint(0)
-        if not hasattr(nv, "nvmlDeviceGetNumFans") or nv.nvmlDeviceGetNumFans(dev, ctypes.byref(count)) != 0 or count.value == 0:
-            return dict(supported=False, fans=0, speed=None, undo=False,
-                        reason="GPU exposes zero controllable fan channels (normal on laptops).")
-        cur = ctypes.c_uint(0)
-        cur_pct = cur.value if hasattr(nv, "nvmlDeviceGetFanSpeed") and nv.nvmlDeviceGetFanSpeed(dev, ctypes.byref(cur)) == 0 else None
-        saved = store.get("nv_fan_override")
-        if percent is None and not undo:
-            return dict(supported=True, fans=count.value, speed=cur_pct, undo=bool(saved))
+            return unavailable("No NVIDIA GPU detected.")
+        count = ctypes.c_uint()
+        if (not hasattr(nv, "nvmlDeviceGetNumFans") or nv.nvmlDeviceGetNumFans(dev, ctypes.byref(count)) != 0
+                or not 1 <= count.value <= 32):
+            return unavailable("GPU fan channels unavailable.")
+        channels = range(count.value)
+        uid = ctypes.create_string_buffer(96)
+        if hasattr(nv, "nvmlDeviceGetUUID") and nv.nvmlDeviceGetUUID(dev, uid, len(uid)) == 0:
+            identity = uid.value.decode("ascii", "strict")
+        else:
+            identity = None
+        if saved and (saved.get("fans") != count.value or ("gpu" in saved and saved["gpu"] != identity)):
+            return unavailable("GPU or fan count changed. Check the original GPU before restoring.")
+        restore_fn = getattr(nv, "nvmlDeviceSetDefaultFanSpeed_v2", None)
+        if not restore_fn:
+            return unavailable("NVML default fan restore API unavailable.")
+
+        def policy(i):
+            return _fan_read(nv, dev, i, "nvmlDeviceGetFanControlPolicy_v2")
+
+        def target(i):
+            return _fan_read(nv, dev, i, "nvmlDeviceGetTargetFanSpeed")
+
         if undo:
-            restore_fn = getattr(nv, "nvmlDeviceSetDefaultFanSpeed_v2", None)
-            if not restore_fn:
-                raise RuntimeError("NVML default fan restore API unavailable.")
-            failed = []
-            for idx in range(count.value):
+            if not saved:
+                raise ValueError("No Lanes fan override to restore.")
+            failed, external = [], []
+            for idx in channels:
+                current = policy(idx)
+                if current == 0:
+                    continue
+                actual = target(idx)
+                if current != 1 or actual is None or actual > 100:
+                    failed.append(str(idx + 1))
+                    continue
+                if actual not in (saved.get("target"), saved.get("previous"),
+                                  saved.get("clamped", {}).get(str(idx))):
+                    external.append(str(idx + 1))
+                    continue
                 try:
-                    if restore_fn(dev, ctypes.c_uint(idx)) == 0:
+                    if restore_fn(dev, ctypes.c_uint(idx)) == 0 and policy(idx) == 0:
                         continue
                 except OSError:
                     pass
                 failed.append(str(idx + 1))
             if failed:
-                raise RuntimeError("Could not restore automatic control for GPU fans " + ", ".join(failed))
+                raise RuntimeError("Could not confirm automatic control for GPU fans " + ", ".join(failed))
             store.delete("nv_fan_override")
+            if external:
+                raise RuntimeError("Changed targets left untouched. Check GPU fan(s) " + ", ".join(external))
             return dict(supported=True, fans=count.value, speed=None, undo=False, auto=True)
+        try:
+            temp, limit = _gpu_thermal(nv, dev)
+        except RuntimeError as error:
+            return unavailable(str(error), bool(saved))
+        setter = getattr(nv, "nvmlDeviceSetFanSpeed_v2", None)
+        if not setter or not identity:
+            return unavailable("GPU identification or fan target control unavailable.", bool(saved))
+        policies = [policy(i) for i in channels]
+        targets = [target(i) for i in channels]
+        if any(p not in (0, 1) for p in policies) or any(t is None or t > 100 for t in targets):
+            return unavailable("Driver cannot verify fan policies and targets.", bool(saved))
+        if any(policies) and (not saved or any(p != 1 or t != saved["target"] for p, t in zip(policies, targets))):
+            return unavailable("Fan targets differ from Lanes. Check your other fan controls.", bool(saved))
+        if percent is None:
+            return dict(supported=True, fans=count.value, speed=targets[0], targets=targets,
+                        auto=not any(policies), undo=bool(saved), temp=temp, limit=limit)
         if type(percent) is not int or not 30 <= percent <= 100:
             raise ValueError("Choose a desktop GPU fan speed between 30% and 100%.")
-        setter = getattr(nv, "nvmlDeviceSetFanSpeed_v2", None)
-        if not setter:
-            raise RuntimeError("NVML fan speed setter unavailable on this driver.")
-        if not getattr(nv, "nvmlDeviceSetDefaultFanSpeed_v2", None):
-            raise RuntimeError("NVML default fan restore API unavailable.")
-        store.put("nv_fan_override", dict(fans=count.value, target=percent))
+        _start_fan_guard()
+        marker = dict(fans=count.value, target=percent, gpu=identity)
+        if any(policies):
+            marker["previous"] = saved["target"]  # recover interruption between channels
+        store.put("nv_fan_override", marker)
         try:
-            for idx in range(count.value):
+            for idx in channels:
                 if setter(dev, ctypes.c_uint(idx), ctypes.c_uint(percent)) != 0:
                     raise RuntimeError(f"Driver declined fan target for GPU fan {idx + 1}.")
+                # Capture an immediate driver clamp as part of this transaction only.
+                # Undo still rechecks ownership, including this exact channel and result.
+                actual = target(idx)
+                if actual is not None and actual <= 100 and actual != percent:
+                    marker["clamped"] = {str(idx): actual}
+                    store.put("nv_fan_override", marker)
+                if policy(idx) != 1 or actual != percent:
+                    raise RuntimeError(f"Driver did not confirm the target for GPU fan {idx + 1}.")
         except Exception:
             desktop_gpu_fan(undo=True)
             raise
+        if "previous" in marker:
+            marker.pop("previous")
+            store.put("nv_fan_override", marker)
         return dict(supported=True, fans=count.value, speed=percent, undo=True, auto=False)
 
 
 def summary():
     """Combined read-only capability summary for 1.41 hardware controls."""
+    fan = fan_curve_state()
+    if fan["supported"]:
+        fan["model"] = machine.identify().get("model")
     return dict(
         charge=charge_state(),
         gpu_switch=gpu_switch_state(),
         keyboard_light=keyboard_lighting(),
         switches=hardware_switches(),
         gpu_fan=desktop_gpu_fan(),
-        fan=fan_curve_state(),
+        fan=fan,
     )
