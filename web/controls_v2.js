@@ -185,21 +185,27 @@ const ControlsV2 = (() => {
           const sel = document.createElement("select");
           sel.className = "field";
           sel.setAttribute("aria-label", b.label);
-          for (const [cid, name] of [[b.cid, b.label + " (default)"], [0x0052, "Middle Click"], [0x0053, "Back"], [0x0056, "Forward"], [0x00D7, "DPI Switch"], [0x00FD, "DPI Cycle"]]) {
+          for (const target of r.buttons.filter(t => !t.protected)) {
             const opt = document.createElement("option");
-            opt.value = String(cid); opt.textContent = name;
-            if (cid === b.remap) opt.selected = true;
+            opt.value = String(target.cid);
+            opt.textContent = target.label + (b.cid === target.cid ? " (default)" : "");
+            opt.selected = target.cid === b.remap;
             sel.append(opt);
           }
           const btn = document.createElement("button");
           btn.className = "btn sm"; btn.textContent = "Apply";
-          btn.onclick = once(btn, async () => {
+          const change = async undo => {
             try {
-              await call("mouse_buttons", b.cid, parseInt(sel.value, 10), false);
+              await call("mouse_buttons", b.cid, undo ? null : Number(sel.value), undo,
+                {device:r.device, remap:b.remap});
               await loadMouseButtons();
             } catch (e) { msg("remap-status", errText(e)); }
-          });
+          };
+          const sync = () => setDis(btn, Number(sel.value) === b.remap || !r.buttons.some(t=>t.cid===b.remap && !t.protected));
+          sel.onchange = sync; sync();
+          btn.onclick = once(btn, () => change(false));
           row.append(sel, btn);
+          if (b.undo) row.append(studioButton("Undo", () => change(true), "Undo " + b.label));
         }
         box.append(row);
       }
@@ -231,6 +237,71 @@ const ControlsV2 = (() => {
     } finally { writingSlot = false; }
   }
 
+  const draft = [];
+  let savedMacros = {}, runningMacro = false, lights = {};
+  function studioButton(label,fn,aria=label){
+    const b = document.createElement("button");
+    b.className="btn sm"; b.textContent=label; b.setAttribute("aria-label",aria);
+    b.onclick=once(b,fn); return b;
+  }
+  function describeStep(step){
+    if(step.kind==="delay") return step.ms+" ms";
+    return Array.from(byId("macro-action").options).find(o=>o.value===step.action)?.textContent || step.action;
+  }
+  function drawSteps(){
+    window.lanesMacroDraft = draft.length > 0;
+    const box=byId("macro-steps");
+    box.replaceChildren();
+    if(!draft.length) box.textContent="Add up to 16 actions and delays. Macros run only when you choose Run.";
+    draft.forEach((step,i)=>{
+      const row=document.createElement("div"), text=document.createElement("span");
+      row.className="toolrow"; text.textContent=(i+1)+". "+describeStep(step);
+      const move=delta=>{
+        [draft[i+delta],draft[i]]=[draft[i],draft[i+delta]];drawSteps();
+      };
+      row.append(text);
+      if(i>0) row.append(studioButton("Up",()=>move(-1),"Move step "+(i+1)+" up"));
+      if(i+1<draft.length) row.append(studioButton("Down",()=>move(1),"Move step "+(i+1)+" down"));
+      row.append(studioButton("Remove",()=>{draft.splice(i,1);drawSteps();},"Remove step "+(i+1)));
+      box.append(row);
+    });
+    setDis(byId("macro-add"),draft.length>=16);
+    setDis(byId("macro-wait"),draft.length>=16);
+    setDis(byId("macro-save"),!draft.some(s=>s.kind==="action"));
+  }
+  function pushStep(wait){
+    const ms=Number(byId("macro-delay").value);
+    if(wait && (!Number.isInteger(ms)||ms<10||ms>5000)) return msg("macro-status","Use a delay of 10 to 5000 ms.");
+    if(draft.length<16) draft.push(wait?{kind:"delay",ms}:{kind:"action",action:byId("macro-action").value});
+    drawSteps();
+  }
+  async function editMacro(name="",steps=[],imported=false){
+    if(draft.length && !await modal({title:"Replace the current draft?",body:"Unsaved steps will be lost.",ok:"Replace draft"})) return;
+    byId("macro-name").value=name; draft.splice(0,draft.length,...steps); drawSteps();
+    msg("macro-status",imported?"Preview only. Review the steps and choose Save macro to keep them.":"");
+    byId("macro-name").focus();
+  }
+  async function importMacro(event){
+    const file=event.target.files[0]; event.target.value="";
+    if(!file) return;
+    try {
+      if(file.size>16384) throw Error("Choose a file up to 16 KiB.");
+      const m=await call("preview_lanes_macro",await file.text());
+      await editMacro(m.name,m.steps,true);
+    } catch(e){ msg("macro-status",errText(e)); }
+  }
+  async function exportMacro(name,steps){
+    try {
+      const target=await window.showSaveFilePicker({suggestedName:"Lanes-macro.json"});
+      const raw=JSON.stringify({format:"lanes-macro-v1",name,steps},null,2);
+      await call("preview_lanes_macro",raw);
+      const out=await target.createWritable();
+      try { await out.write(raw); await out.close(); }
+      catch(e){await out.abort().catch(()=>{});throw e;}
+      msg("macro-status","Saved a portable macro file.");
+    } catch(e){if(e.name!=="AbortError")msg("macro-status",errText(e));}
+  }
+
   async function refreshMacros() {
     const mine = nextRev("macros");
     try {
@@ -239,6 +310,7 @@ const ControlsV2 = (() => {
       const box = byId("macro-list");
       if (!box) return;
       box.replaceChildren();
+      savedMacros=data;
       const keys = Object.keys(data);
       if (!keys.length) {
         box.textContent = "No saved macros yet.";
@@ -252,26 +324,58 @@ const ControlsV2 = (() => {
         const runBtn = document.createElement("button");
         runBtn.className = "btn sm"; runBtn.textContent = "Run";
         runBtn.onclick = once(runBtn, async () => {
+          if(runningMacro) return;
           try {
+            runningMacro=true; byId("macro-stop").hidden=false;
+            msg("macro-status","Running "+name+"...");
             const ran = await call("run_lanes_macro", name);
             msg("macro-status", `Ran "${name}": ${ran.join(", ") || "done"}.`);
           } catch (e) { msg("macro-status", errText(e)); }
+          finally {runningMacro=false;byId("macro-stop").hidden=true;}
         });
         const delBtn = document.createElement("button");
         delBtn.className = "link"; delBtn.textContent = "Delete";
         delBtn.onclick = once(delBtn, async () => {
           try {
+            if(!await modal({title:"Delete this macro?",body:name,ok:"Delete",danger:true})) return;
             await call("lanes_macros", name, null, true);
             msg("macro-status", `Deleted macro "${name}".`);
             await refreshMacros();
           } catch (e) { msg("macro-status", errText(e)); }
         });
-        row.append(lbl, runBtn, delBtn);
+        row.append(lbl, runBtn, studioButton("Edit",()=>editMacro(name,data[name])),
+          studioButton("Export",()=>exportMacro(name,data[name])),delBtn);
         box.append(row);
       }
     } catch (e) {
       if (isCur("macros", mine)) msg("macro-list", errText(e));
     }
+  }
+
+  function syncRGB(){
+    const mode=byId("rgb-mode-name").value;
+    const saved=lights[mode], select=byId("rgb-mode-dev");
+    select.value=saved?.key||"";
+    if(saved) byId("rgb-mode-color").value=saved.color;
+    setDis(byId("rgb-mode-save"),!select.value);
+    setDis(byId("rgb-mode-clear"),!saved);
+    msg("rgb-mode-status",saved?(select.value?"Current colour "+saved.color:"Saved device is unavailable. Connect it and refresh."):"Choose a device to set its colour for "+mode+".");
+  }
+  async function discoverLights(){
+    try{
+      const modes=byId("rgb-mode-name"), selected=modes.value;
+      const [devices,profiles]=await Promise.all([call("device_lights"),call("rgb_mode_profiles")]);
+      lights=profiles;
+      const names=(S?.modes||[]).map(m=>m.name).filter(n=>n!=="Baseline");
+      if(names.length){
+        modes.replaceChildren(...names.map(n=>new Option(n,n)));
+        if(names.includes(selected)) modes.value=selected;
+      }
+      const select=byId("rgb-mode-dev");
+      select.replaceChildren(new Option("Choose a lighting device",""),...devices.map(d=>new Option(d.name,d.id)));
+      syncRGB();
+      if(!devices.length)msg("rgb-mode-status","No Windows Dynamic Lighting devices found. Check device access in Windows.");
+    }catch(e){ msg("rgb-mode-status",errText(e)); }
   }
 
   async function saveModeRGB(clear = false) {
@@ -280,6 +384,9 @@ const ControlsV2 = (() => {
       const dev = (byId("rgb-mode-dev")?.value || "").trim();
       const color = clear ? null : (byId("rgb-mode-color")?.value || "#3e63dd");
       const r = await call("rgb_mode_profiles", mode, clear ? null : dev, color);
+      lights=r;
+      if(byId("rgb-mode-name").value!==mode)return;
+      syncRGB();
       msg("rgb-mode-status", clear ? `Cleared RGB profile for ${mode}.` : `Saved ${color} for ${mode} (${Object.keys(r).length} mode(s) configured).`);
     } catch (e) {
       msg("rgb-mode-status", errText(e));
@@ -289,10 +396,13 @@ const ControlsV2 = (() => {
   async function saveMacro() {
     try {
       const name = (byId("macro-name")?.value || "").trim();
-      const act = byId("macro-action")?.value || "show";
-      const delay = parseInt(byId("macro-delay")?.value || "100", 10);
-      await call("lanes_macros", name, [{ kind: "action", action: act }, { kind: "delay", ms: delay }], false);
-      msg("macro-status", `Saved macro "${name}". Paused automatically during protected games.`);
+      const steps=draft.slice();
+      if(Object.hasOwn(savedMacros,name) && !await modal({title:"Update saved macro?",body:name,ok:"Update"})) return;
+      await call("lanes_macros", name, steps, false);
+      if(name===byId("macro-name").value.trim() && JSON.stringify(steps)===JSON.stringify(draft)){
+        draft.length=0;byId("macro-name").value="";drawSteps();
+      }
+      msg("macro-status", "Saved "+name+".");
       await refreshMacros();
     } catch (e) {
       msg("macro-status", errText(e));
@@ -608,6 +718,22 @@ const ControlsV2 = (() => {
     on("onboard-restore", () => writeOnboardSlot(true));
     on("remap-read", loadMouseButtons);
     on("macro-save", saveMacro);
+    on("macro-add",()=>pushStep(false));
+    on("macro-wait",()=>pushStep(true));
+    on("macro-new",()=>editMacro());
+    on("macro-import",()=>byId("macro-file").click());
+    on("macro-stop",async()=>{
+      try {await call("cancel_lanes_macro");}catch(e){msg("macro-status",errText(e));}
+    });
+    if(byId("macro-file")){
+      byId("macro-file").onchange=importMacro;
+      drawSteps();
+    }
+    on("rgb-refresh",discoverLights);
+    if(byId("rgb-mode-dev")){
+      byId("rgb-mode-name").onchange=syncRGB;
+      byId("rgb-mode-dev").onchange=()=>setDis(byId("rgb-mode-save"),!byId("rgb-mode-dev").value);
+    }
     on("rgb-mode-save", () => saveModeRGB(false));
     on("rgb-mode-clear", () => saveModeRGB(true));
 

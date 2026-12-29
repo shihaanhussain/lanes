@@ -160,6 +160,11 @@ class MouseProgTest(unittest.TestCase):
             for cid in (0x0050, 0x0051):
                 with self.assertRaises(ValueError):
                     mp.remap_button(cid, 0x0053)
+            # Add an actual DPI button to the advertised controls before trying it.
+            with self.assertRaises(ValueError):
+                mp.remap_button(0x0053, 0x00D7)
+            m.buttons.append((0x00D7, 0x0041, 0x10))
+            m.remaps[0x00D7] = 0
             # Remap Back (0x0053) -> DPI Switch (0x00D7)
             out = mp.remap_button(0x0053, 0x00D7)
             self.assertEqual(out["remap"], 0x00D7)
@@ -182,6 +187,70 @@ class MouseProgTest(unittest.TestCase):
         # Rejects invalid steps
         with self.assertRaises(ValueError):
             mp.macros("Bad", [{"kind": "delay", "ms": 99999}])
+
+    def test_mapping_change_device_guard_and_readback_recovery(self):
+        m = FakeHIDMouse()
+        with patch.object(mp.hid,"_mouse",return_value=m):
+            old = mp.list_remappable_buttons()
+            expected = {"device": old["device"], "remap": 83}
+            m.dev = 2
+            with self.assertRaises(ValueError):
+                mp.remap_button(83,86,expected=expected)
+            m.dev = 1
+            with self.assertRaises(ValueError):
+                mp.remap_button(100,83)
+            with self.assertRaises(ValueError):
+                mp.remap_button(83,80)
+            m.buttons[2] = (83,60,0)
+            with self.assertRaises(ValueError):
+                mp.remap_button(83,86)
+            self.assertEqual(m.remaps[83],0)
+            m.buttons[2] = (83,60,16)
+            original = m.request
+            def lose_reply(dev,idx,op,data=b""):
+                result = original(dev,idx,op,data)
+                return None if op==3 else result
+            with patch.object(m,"request",side_effect=lose_reply), self.assertRaises(RuntimeError):
+                mp.remap_button(83,86,expected=expected)
+            def refused(dev,idx,op,data=b""):
+                return None if op==3 else original(dev,idx,op,data)
+            with patch.object(m,"request",side_effect=refused), self.assertRaises(RuntimeError):
+                mp.remap_button(83,83)
+            self.assertTrue(mp.list_remappable_buttons()["buttons"][2]["undo"])
+            m.dev = 2
+            self.assertFalse(mp.list_remappable_buttons()["undo"])
+            with self.assertRaises(ValueError):
+                mp.remap_button(83,undo=True)
+            m.dev = 1
+            with self.assertRaises(ValueError):
+                mp.remap_button(83,86,expected=expected)
+            self.assertEqual(mp.remap_button(83,undo=True)["remap"],83)
+
+    def test_inert_import_and_stop(self):
+        import json
+        steps = [dict(kind="action",action="show"),dict(kind="delay",ms=50),dict(kind="action",action="media")]
+        data = dict(format="lanes-macro-v1",name="Test",steps=steps)
+        before = mp.macros()
+        self.assertEqual(mp.preview_macro(json.dumps(data))["steps"],steps)
+        for bad in ["", " "*16385, '{"name":"a","name":"b"}', "[]" , "["*1200+"]"*1200]:
+            with self.assertRaises(ValueError):
+                mp.preview_macro(bad)
+        for change in [{"steps":steps*6},{"steps":[dict(kind="action",action="copied")]},
+                       {"steps":[dict(kind="action",action="mode:Gaming")]},{"steps":[dict(kind="action",action="show",path="x")]},
+                       {"steps":[dict(kind="delay",ms=True)]},{"name":"a\nb"},{"cmd":"run"}]:
+            with self.assertRaises(ValueError):
+                mp.preview_macro(json.dumps(data|change))
+        self.assertEqual(mp.macros(),before)
+        mp.macros("Test",steps)
+        actions = []
+        def stop(_):
+            with self.assertRaises(RuntimeError):
+                mp.run_macro("Test",actions.append,protected_active=False)
+            self.assertTrue(mp.cancel_macro())
+        with self.assertRaisesRegex(RuntimeError,"stopped"):
+            mp.run_macro("Test",actions.append,protected_active=False,sleep_fn=stop)
+        self.assertEqual(actions,["show"])
+        self.assertFalse(mp.cancel_macro())
 
     def test_per_mode_rgb(self):
         mp.rgb_profiles("Code", "dev1", "#33aaff")
