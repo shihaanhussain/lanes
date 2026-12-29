@@ -3,6 +3,7 @@
 const catalog = [];
 const modules = {
   text: ["kit_text.js","kit_tables.js"],
+  region: ["kit_text.js","kit_region.js"],
   everyday: ["kit_daily.js"],
   documents: ["kit_docs.js"],
   files: ["kit_files.js","kit_photo.js"]
@@ -27,10 +28,13 @@ onmessage = async ({data}) => {
   try {
     // The metadata pass loads once when opened. Each subsequent job imports
     // only the selected family. The host terminates this worker after one run.
-    for (const [key,files] of Object.entries(modules)) {
+    const loaded = new Set();
+    for (const [key,sources] of Object.entries(modules)) {
       if (data.list || data.group===key) {
         group=key;
+        const files=sources.filter(file=>!loaded.has(file));
         importScripts(...files);
+        files.forEach(file=>loaded.add(file));
       }
     }
     if (data.list) return postMessage({list:catalog.map(({run,...meta},id)=>({...meta,id}))});
