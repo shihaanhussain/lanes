@@ -68,8 +68,8 @@ class Controls:
     def audio_devices(self):
         return sound_modes.status()
 
-    def audio_save(self,mode,out,mic,vol,gain=None,calls=False,ceiling=None):
-        sound_modes.save(mode,out,mic,vol,gain,calls,ceiling)
+    def audio_save(self,mode,out,mic,vol,gain=None,calls=False,ceiling=None,mic_mute=sound_modes.MUTE_UNSPECIFIED):
+        sound_modes.save(mode,out,mic,vol,gain,calls,ceiling,mic_mute)
 
     def audio_retry(self):
         if lanes.ON_MODE[0]:

@@ -10,6 +10,7 @@ if not getattr(sys,"frozen",False):
         sys.path.append(str(vendor))
 
 _LOCK = threading.RLock()
+MUTE_UNSPECIFIED = object()  # Legacy callers omit this field. Explicit None clears it.
 
 @contextmanager
 def audio():
@@ -84,10 +85,12 @@ def peak():
         return round(value*100,1)
 
 
-def save(mode, output, mic, volume, gain=None, calls=False, ceiling=None):
+def save(mode, output, mic, volume, gain=None, calls=False, ceiling=None, mic_mute=MUTE_UNSPECIFIED):
     import lanes
-    if mode not in lanes.profiles():
+    if type(mode) is not str or len(mode) > 4096 or mode not in lanes.profiles():
         raise ValueError("Unknown mode")
+    if any(key is not None and (type(key) is not str or len(key) > 4096) for key in (output, mic)):
+        raise ValueError("The selected audio device disconnected.")
     for level in (volume,gain,ceiling):
         if level is not None and (type(level) is not int or not 0 <= level <= 100):
             raise ValueError("Choose a level between 0 and 100.")
@@ -95,14 +98,23 @@ def save(mode, output, mic, volume, gain=None, calls=False, ceiling=None):
         raise ValueError("Choose a playback device or microphone for calls.")
     if gain is not None and not mic:
         raise ValueError("Choose a specific microphone before saving its gain.")
+    if mic_mute is not MUTE_UNSPECIFIED and mic_mute is not None and (type(mic_mute) is not bool or not mic):
+        raise ValueError("Choose a specific microphone and a mute setting.")
     with _LOCK, audio() as A:
         available = {(d["kind"],d["id"]) for d in devices(A)}
         for kind, key in enumerate((output, mic)):
             if key and (kind,key) not in available:
                 raise ValueError("The selected audio device disconnected.")
         profiles = store.get("sound_profiles",{})
+        if mic_mute is MUTE_UNSPECIFIED:
+            previous = profiles.get(mode, {})
+            prior = previous.get("mic_mute")
+            mic_mute = prior if mic and previous.get("input") == mic and type(prior) is bool else None
         if output or mic or volume is not None or ceiling is not None:
-            profiles[mode] = dict(output=output,input=mic,volume=volume,gain=gain,calls=calls,ceiling=ceiling)
+            profile = dict(output=output,input=mic,volume=volume,gain=gain,calls=calls,ceiling=ceiling)
+            if mic_mute is not None:
+                profile["mic_mute"] = mic_mute
+            profiles[mode] = profile
         else:
             profiles.pop(mode,None)
         store.put("sound_profiles",profiles)
@@ -148,6 +160,13 @@ def restore(A, slot="sound_restore"):
         try:
             # A manual adjustment made during a mode takes precedence.
             if read(A,key) == target:
+                # Keep the mode microphone muted when Windows still needs it as
+                # the fallback for an unavailable previous recording device.
+                if (key.startswith("mute:") and before is False and target is True
+                        and any(role.startswith("1:") and device == key[5:]
+                                for role, _, device in pending)):
+                    pending.insert(0,[key,before,target])
+                    continue
                 write(A,key,before)
         except Exception:
             pending.insert(0,[key,before,target])
@@ -212,12 +231,19 @@ def apply(A,cfg,slot):
             targets.extend((f"{kind}:{r}",device) for r in ((0,1,2) if cfg.get("calls") else (0,1)))
     if cfg["volume"] is not None:
         targets.append(("volume:"+(cfg["output"] or default(A,0,1)),cfg["volume"]))
-    for field,kind in (("mute",0),("mic_mute",1)):
-        if type(cfg.get(field)) is bool:
-            device=cfg.get("input" if kind else "output") or default(A,kind,1)
-            targets.append(("mute:"+device,cfg[field]))
     if cfg.get("gain") is not None:
         targets.insert(0,("volume:"+(cfg.get("input") or default(A,1,1)),cfg["gain"]))
+    for field,kind in (("mute",0),("mic_mute",1)):
+        if type(cfg.get(field)) is bool:
+            if slot == "sound_restore" and field == "mic_mute" and not cfg["input"]:
+                raise ValueError("Choose a specific microphone and a mute setting.")
+            device=cfg.get("input" if kind else "output") or default(A,kind,1)
+            target = ("mute:"+device,cfg[field])
+            if slot == "sound_restore" and field == "mic_mute" and cfg[field]:
+                # Mute before making the microphone the default for any role.
+                targets.insert(0,target)
+            else:
+                targets.append(target)
     # Read every role before changing any. Windows may link console and multimedia.
     original = [(key,read(A,key),value) for key,value in targets]
     log = []

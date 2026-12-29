@@ -86,6 +86,14 @@ After updating an older helper, finish a new round to get detailed readings.
 - **GPU & Monitoring**: Intel PresentMon FPS & 1% lows, floating performance overlay, NVIDIA per-game DRS tuning (frame limit, Low Latency, Power Mode, Texture Quality), AMD ADL2 & Intel IGCL interfaces, display driver update verification, plus HWiNFO64 / LibreHardwareMonitor / ACPI sensors.
 - **System-Wide Audio & Native Tray Controls**: Per-mode audio routing & app mixer, managed Equalizer APO playback & capture DSP (10-band EQ, channel mix, spatial crossfeed, mic rumble/voice cut), plus native Windows Power Mode, Light/Dark theme, Display Refresh Rate (`Hz`), Do Not Disturb, and Taskbar controls.
 
+In **PC → Device controls → Audio**, choose a **Lanes mode** and a specific microphone. Under
+**Microphone mute**, select **Keep current**, **Mute**, or **Unmute**, then select **Save audio**.
+The choice applies the next time that mode starts. Existing profiles default to **Keep current**.
+When the mode ends, Lanes restores the previous Windows mute state if it still matches the mode’s
+setting. If the microphone disconnects before Lanes can restore it, reconnect it and choose
+**Retry restore** after leaving the mode. Hardware mute switches and app microphone permissions
+are controlled separately.
+
 ## Speed and space
 
 - **Performance check**: Finds what holds your frame rate back, such as memory below its rated speed, a screen at the wrong refresh rate or Resizable BAR being off, says what each fix is worth, and puts back anything it changes. Removes apps that came with the PC, for you or for everyone on it.

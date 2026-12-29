@@ -740,11 +740,20 @@
     <label class="lbl">Microphone<select class="field" id="in-device"></select></label>
     <label class="lbl">Volume (%)<input id="out-vol" type="number" min="0" max="100" step="1" class="field" placeholder="Keep"></label>
   </div>
+  <fieldset id="profile-mic-mute" aria-describedby="profile-mic-help" disabled>
+    <legend>Microphone mute</legend>
+    <div class="toolrow">
+      <label><input type="radio" name="profile-mic-mute" value="keep" checked> Keep current</label>
+      <label><input type="radio" name="profile-mic-mute" value="mute"> Mute</label>
+      <label><input type="radio" name="profile-mic-mute" value="unmute"> Unmute</label>
+    </div>
+    <div class="small muted" id="profile-mic-help">Choose a specific microphone to set its mute state when this mode starts.</div>
+  </fieldset>
   <div class="toolrow">
     <label class="lbl">Microphone gain (%)<input id="profile-gain" class="field" type="number" min="0" max="100" step="1" placeholder="Keep"></label>
     <label class="lbl">Other apps at most (%)<input id="profile-ceiling" class="field" type="number" min="0" max="100" step="1" placeholder="Keep"></label>
     <label><input type="checkbox" id="profile-calls"> Use selected devices for calls</label>
-    <button class="btn sm" id="audio-save">Save audio</button>
+    <button class="btn sm" id="audio-save" hidden>Save audio</button>
   </div>
   <div class="small muted" id="audio-note" aria-live="polite"></div>
   <div class="toolrow">
