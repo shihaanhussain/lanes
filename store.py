@@ -239,7 +239,7 @@ def checkpoint():
         con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
-KEEP_ON_RESTORE = ("file_power_plan","file_power_part","file_power_last","rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo",
+KEEP_ON_RESTORE = ("drive_health_alerts","file_power_plan","file_power_part","file_power_last","rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo",
                    "slot_restore","desktop_mouse_restore","res_on","mon_before","mon_ramp_before","mon_look_on","mode_look_prev","mon_layer",
                    "tidy","tidy_seen","tidy_log","cli","phone","ai_on","ai_apps","proxies","proxy_use","proxy_undo",
                    "input_previous","onboard_previous","tone_restore","nv_fan_override","store_removed",

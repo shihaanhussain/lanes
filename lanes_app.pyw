@@ -443,6 +443,10 @@ class Api(controls.Controls):
         self._plug=power_policy.PlugSwitch()
         self._activation_lock=threading.RLock()
         self._keep_picker_lock = threading.Lock()
+        self._drive_lock = threading.Lock()
+        self._drive_at, self._drive_level, self._drive_reading = 0.0, None, False
+        self._drive_alerts = None
+        self._drive_alert_at = float("-inf")
         self._update, self._update_msg = None, None
 
     # -- engine ---------------------------------------------------------------
@@ -646,27 +650,58 @@ class Api(controls.Controls):
         base = "Drawn curve" if s["kind"] == "drawn" else mousecurve.MODES.get(s.get("mode"), ("Off",))[0]
         return f"{base} ×{s['sens']:.2f}".rstrip("0").rstrip(".")
 
-    _DRV_NOW = [0.0, None, False]  # when read, {"level", "n", "bad"}, a read is running
-
-    def _drives_level(self):
+    def _drives_level(self, alert_only=False):
         """Windows' health of every drive with the last detailed readings, read in the background every 30 min."""
-        t, val, running = self._DRV_NOW
-        if not running and time.monotonic() - t > 1800:
-            self._DRV_NOW[2] = True
+        with self._drive_lock:
+            val = self._drive_level
+            if alert_only and self._drive_alerts is None:
+                return val
+            last_read = self._drive_alert_at if alert_only else self._drive_at
+            if self._drive_reading or time.monotonic() - last_read < disks.ALERT_INTERVAL:
+                return val
+            self._drive_reading = True
+            alerts = self._drive_alerts
 
-            def read():
-                try:
-                    last = store.get("disk_last") or {}
-                    lv = [disks.judge(d, last.get(d["id"]))[0] for d in disks.drives()]
-                    order = {"good": 0, "watch": 1, "bad": 2}
-                    self._DRV_NOW[1] = {"level": max(lv, key=order.get) if lv else None, "n": len(lv),
-                                        "bad": sum(1 for x in lv if x != "good")}
-                except Exception:
-                    pass
-                finally:
-                    self._DRV_NOW[0], self._DRV_NOW[2] = time.monotonic(), False
+        def read():
+            # A Home reading can still refresh the chip during a mode. Keep alerts due
+            # until an eligible reading, without polling the chip on every UI refresh.
+            if alert_only:
+                with self._drive_lock:
+                    if alerts is not self._drive_alerts or QUITTING[0] or lanes.ACTIVE or not TRAY:
+                        self._drive_reading = False
+                        return
+            defer_alert = False
+            try:
+                ds = disks.drives()
+                with self._drive_lock:
+                    if alerts is not None and alerts is self._drive_alerts:
+                        defer_alert = bool(QUITTING[0] or lanes.ACTIVE or not TRAY)
+                        if not defer_alert:
+                            defer_alert = not alerts.observe(ds, notify)
+                last = store.get("disk_last") or {}
+                lv = [disks.judge(d, last.get(d["id"]))[0] for d in ds]
+                order = {"good": 0, "watch": 1, "bad": 2}
+                self._drive_level = {"level": max(lv, key=order.get) if lv else None, "n": len(lv),
+                                     "bad": sum(1 for x in lv if x != "good")}
+            except Exception:
+                pass
+            finally:
+                with self._drive_lock:
+                    self._drive_at = time.monotonic()
+                    if alerts is self._drive_alerts:
+                        self._drive_alert_at = float("-inf") if defer_alert else self._drive_at
+                    self._drive_reading = False
+
+        try:
             threading.Thread(target=read, daemon=True).start()
+        except RuntimeError:
+            with self._drive_lock:
+                self._drive_reading = False
         return val
+
+    def _drive_alert_tick(self):
+        if self._drive_alerts is not None and TRAY and not lanes.ACTIVE and not QUITTING[0]:
+            self._drives_level(alert_only=True)
 
     _faceit_seen = -99.0, False
 
@@ -760,6 +795,29 @@ class Api(controls.Controls):
         return battery.report(bool(fresh))
 
     # -- drive health (read-only) ---------------------------------------------------------
+    def _set_drive_alerts(self, enabled):
+        self._drive_alerts = disks.HealthAlerts() if enabled else None
+        if enabled:
+            self._drive_alert_at = float("-inf")
+
+    def _load_drive_alerts(self):
+        with self._drive_lock:
+            enabled = store.get("drive_health_alerts") is True
+            if enabled != (self._drive_alerts is not None):
+                self._set_drive_alerts(enabled)
+
+    def disk_alerts(self, enabled=...):
+        """Read or change the local opt-in without touching drive history or Windows settings."""
+        if enabled is not ... and type(enabled) is not bool:
+            raise ValueError("Choose whether drive health alerts are on.")
+        with self._drive_lock:
+            current = self._drive_alerts is not None
+            if enabled is not ... and enabled != current:
+                store.put("drive_health_alerts", enabled)
+                self._set_drive_alerts(enabled)
+                current = enabled
+            return current
+
     def disk_health(self, fresh=False):
         """Each drive's health. The detailed readings need admin: read here when Lanes runs as admin, else asked of
         the admin task, at most every 6 hours unless the user asks again. The last reading is kept."""
@@ -2653,6 +2711,7 @@ class Api(controls.Controls):
             store.restore(r[0])
         except Exception:
             return "That file isn't a Lanes backup. Nothing changed."
+        self._load_drive_alerts()
         return "Restored: modes, mouse curves, vibrance, settings and history are back."
 
     def log_error(self, text):
@@ -2819,6 +2878,7 @@ def heat_thread():
                     sound_modes.sync_sessions()
                 except Exception:
                     pass  # A disconnected endpoint must not stop thermal checks.
+                API._drive_alert_tick()
             if not lanes.ACTIVE and time.monotonic() >= alert_at:
                 problems=local_tools.device_alerts()
                 alert_at=time.monotonic()+(900 if problems else 60)
@@ -2844,6 +2904,8 @@ def notify(msg):
     """Tray pop-up, never while a mode is on: Focus and Gaming mean nothing interrupts, Lanes included."""
     if TRAY and not lanes.ACTIVE:
         TRAY[0].notify(msg, "Lanes")
+        return True
+    return False
 
 
 def tray_refresh():
@@ -3358,6 +3420,7 @@ def main():
     except Exception as e:
         log_crash("refresh rate", repr(e))
     API.start_stop()  # Lanes starts with the window
+    API._load_drive_alerts()
     if "--selftest" not in sys.argv and store.get("file_power_plan"):
         import file_power
         file_power.schedule()
