@@ -3811,7 +3811,7 @@ wirePC();
   $("#look-open").onclick = () => Look.open(true);
   showTab("overview");
   $("#startstop").onclick = e => busy(e.currentTarget, () => call("start_stop"));
-  $("#quit").onclick = e => busy(e.currentTarget, async () => { if (await modal({ title: "Quit Lanes?", body: "Everything a mode changed goes back first. Hotkeys stop working until you open Lanes again.", ok: "Quit" })) await call("quit"); });
+  $("#header-quit").onclick = $("#quit").onclick = e => busy(e.currentTarget, async () => { if (await modal({ title: "Quit Lanes?", body: "Everything a mode changed goes back first. Hotkeys stop working until you open Lanes again.", ok: "Quit" })) await call("quit"); });
   $("#upd-pill").onclick = () => goTab("settings", "#s-upd");
   $("#activate").onclick = e => busy(e.currentTarget, async () => {
     S.armed = await call("toggle", picked);  // Lanes decides on its real state; show the answer at once
