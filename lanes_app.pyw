@@ -1955,8 +1955,7 @@ class Api(controls.Controls):
         """The quick controls on Home. A control this PC doesn't have comes back as None."""
         out = {"volume": None, "mute": None, "dnd": None, "vib": None}
         try:
-            s = sound_modes.status()
-            out.update(volume=s.get("volume"), mute=s.get("mute"))
+            out["volume"], out["mute"] = sound_modes.output_levels()
         except Exception:
             pass
         try:

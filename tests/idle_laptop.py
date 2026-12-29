@@ -1,6 +1,6 @@
 """Run the real window, tray, main loop and idle workers in a disposable profile.
 No hotkey registration, automatic hardware changes, recovery or user integrations.
-Usage: python -B tests/idle_laptop.py [source] [--quick]
+Usage: python -B tests/idle_laptop.py [source] [--quick] [--repeat-home]
 """
 import os, sys, runpy, tempfile, threading, time, traceback, json, socket
 from pathlib import Path
@@ -27,7 +27,9 @@ def measure(name, seconds):
     a=read()
     time.sleep(seconds)
     b=read()
-    print(name,dict(core_pct=round(100*(b[1]-a[1])/(b[0]-a[0]),3),private_MB=b[2],rss_MB=b[3]),flush=True)
+    cpu = 100 * (b[1] - a[1]) / (b[0] - a[0])
+    print(name,dict(core_pct=round(cpu,3),private_MB=b[2],rss_MB=b[3]),flush=True)
+    return cpu
 
 def until(f, timeout=25):
     end=time.monotonic()+timeout
@@ -43,7 +45,18 @@ def drive():
         time.sleep(15)
         print("Home",page.send("[document.hidden,tab,!!S,Look.mood(),window.lanesCanRest()]"),"engine",api.running(),flush=True)
         assert api.running() and page.send("!!S && !document.hidden && tab==='overview'")
-        measure("Home",8 if quick else 45)
+        if "--repeat-home" in sys.argv:
+            # Always use full intervals even when the tray timeout is shortened.
+            samples = []
+            for i in range(3):
+                assert page.send("!!S && !document.hidden && tab==='overview'")
+                samples.append(measure("Home "+str(i+1),45))
+                assert page.send("!!S && !document.hidden && tab==='overview'")
+            print("Home maximum % of one core", round(max(samples), 3), "spread in points", round(max(samples)-min(samples), 3), flush=True)
+            if max(samples) >= 5:
+                errors.append("Home reached or exceeded 5% of one core")
+        else:
+            measure("Home",8 if quick else 45)
         g["hide_window"]()
         time.sleep(6)
         print("Tray",page.phase,flush=True)

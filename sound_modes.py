@@ -34,6 +34,17 @@ def default(A, kind, role):
     return A.GetDeviceEnumerator().GetDefaultAudioEndpoint(kind, role).GetId()
 
 
+def output_levels():
+    """Read only the default multimedia output. Resolve it again on each poll."""
+    with audio() as A:
+        import comtypes
+        from pycaw.pycaw import IAudioEndpointVolume
+        endpoint = A.GetDeviceEnumerator().GetDefaultAudioEndpoint(0, 1)
+        interface = endpoint.Activate(IAudioEndpointVolume._iid_, comtypes.CLSCTX_ALL, None)
+        volume = interface.QueryInterface(IAudioEndpointVolume)
+        return round(volume.GetMasterVolumeLevelScalar() * 100), bool(volume.GetMute())
+
+
 def status():
     from _ctypes import COMError
     with audio() as A:

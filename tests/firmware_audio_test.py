@@ -6,6 +6,29 @@ from unittest.mock import patch,Mock
 sys.path.insert(0,sys.argv[1])
 import thermal_panel as f,endpoint_tools as e,sound_modes as s,store,lanes
 
+class HomeAudioTests(unittest.TestCase):
+    def test_reads_current_output_only_and_recovers_from_disconnect(self):
+        def device(level, muted):
+            endpoint = Mock()
+            volume = endpoint.Activate.return_value.QueryInterface.return_value
+            volume.GetMasterVolumeLevelScalar.return_value = level
+            volume.GetMute.return_value = muted
+            return endpoint
+
+        api = Mock()
+        current = api.GetDeviceEnumerator.return_value.GetDefaultAudioEndpoint
+        current.side_effect = [device(.58, False), OSError("unplugged"), device(.2, True)]
+        with patch.object(s, "audio", return_value=nullcontext(api)):
+            self.assertEqual(s.output_levels(), (58, False))
+            with self.assertRaises(OSError):
+                s.output_levels()
+            self.assertEqual(s.output_levels(), (20, True))
+        self.assertEqual([c.args for c in current.call_args_list], [(0, 1)] * 3)
+        api.GetAllDevices.assert_not_called()
+        api.GetMicrophone.assert_not_called()
+        api.CreateDevice.assert_not_called()
+
+
 class DeviceTests(unittest.TestCase):
     def setUp(self):
         for key in ("sound_restore","sound_profiles","app_levels","effect_history"):
