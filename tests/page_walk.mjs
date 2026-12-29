@@ -900,6 +900,9 @@ async function peripheralTest(){
   await visit("index.html");
   await js(`
     walk.macros={};
+    walk.fileRequests=0;
+    $("#macro-file").addEventListener("click",e=>{e.preventDefault();walk.fileRequests++});
+    $("#macro-import").click();
     walk.faults.lanes_macros=async(name,steps)=>{if(name)walk.macros[name]=steps;return walk.macros};
     walk.faults.device_lights=async()=>[{id:"lamp",name:"Keyboard"}];
     walk.faults.mouse_buttons=async(...args)=>{
@@ -916,6 +919,7 @@ async function peripheralTest(){
   await wait(100);
   await js('$("#macro-action").value="quick";$("#macro-add").click();$("#macro-save").click()');
   await wait(100);
+  await check("Open macro file should request one picker",'walk.fileRequests===1');
   await check("Macro order", 'walk.macros.Plan?.map(s=>s.action||s.ms).join(",")==="show,100,quick"');
   await check("No automatic execution", '!walk.calls.includes("run_lanes_macro")');
   await check("Macro editor reset", '!window.lanesMacroDraft');
