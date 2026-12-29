@@ -670,6 +670,8 @@ ol.vram-steps li .muted { margin-top: 2px; }
 .toolrow .field { max-width:100%; padding:0 8px; }
 .toolrow .lbl:last-of-type:has(#out-vol) { flex:0 1 94px; }
 .toolrow #net-host { flex:1 1 220px; }
+#path-watch-options { border:1px solid var(--line); border-radius:6px; margin:0; min-width:0; }
+#path-watch-options .toolrow { margin:0; }
 #tools-card h3 { margin:16px 0 0; padding-top:14px; font-size:14px; border-top:1px solid var(--line); }
 #net-samples summary { cursor:pointer; color:var(--muted); }
 #net-samples .toolrow { align-items:center; overflow-wrap:anywhere; }

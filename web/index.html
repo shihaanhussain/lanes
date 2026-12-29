@@ -879,9 +879,16 @@
     <button class="link" data-native="ms-settings:network-status">Network settings</button>
   </div>
   <div class="toolrow"><select class="field" aria-label="Saved game servers" id="server-list"></select><button class="btn sm" id="server-save">Save server</button><button class="btn sm" disabled id="server-remove">Forget</button><button class="btn sm" id="adapter-check">Adapter details</button></div>
-  <div class="toolrow"><button class="btn sm" id="path-test">Compare Ethernet and Wi-Fi</button>
-    <button class="btn sm" id="path-watch">Watch for 90 seconds</button><button class="link" id="path-stop" hidden>Stop</button></div>
-  <p class="small muted">These tests contact www.microsoft.com over IPv4. Compare tests each adapter separately. Only compare on a trusted network without a VPN. Watch follows Windows routing and checks every few seconds. Neither test changes your connection.</p>
+  <div class="toolrow"><button class="btn sm" id="path-test">Compare Ethernet and Wi-Fi</button></div>
+  <fieldset class="small" id="path-watch-options" hidden aria-describedby="path-help">
+    <legend>What to watch</legend>
+    <div class="toolrow">
+      <label><input type="radio" name="path-watch-mode" checked> Internet test site</label>
+      <label><input type="radio" name="path-watch-mode" id="path-watch-local"> Local IPv4 gateway</label>
+    </div>
+  </fieldset>
+  <div class="toolrow"><button class="btn sm" id="path-watch" hidden>Watch for 90 seconds</button><button class="link" id="path-stop" hidden>Stop</button></div>
+  <p class="small muted" id="path-help">Compare tests each adapter at www.microsoft.com over IPv4. Only compare on a trusted network without a VPN. The internet watch checks the same site using Windows routing. The local watch reads Windows’ gateway state without sending test traffic. Gateway reachability does not confirm internet access.</p>
   <div class="small" id="path-results" role="status"></div>
   <div class="small muted" id="path-summary" role="status"></div>
   <div class="small" id="path-history"></div>

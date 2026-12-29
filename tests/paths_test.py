@@ -39,6 +39,43 @@ class Paths(unittest.TestCase):
             self.assertFalse(p.observe()["online"])
             self.assertIsNone(p.sample(pair()[0],None)["ms"])
 
+    def test_gateway_status(self):
+        script=p._GATEWAY.replace("Find-NetRoute","Find-FixtureRoute").replace("Get-NetNeighbor","Get-FixtureNeighbor")
+        self.assertNotIn("-Net",script)
+        fixture=r"""
+function Find-FixtureRoute {
+ param($RemoteIPAddress)
+ if ($RemoteIPAddress -ne '192.0.2.1') {throw 'Unexpected route lookup'}
+ [pscustomobject]@{IPAddress='10.0.0.2'}
+ [pscustomobject]@{DestinationPrefix=$env:FIXTURE_PREFIX; NextHop='10.0.0.1'; InterfaceIndex=14; InterfaceAlias='Fixture Ethernet'}
+}
+function Get-FixtureNeighbor {
+ param($AddressFamily,$InterfaceIndex,$IPAddress,$ErrorAction)
+ if ($AddressFamily -ne 'IPv4' -or $InterfaceIndex -ne 14 -or $IPAddress -ne '10.0.0.1') {throw 'Wrong neighbor lookup'}
+ if ($env:FIXTURE_STATE) {[pscustomobject]@{State=$env:FIXTURE_STATE}}
+}
+"""
+        for state,expected in [("Reachable","reachable"),("Unreachable","unreachable"),("Stale","unknown"),("","unknown")]:
+            with self.subTest(state=state):
+                env={**os.environ,"FIXTURE_PREFIX":"0.0.0.0/0","FIXTURE_STATE":state}
+                self.assertEqual(p.system_tools.ps(fixture+script,timeout=8,env=env),
+                                 dict(state=expected,name="Fixture Ethernet"))
+        env={**os.environ,"FIXTURE_PREFIX":"0.0.0.0/1","FIXTURE_STATE":"Reachable"}
+        self.assertEqual(p.system_tools.ps(fixture+script,timeout=8,env=env),dict(state="unknown",name=""))
+
+    def test_gateway_bridge_and_lock(self):
+        from controls import Controls
+        reading=dict(state="reachable",name="Fixture Ethernet")
+        with patch.object(p.system_tools,"ps",side_effect=[RuntimeError,reading]) as ps:
+            with p._GATEWAY_LOCK:
+                with self.assertRaises(ValueError):
+                    Controls().observe_gateway()
+                ps.assert_not_called()
+            with self.assertRaises(RuntimeError):
+                Controls().observe_gateway()
+            self.assertEqual(Controls().observe_gateway(),reading)
+            ps.assert_called_with(p._GATEWAY,timeout=8)
+
     def test_fallback_and_restore(self):
         # Replace every networking command with a fixture before executing the transaction.
         script=f.APPLY
