@@ -54,13 +54,21 @@ def check_url(url):
     u = str(url or "").strip()
     if "://" not in u and re.match(r"^[\w-]+(\.[\w-]+)+/", u):
         u = "https://" + u
+    bad = "Paste a full web link, like https://…"
+    if len(u) > 2000 or re.search(r"[\s\\\x00-\x1f\x7f]|%(?![0-9a-fA-F]{2})", u):
+        raise ValueError(bad)
     try:
-        host = (urlsplit(u).hostname or "").lower()
-    except ValueError:
-        host = ""
-    if not re.match(r"(?i)^https?://", u) or "." not in host or len(u) > 2000 or re.search(r"\s", u):
-        raise ValueError("Paste a full web link, like https://…")
-    if host.endswith((".local", ".lan", ".internal")) or re.fullmatch(r"[\d.]+", host) or ":" in host:
+        parts = urlsplit(u)
+        host = (parts.hostname or "").encode("idna").decode("ascii").lower().removesuffix(".")
+        port = parts.port
+    except (UnicodeError, ValueError):
+        raise ValueError(bad) from None
+    if (parts.scheme not in ("http", "https") or parts.username is not None or port == 0
+            or parts.netloc.endswith(":") or "." not in host or len(host) > 253
+            or not all(re.fullmatch(r"[a-z0-9_-]{1,63}", label) for label in host.split("."))):
+        raise ValueError(bad)
+    if (host.endswith((".local", ".lan", ".internal", ".localhost", ".home.arpa"))
+            or re.fullmatch(r"(?:0x[a-f0-9]+|\d+)(?:\.(?:0x[a-f0-9]+|\d+))*", host)):
         raise ValueError("Lanes only downloads from public websites.")
     return u
 
@@ -257,6 +265,35 @@ def _download(job, pace):
     _say(done=True, title=(i.get("title") or "")[:200], file=files[-1] if files else None)
 
 
+def _public_address(address):
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_global and not ip.is_multicast and not ip.is_reserved
+
+
+def _only_public():
+    """Install only in the disposable direct worker. Check all DNS results, then the actual endpoint."""
+    resolve = socket.getaddrinfo
+    denied = "Lanes only downloads from public websites."
+
+    def checked(*args, **kwargs):
+        rows = resolve(*args, **kwargs)
+        if not rows or not all(_public_address(row[4][0]) for row in rows):
+            raise OSError(denied)
+        return rows
+
+    def check(event, args):
+        if event == "socket.connect" and isinstance(args[1], tuple) and not _public_address(args[1][0]):
+            raise OSError(denied)
+
+    socket.getaddrinfo = checked
+    sys.addaudithook(check)
+
+
 def _only_relay(proxy):
     """In this worker only, refuse direct Python lookups and connections, even on retries."""
     port = urlsplit(proxy).port
@@ -282,6 +319,8 @@ def worker_main():
     sys.stdout.reconfigure(encoding="utf-8")
     if proxy := os.environ.get("LANES_PROXY"):
         _only_relay(proxy)
+    else:
+        _only_public()
     job = json.loads(sys.stdin.readline())
     pace = filedl.Pace(job.get("limit") or 0)
 
@@ -379,10 +418,10 @@ def proxied():
 def outside(host):
     """Is this name out on the internet, and not a device at home behind a public-looking name?"""
     try:
-        ips = [ipaddress.ip_address(r[4][0]) for r in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
+        ips = [r[4][0] for r in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
     except (OSError, ValueError):
         return False
-    return bool(ips) and all(ip.is_global and not ip.is_multicast for ip in ips)
+    return bool(ips) and all(_public_address(ip) for ip in ips)
 
 
 @checking()
@@ -810,10 +849,10 @@ def _one(job):
         name = os.path.basename(src)
         if end.get("name"):
             name = filedl.clean(end["name"])
-            try:  # Windows' own mark for a file from the internet, so it is checked before it is opened
-                Path(src + ":Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n", encoding="ascii")
-            except OSError:  # the drive's format can't keep it
-                pass
+        try:  # Windows' own mark for a file from the internet, so it is checked before it is opened
+            Path(src + ":Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n", encoding="ascii")
+        except OSError:  # the drive's format can't keep it
+            pass
         with _NAME:  # two downloads finishing together mustn't pick the same name
             dest = _free_name(os.path.join(job["folder"], name))
             os.rename(src, dest)

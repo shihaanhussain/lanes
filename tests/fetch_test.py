@@ -253,6 +253,14 @@ for j in list(fetch.JOBS):
 fetch._start = real
 check("the bundled yt-dlp has a version", fetch.version())
 check("yt-dlp starts in its own process", fetch._ask({"do": "trial", "lib": ""}, 60).get("version"))
+fetch.road[0] = lambda: {"NO_PROXY": "*"}
+blocked = fetch._ask({"do": "page", "url": L}, 15)
+check("a real direct worker refuses the loopback fixture", "public websites" in blocked.get("error", ""), blocked)
+# Enable the fixture server only in this scratch worker, leaving the shipped code untouched.
+launch = WORK / "local_worker.py"
+launch.write_text(f"import sys; sys.path.insert(0, {sys.argv[1]!r}); import fetch; "
+                  "fetch._public_address = lambda ip: ip == '127.0.0.1'; fetch.worker_main()", encoding="utf8")
+fetch.__file__ = str(launch)
 fetch.tools = lambda: bare  # the same on every PC
 got = fetch.probe(L)
 check("a link to a sound file can be saved as it is or as sound", got.get("file") and got["media"] and got["size"] == os.path.getsize(WORK / "www" / "tone.wav"), got)
@@ -272,6 +280,7 @@ check("in a list of links, a plain file is saved as it is", job(L + "?a")["state
 fetch.add(L, "sound")
 wait(idle, 40)
 check("yt-dlp saves it", job(L)["state"] == "done" and os.path.getsize(job(L)["file"]) == os.path.getsize(WORK / "www" / "tone.wav"), job(L))
+check("the media file carries the internet mark too", "ZoneId=3" in Path(job(L)["file"] + ":Zone.Identifier").read_text())
 check("a missing page is told in plain words", "error" in fetch.probe(L + "x"))
 srv.shutdown()
 print(f"\n{sum(results)}/{len(results)} passed")
