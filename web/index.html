@@ -472,12 +472,12 @@
       <div id="kit-box" class="card">
         <h3 class="visually-hidden" hidden>Toolbox</h3>
         <p class="small muted" id="kit-description">Local processing. Choose a tool to get started.</p>
+        <button class="btn" id="kit-cancel" hidden>Cancel</button>
+        <span class="small muted" id="kit-status" role="status"></span>
         <div id="kit-controls" hidden>
-          <div class="toolrow">
-            <input id="kit-search" type="search" class="field" placeholder="Search tools" aria-label="Search local tools">
-            <select id="kit-category" class="field" aria-label="Tool category"></select>
-            <select id="kit-tool" class="field" aria-label="Choose a tool"></select>
-          </div>
+          <input id="kit-search" type="search" class="field" placeholder="Search all tools" aria-label="Search all tools">
+          <details id="kit-editor" hidden>
+            <summary id="kit-name"></summary>
           <p class="small muted" id="kit-hint"></p>
           <input id="kit-file" type="file" aria-label="Source file up to 64 MiB" hidden>
           <textarea class="field" rows="4" id="kit-input" aria-label="Tool input" placeholder="Enter text or options" autocomplete="off" spellcheck="false"></textarea>
@@ -488,9 +488,22 @@
             <button class="btn" id="kit-save" hidden>Save a copy…</button>
           </div>
           <textarea class="field" rows="6" id="kit-output" aria-label="Result" readonly spellcheck="false" hidden></textarea>
+          </details>
+          <p id="kit-empty" class="muted">Choose a tool to open it here.</p>
+          <div id="kit-browser">
+            <aside><h3>Browse groups</h3><div id="kit-groups"></div></aside>
+            <section id="kit-pins">
+              <h3>Favourites</h3>
+              <div id="kit-stars"></div>
+            </section>
+            <section id="kit-results">
+              <button id="kit-back" class="btn ghost">‹ All groups</button>
+              <h3 id="kit-heading" tabindex="-1" aria-live="polite"></h3>
+              <div id="kit-list"></div>
+            </section>
+          </div>
         </div>
-        <button class="btn" id="kit-cancel" hidden>Cancel</button>
-        <span class="small muted" id="kit-status" role="status"></span>
+
       </div>
     </div></div>
     <div class="view" id="v-shots"><div class="stack">
@@ -874,6 +887,11 @@
           <button type="button" data-workspace-choice="dock"><i aria-hidden="true"></i><b>Dock</b><small>Pinned tools along the bottom</small></button>
           <button type="button" data-workspace-choice="compact"><i aria-hidden="true"></i><b>Compact</b><small>Top navigation and smaller rows</small></button>
           <label style="grid-column:1/-1"><input type="checkbox" id="classic-home"> Use classic Home</label>
+        </fieldset>
+        <fieldset id="toolbox-choices"><legend>Toolbox layout</legend>
+          <button type="button" data-kit-layout="browser"><b>A · Category browser</b><small>Groups and favourites · Default</small></button>
+          <button type="button" data-kit-layout="catalogue"><b>B · Visual catalogue</b><small>Explore groups by example</small></button>
+          <button type="button" data-kit-layout="workspace"><b>C · Workspace</b><small>Use tools beside the list</small></button>
         </fieldset>
         <div class="lay"><span>AI</span><div id="lay-ai" role="group" aria-label="Layout of the AI page"></div></div>
         <div class="lay"><span>Proxies</span><div id="lay-px" role="group" aria-label="Layout of the Proxies page"></div></div></div>

@@ -242,6 +242,20 @@ window.Workspace = (() => {
     Home.layout();
     Look.restartRoad();
   };
+  const kitKey="lanes-toolbox-layout", kitButtons=$$("[data-kit-layout]");
+  function toolboxLayout(name,save=false){
+    const layout=kitButtons.some(b=>b.dataset.kitLayout===name)?name:"browser";
+    $("#kit-controls").dataset.layout=layout;
+    for(const b of kitButtons)b.setAttribute("aria-pressed",String(b.dataset.kitLayout===layout));
+    if(save){
+      try{localStorage.setItem(kitKey,layout);}catch{toast("This choice will last until Lanes closes.");}
+      $("#kit-controls").dispatchEvent(new Event("layoutchange"));
+    }
+  }
+  let savedKit;
+  try{savedKit=localStorage.getItem(kitKey);}catch{}
+  toolboxLayout(savedKit);
+  for(const b of kitButtons)b.onclick=()=>toolboxLayout(b.dataset.kitLayout,true);
   let initial;
   try{initial=localStorage.getItem(key);savedClassic=localStorage.getItem(classicKey);legacyLook=localStorage.getItem("lanes-ui-look")!==null;}catch{}
   apply(initial);

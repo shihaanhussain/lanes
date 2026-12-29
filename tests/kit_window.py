@@ -7,14 +7,22 @@ harness=(root/"tests/idle_laptop.py").read_text()
 probe="""
         assert page.send("!performance.getEntriesByType('resource').some(x=>x.name.includes('/kit'))")
         page.send("shellGo('toolbox')")
-        until(lambda:page.send("document.getElementById('kit-tool').options.length>0"))
-        print('Catalog',page.send("[document.getElementById('kit-category').length-1,document.getElementById('kit-tool').length,typeof showSaveFilePicker]"),flush=True)
-        assert page.send("document.getElementById('kit-category').length===13 && typeof showSaveFilePicker==='function'")
+        until(lambda:page.send("document.querySelectorAll('#kit-groups button').length===12"))
+        assert page.send("typeof showSaveFilePicker==='function'")
+        assert page.send("Array.from(document.querySelectorAll('#kit-groups small')).reduce((n,b)=>n+Number(b.textContent),0)===195")
+        page.send("document.querySelector('#kit-list [data-star]').click()")
+        assert page.send("document.querySelectorAll('#kit-stars [data-open]').length===1")
+        page.send("document.querySelector('#kit-stars [data-star]').click()")
+        assert page.send("!document.querySelector('#kit-stars [data-open]')")
+        page.send("document.querySelector('#kit-groups [data-group=Images]').click()")
+        assert page.send("document.querySelectorAll('#kit-list [data-open]').length===19")
         def run(name,input):
             page.send('''(() => {
               const el=id=>document.getElementById("kit-"+id);
+              el("clear").click();
               el("search").value='''+json.dumps(name)+''';
               el("search").dispatchEvent(new Event("input"));
+              el("list").querySelector("[data-open]").click();
               el("input").value='''+json.dumps(input)+''';
               el("run").click();
             })()''')
@@ -36,6 +44,7 @@ probe="""
           const el=id=>document.getElementById("kit-"+id);
           const query=q=>{el("search").value=q;el("search").dispatchEvent(new Event("input"))};
           query("Compress to GZIP");
+          el("list").querySelector("[data-open]").click();
           const transfer=new DataTransfer();
           transfer.items.add(new File(["local test"], "test.txt"));
           el("file").files=transfer.files;
@@ -57,12 +66,15 @@ probe="""
           search.dispatchEvent(new Event("input"));
           document.getElementById("kit-save").click();
         })()''')
-        until(lambda:page.send("window.testKitSaved==='local test' && !window.lanesKitBusy"))
+        until(lambda:page.send("window.testKitSaved==='local test' && document.getElementById('kit-save').hidden"))
+        # Search now leaves the selected tool and its source file intact until Clear.
+        assert page.send("window.lanesKitBusy && document.getElementById('kit-file').files[0].name==='test.txt'")
         page.send("document.getElementById('kit-clear').click()")
+        assert page.send("!window.lanesKitBusy")
         print("PASS GZIP file round trip with simulated picker, result retained across search",flush=True)
         page.send("shellGo('overview')")
         print("PASS lazy loading, 12 categories, worker output, errors, tray guard, Clear",flush=True)
 """
 marker='        measure("Home",8 if quick else 45)'
 assert harness.count(marker)==1
-exec(compile(harness.replace(marker,'        measure("Home",45)'+'\n'+probe),sys.argv[0],"exec"))
+exec(compile(harness.replace(marker,marker+'\n'+probe),sys.argv[0],"exec"))

@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const el = id => document.getElementById("kit-"+id);
-  const category=el("category"), search=el("search"), select=el("tool"), file=el("file");
+  const browser=el("browser"), search=el("search"), file=el("file");
   const input=el("input"), output=el("output"), status=el("status");
   let tools=[], worker=null, timer, result=null, saving=false;
   const guard=()=>{window.lanesKitBusy=!!(worker || saving || result || output.value || file.files.length || input.value);};
@@ -9,10 +9,11 @@
     clearTimeout(timer);
     worker?.terminate();
     worker=null;
+    browser.inert=saving;
     el("cancel").hidden=true;
-    for(const control of [search,category,select,input,file,el("clear"),el("save"),el("run")])
+    for(const control of [search,input,file,el("clear"),el("save"),el("run")])
       control.disabled=saving;
-    el("run").disabled=saving || !select.value;
+    el("run").disabled=saving || !selected;
     guard();
   };
   function clearOutput(){
@@ -21,23 +22,89 @@
     el("save").hidden=el("copy").hidden=output.hidden=true;
     guard();
   }
-  function changed(){
-    if(!result && !output.value) status.textContent="";
-    const t=tools[select.value];
-    el("hint").textContent=t?.hint || "";
-    file.hidden=!t?.accept;
-    if(file.accept!==(t?.accept||"")) file.value="";
-    file.accept=t?.accept || "";
-    el("run").disabled=!t;
-    if(!t && !result) status.textContent="No matching tools.";
-    guard();
+  const key="lanes-toolbox-favourites", editor=el("editor");
+  const symbols={Developer:"code",Text:"file",Data:"layers",Images:"crop",Design:"palette",PDF:"file",Files:"folder",Media:"rec",Utilities:"clock",Business:"apps",Social:"net",Security:"shield"};
+  const identity=t=>t.category+"/"+t.name;
+  let selected, group="Developer", favourites=[], matches=[];
+  function row(t,pinned){
+    const on=favourites.includes(t);
+    return `<div class="kit-row"><button data-open="${t.id}">${pinned?icon(symbols[t.category]||"layers"):""}${esc(t.name)}</button>
+      <button data-star="${t.id}" aria-label="Favourite ${esc(t.name)}" aria-pressed="${on}">${on?"★":"☆"}</button></div>`;
   }
-  function filter(){
-    const q=search.value.toLowerCase().trim();
-    const list=tools.filter(t=>(!category.value||t.category===category.value) && (t.name+" "+t.category).toLowerCase().includes(q));
-    select.replaceChildren(...list.map(t=>new Option(t.category+" / "+t.name,String(t.id))));
-    changed();
+  const controls=el("controls");
+  let drill=false;
+  controls.addEventListener("layoutchange",()=>{drill=false;if(tools.length)browse();});
+  function browse(){
+    const q=search.value.trim().toLowerCase();
+    controls.classList.toggle("kit-drill",drill||!!q);
+    matches=tools.filter(t=>q?(t.name+" "+t.category).toLowerCase().includes(q):t.category===group);
+    for(const b of el("groups").children)b.setAttribute("aria-pressed",String(!q&&b.dataset.group===group));
+    el("stars").innerHTML=favourites.map(t=>row(t,true)).join("") || '<span class="small muted">Select the star beside a tool to keep it here.</span>';
+    el("heading").textContent=(q?"Search results":group)+" · "+matches.length;
+    el("list").innerHTML=matches.map(t=>row(t,false)).join("") || '<span class="muted">No matching tools. Try a different search.</span>';
   }
+  function populate(){
+    const groups=[...new Set(tools.map(t=>t.category))], order=Object.keys(symbols);
+    groups.sort((a,b)=>order.indexOf(a)-order.indexOf(b));
+    if(!groups.includes(group))group=groups[0];
+    el("groups").innerHTML=groups.map(c=>`<button data-group="${esc(c)}">${icon(symbols[c]||"layers")}${esc(c)}<small>${tools.filter(t=>t.category===c).length}</small><span>${tools.filter(t=>t.category===c).slice(0,3).map(t=>esc(t.name)).join(" · ")}</span></button>`).join("");
+    try{
+      const saved=JSON.parse(localStorage.getItem(key));
+      if(Array.isArray(saved))favourites=[...new Set(saved)].map(id=>tools.find(t=>identity(t)===id)).filter(Boolean);
+    }catch{}
+    browse();
+  }
+  function choose(t){
+    if(!t||worker||saving)return;
+    if(t!==selected){
+      if(result||output.value||file.files.length){
+        editor.open=true;
+        status.textContent="Save or copy your work, then clear it before switching tools.";
+        el("clear").focus();
+        return;
+      }
+      selected=t;
+      el("name").textContent=t.name;
+      el("hint").textContent=t.hint||"";
+      file.hidden=!t.accept;
+      file.accept=t.accept||"";
+      status.textContent="";
+      el("run").disabled=false;
+    }
+    editor.hidden=false;
+    editor.open=true;
+    editor.scrollIntoView({block:"nearest"});
+    (file.hidden?input:file).focus();
+  }
+  browser.onclick=e=>{
+    const b=e.target.closest("button");
+    if(!b || worker || saving)return;
+    const {group:c,star,open}=b.dataset;
+    if(b===el("back")){
+      drill=false;search.value="";browse();
+      el("groups").querySelector('[aria-pressed=true]')?.focus();
+      return;
+    }
+    if(c){
+      group=c;search.value="";drill=true;browse();
+      if(controls.dataset.layout==="catalogue")el("heading").focus();
+      return;
+    }
+    if(open!==undefined)return choose(tools[open]);
+    const t=tools[star];
+    if(!t)return;
+    const parent=b.closest("#kit-stars,#kit-list");
+    const index=favourites.indexOf(t);
+    if(index<0)favourites.push(t);else favourites.splice(index,1);
+    try{localStorage.setItem(key,JSON.stringify(favourites.map(identity)));}
+    catch{status.textContent="Favourites will last until this window closes.";}
+    browse();
+    (parent.querySelector(`[data-star="${star}"]`)||el("list").querySelector(`[data-star="${star}"]`)||search).focus({preventScroll:true});
+  };
+  search.oninput=()=>{drill=false;browse();};
+  search.onkeydown=e=>{
+    if(e.key==="Enter"&&!e.isComposing&&(search.value.trim()||drill||controls.dataset.layout!=="catalogue")){e.preventDefault();choose(matches[0]);}
+  };
   function start(data){
     if(worker || saving) return;
     if(!data.list && data.text.length>262144){
@@ -50,7 +117,8 @@
     try{
       worker=new Worker("kit_worker.js");
       guard();
-      for(const control of [search,category,select,input,file,el("clear"),el("run")]) control.disabled=true;
+      browser.inert=true;
+      for(const control of [search,input,file,el("clear"),el("run")]) control.disabled=true;
       el("cancel").hidden=false;
       const current=worker;
       timer=setTimeout(()=>fail("Time limit reached. Try a smaller input."),20000);
@@ -61,9 +129,9 @@
         if(r.list){
           tools=r.list;
           el("description").textContent=tools.length+" tools · Runs on this PC. Clear your work when finished to let the tray release memory.";
-          category.replaceChildren(new Option("All categories",""),...[...new Set(tools.map(t=>t.category))].sort().map(c=>new Option(c,c)));
+          status.textContent="";
+          populate();
           el("controls").hidden=false;
-          filter();
         }else if(r.blob){
           result={...r,sourceName:data.file?.name};el("save").hidden=false;
           status.textContent="Ready to save · "+r.name+" · "+r.blob.size.toLocaleString()+" bytes";
@@ -77,11 +145,9 @@
     } catch {fail("Could not start the local worker.");}
   }
   window.openToolbox=()=>{if(!tools.length) start({list:true});};
-  category.onchange=search.oninput=filter;
-  select.onchange=changed;
   file.onchange=input.oninput=guard;
   el("run").onclick=()=>{
-    const tool=tools[select.value];
+    const tool=selected;
     if(tool) start({group:tool.group,category:tool.category,name:tool.name,text:input.value,file:file.files[0]||null});
   };
   el("cancel").onclick=()=>{stop();status.textContent="Cancelled.";};

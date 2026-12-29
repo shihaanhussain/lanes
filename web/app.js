@@ -3342,7 +3342,7 @@ function searchItems() {
     ...(NOW?.battery ? [["Battery health", "Clean", () => goTab("clean", "#bat-card")], ["Battery report", "Battery", () => goTab("clean", "#bat-card")]] : []),
     ["SSD wear and disk temperature", "Drive health", () => goTab("clean", "#dh-card")],
     ["What fills my drive", "Disk space", () => goTab("clean", "#st-card")],
-    ["Page layouts, Sidebar, Dock, Compact", "Settings", () => { shellGo("settings"); openSection("Page layouts"); }],
+    ["Page layouts, Sidebar, Dock, Compact, Toolbox layout, Category browser, Visual catalogue, Workspace", "Settings", () => { shellGo("settings"); openSection("Page layouts"); }],
     ["VPN, countries, locations, reconnect", "Action", () => window.openLanesVPN()],
     ["Quick controls, Wi-Fi, Bluetooth, devices, audio, battery saver", "Action", () => window.openQuick()],
     ["Device controls, audio and power", "PC", () => goTab("pc", "#tools-card")],

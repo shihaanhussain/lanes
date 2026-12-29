@@ -1161,8 +1161,31 @@ main > header { flex: none; min-height: 68px; height: auto; padding: 0 28px; dis
 
 #kit-box {min-width:0}
 #kit-box textarea.field {width:100%;height:auto;resize:vertical;padding:10px;margin-top:8px;line-height:1.5}
-#kit-box select,#kit-box input {min-width:0;max-width:100%}
-#kit-box #kit-tool {flex:1 1 240px}
+#kit-box input {min-width:0;max-width:100%}
+#kit-search {width:100%;margin:10px 0;height:44px}
+#kit-editor {background:var(--soft);padding:14px;border-radius:12px}
+#kit-editor summary {cursor:pointer;font-weight:600}
+#kit-browser {display:grid;grid-template-columns:190px minmax(0,1fr);gap:0 24px;grid-template-rows:auto 1fr}
+#kit-browser aside {grid-row:1/3;padding-right:14px;border-right:1px solid var(--line)}
+#kit-browser h3 {margin:18px 0 12px;font:600 18px var(--display)}
+#kit-browser button {display:flex;align-items:center;gap:10px;text-align:left;color:inherit;background:none;font:inherit;cursor:pointer;padding:10px;border:0;border-radius:8px;min-width:0;overflow-wrap:anywhere}
+#kit-browser button:hover,#kit-groups [aria-pressed=true] {background:color-mix(in srgb,var(--accent) 14%,transparent)}
+#kit-browser button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+#kit-browser svg {flex:none;color:var(--accent);width:18px;height:18px}
+#kit-groups button {width:100%}
+#kit-groups small {margin-left:auto;color:var(--muted)}
+#kit-list,#kit-stars {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px}
+#kit-stars {grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px}
+#kit-browser span {grid-column:1/-1}
+.kit-row {display:flex;align-items:stretch;min-height:50px;border-bottom:1px solid var(--line)}
+#kit-stars .kit-row {background:var(--soft);border:0;border-radius:10px;min-height:80px}
+#kit-stars [data-open] {flex-direction:column;align-items:flex-start;justify-content:center}
+#kit-browser [data-open] {flex:1}
+#kit-browser [data-star] {font-size:21px;color:var(--muted)}
+#kit-browser [data-star][aria-pressed=true] {color:#da9721}
+@container (max-width:950px){#kit-stars{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:720px){#kit-list{grid-template-columns:1fr}}
+@media(max-width:850px){#kit-browser{grid-template-columns:1fr}#kit-groups{display:flex;overflow:auto}#kit-groups button{width:auto;white-space:nowrap}#kit-browser aside{min-width:0;border:0}}
 #kit-box [hidden] {display:none}
 #kit-hint {white-space:pre-line;overflow-wrap:anywhere}
 
@@ -1183,16 +1206,16 @@ main > header { flex: none; min-height: 68px; height: auto; padding: 0 28px; dis
 #vpn-panel[aria-busy=true] .btn { opacity:.65; }
 
 /* Window layouts share the existing shell, mode switching and live telemetry. */
-#workspace-choices { margin:16px 0; padding:0; border:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
-#workspace-choices legend { font-weight:600; margin-bottom:10px; }
-#workspace-choices button { display:grid; align-content:start; justify-items:start; gap:5px; text-align:left; padding:13px; border-radius:12px; border:1px solid var(--line-strong); background:var(--card); color:var(--ink); font:inherit; cursor:pointer; }
-#workspace-choices button:hover { background:var(--soft); }
-#workspace-choices [aria-pressed=true] { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 6%,var(--card)); }
-#workspace-choices [aria-pressed=true] b { color:var(--accent); }
-#workspace-choices small { color:var(--muted); font-size:13px; }
-#workspace-choices i { display:block; width:80px; height:46px; border:1px solid var(--line-strong); border-radius:5px; background:var(--soft); position:relative; margin-bottom:4px; }
-#workspace-choices i::before { content:""; position:absolute; inset:4px; border-radius:2px; background:linear-gradient(90deg,var(--line-strong) 48%,transparent 48% 52%,var(--line-strong) 52%) top/100% 60% no-repeat,linear-gradient(var(--line-strong),var(--line-strong)) bottom/100% 30% no-repeat; }
-#workspace-choices i::after { content:""; position:absolute; background:var(--accent); border-radius:2px; }
+:is(#workspace-choices,#toolbox-choices) { margin:16px 0; padding:0; border:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+:is(#workspace-choices,#toolbox-choices) legend { font-weight:600; margin-bottom:10px; }
+:is(#workspace-choices,#toolbox-choices) button { display:grid; align-content:start; justify-items:start; gap:5px; text-align:left; padding:13px; border-radius:12px; border:1px solid var(--line-strong); background:var(--card); color:var(--ink); font:inherit; cursor:pointer; }
+:is(#workspace-choices,#toolbox-choices) button:hover { background:var(--soft); }
+:is(#workspace-choices,#toolbox-choices) [aria-pressed=true] { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 6%,var(--card)); }
+:is(#workspace-choices,#toolbox-choices) [aria-pressed=true] b { color:var(--accent); }
+:is(#workspace-choices,#toolbox-choices) small { color:var(--muted); font-size:13px; }
+:is(#workspace-choices,#toolbox-choices) i { display:block; width:80px; height:46px; border:1px solid var(--line-strong); border-radius:5px; background:var(--soft); position:relative; margin-bottom:4px; }
+:is(#workspace-choices,#toolbox-choices) i::before { content:""; position:absolute; inset:4px; border-radius:2px; background:linear-gradient(90deg,var(--line-strong) 48%,transparent 48% 52%,var(--line-strong) 52%) top/100% 60% no-repeat,linear-gradient(var(--line-strong),var(--line-strong)) bottom/100% 30% no-repeat; }
+:is(#workspace-choices,#toolbox-choices) i::after { content:""; position:absolute; background:var(--accent); border-radius:2px; }
 [data-workspace-choice=sidebar] i::before { left:22px!important; }
 [data-workspace-choice=sidebar] i::after { inset:4px auto 4px 4px; width:14px; }
 [data-workspace-choice=dock] i::before { bottom:13px!important; }
@@ -1286,7 +1309,7 @@ main > header { flex: none; min-height: 68px; height: auto; padding: 0 28px; dis
 #ws-stats h2 { grid-column:1/-1; margin:2px 0 -5px; font:600 17px/1.3 var(--display); letter-spacing:-.3px; }
 .app.row:where(:not(.classic-home))[data-view=overview] .kpi:not(#k-fps) { display:none; }
 .app.row:where(:not(.classic-home))[data-view=overview] .kpis:not(:has(#k-fps .val:not(.off))) { display:none; }
-#workspace-nav [data-ws]:focus-visible,#workspace-choices button:focus-visible,#ws-links button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+#workspace-nav [data-ws]:focus-visible,:is(#workspace-choices,#toolbox-choices) button:focus-visible,#ws-links button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .app.row:where(:not(.classic-home)):not(.look-on) #h-ctl.one .hs:not([hidden]) { grid-column:1/-1; }
 .app.row:where(:not(.classic-home)):not(.look-on) #h-ctl .hs[hidden] { display:none; }
 [data-workspace=compact] #ws-title h1 { font-size:21px; }
@@ -1295,4 +1318,40 @@ main > header { flex: none; min-height: 68px; height: auto; padding: 0 28px; dis
 [data-workspace=dock] #dock button { border-radius:12px; }
 @media(max-width:1100px){
  #workspace-nav .ws-group summary { display:none; }
+}
+
+#kit-box {container-type:inline-size}
+#kit-groups button span,#kit-empty,#kit-browser #kit-back {display:none}
+#kit-controls[data-layout=catalogue] #kit-browser {display:flex;flex-direction:column}
+#kit-controls[data-layout=catalogue] #kit-pins {order:-1}
+#kit-controls[data-layout=catalogue] aside {border:0;padding:0}
+#kit-controls[data-layout=catalogue] #kit-groups {display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+#kit-controls[data-layout=catalogue] #kit-groups button {display:grid;grid-template-columns:auto 1fr auto;background:var(--soft);min-height:116px;padding:16px;white-space:normal;text-align:left}
+#kit-controls[data-layout=catalogue] #kit-groups button:hover {box-shadow:inset 0 0 0 1px var(--accent)}
+#kit-controls[data-layout=catalogue] #kit-groups span {display:block;color:var(--muted);line-height:1.5;font-size:13px}
+#kit-controls[data-layout=catalogue]:not(.kit-drill) #kit-results,#kit-controls[data-layout=catalogue].kit-drill aside {display:none}
+#kit-controls[data-layout=catalogue].kit-drill #kit-back {display:inline-flex;margin-top:14px}
+@container (min-width:600px) and (max-width:849px){
+  #kit-controls[data-layout=workspace] {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 16px;align-items:start}
+  #kit-controls[data-layout=workspace] #kit-search {grid-column:1/-1}
+  #kit-controls[data-layout=workspace] #kit-browser {display:flex;flex-direction:column;grid-area:2/1}
+  #kit-controls[data-layout=workspace] #kit-groups {display:flex;overflow:auto}
+  #kit-controls[data-layout=workspace] #kit-groups button {white-space:nowrap;width:auto}
+  #kit-controls[data-layout=workspace] #kit-list {grid-template-columns:1fr}
+  #kit-controls[data-layout=workspace] :is(#kit-editor,#kit-empty) {grid-area:2/2;min-width:0;position:sticky;top:8px}
+  #kit-controls[data-layout=workspace] #kit-editor[hidden]+#kit-empty {display:block;padding:30px 0}
+}
+@container (min-width:850px){
+  #kit-controls[data-layout=workspace] {display:grid;grid-template-columns:185px minmax(230px,1fr) minmax(320px,1.5fr);grid-template-rows:auto auto 1fr;gap:0 18px;align-items:start}
+  #kit-controls[data-layout=workspace] #kit-search {grid-column:1/-1}
+  #kit-controls[data-layout=workspace] #kit-browser {display:contents}
+  #kit-controls[data-layout=workspace] #kit-pins {grid-area:2/1}
+  #kit-controls[data-layout=workspace] aside {grid-area:3/1}
+  #kit-controls[data-layout=workspace] #kit-results {grid-area:2/2/4/3}
+  #kit-controls[data-layout=workspace] :is(#kit-editor,#kit-empty) {grid-area:2/3/4/4;position:sticky;top:8px;min-width:0}
+  #kit-controls[data-layout=workspace] #kit-editor[hidden]+#kit-empty {display:block;text-align:center;padding:48px 0}
+  #kit-controls[data-layout=workspace] :is(#kit-stars,#kit-list) {grid-template-columns:1fr;gap:0}
+  #kit-controls[data-layout=workspace] #kit-stars .kit-row {min-height:38px;background:none}
+  #kit-controls[data-layout=workspace] #kit-stars svg {display:none}
+  #kit-controls[data-layout=workspace] #kit-stars button {padding:6px}
 }

@@ -549,6 +549,62 @@ async function roadTest(){
   await check("Idle page never released","lanesCanRest()");
   await send("Emulation.setFocusEmulationEnabled",{enabled:false});
 }
+async function toolboxTest(){
+  async function load(){
+    await visit("index.html");
+    await size(1440,"dark");
+    await js('shellGo("toolbox");void 0');
+    for(let i=0;i<100&&!await js('!!$("#kit-list button")');i++)await wait(50);
+    await check("Missing toolbox groups",'$$("#kit-groups button").length===12');
+  }
+  await load();
+  for(const name of ["Format JSON","Resize image","Word count","CSV to JSON"]){
+    await js(`$("#kit-search").value=${JSON.stringify(name)};$("#kit-search").dispatchEvent(new Event("input"));$("#kit-list [data-star]").click()`);
+  }
+  await load();
+  await check("Category browser is not default",'$("#kit-controls").dataset.layout==="browser"');
+  for(const layout of ["catalogue","workspace","browser"]){
+    await js(`shellGo("settings");openSection("Page layouts");$("[data-kit-layout=${layout}]").click();void 0`);
+    await load();
+    await check("Toolbox setting or favourites lost "+layout,`$("#kit-controls").dataset.layout==="${layout}" && $$("#kit-stars [data-open]").length===4`);
+    if(layout==="catalogue"){
+      await check("Group previews hidden",'$("#kit-groups span").offsetWidth && !$("#kit-results").offsetWidth');
+      await js('$("#kit-groups [data-group=Data]").click()');
+      await check("Catalogue did not open Data",'$("#kit-list").offsetWidth && $$("#kit-list [data-open]").length===28');
+      await js('$("#kit-back").click()');
+    }
+    if(layout==="workspace"){
+      await js('$("#kit-stars [data-open]").click();$("#kit-input").value=JSON.stringify({mode:"Focus",active:true});$("#kit-run").click()');
+      for(let i=0;i<80&&!await js('$("#kit-output").value.length>0');i++)await wait(50);
+      await check("Workspace search and lists misaligned",'$("#kit-search").getBoundingClientRect().bottom<=$("#kit-pins").getBoundingClientRect().top && $("#kit-results").getBoundingClientRect().top<innerHeight');
+      await check("Editor not beside list",'$("#kit-editor").getBoundingClientRect().left>=$("#kit-list").getBoundingClientRect().right');
+    }
+    await wait(220);
+    await size(960,"light");
+    await check("Narrow Toolbox overflow "+layout,'$("#kit-box").scrollWidth<=$("#kit-box").clientWidth+1');
+    if(layout==="workspace"){
+      await js('shellGo("settings");$("[data-kit-layout=browser]").click();shellGo("toolbox");void 0');
+      await check("Layout switch lost work",'JSON.parse($("#kit-output").value).mode==="Focus"');
+      await js('$("#kit-clear").click()');
+    }
+  }
+  await check("Stale loading message",'!$("#kit-status").textContent');
+  await check("Favourites lost on reload",'$$("#kit-stars [data-open]").map(b=>b.textContent).join("|")==="Format JSON|Resize image|Word count|CSV to JSON"');
+  for(const [width,theme] of [[1440,"dark"],[960,"light"]]){
+    await size(width,theme);
+    await wait(300);
+    await check("Toolbox overflow "+width,'["#kit-browser","#kit-box","#v-toolbox"].every(id=>$(id).scrollWidth<=$(id).clientWidth+1)');
+  }
+  await js('$("#kit-stars [data-open]").click();$("#kit-input").value=JSON.stringify({mode:"Gaming"});$("#kit-run").click()');
+  for(let i=0;i<80&&!await js('$("#kit-output").value.length>0');i++)await wait(50);
+  await check("Favourite failed to run",'JSON.parse($("#kit-output").value).mode==="Gaming"');
+  await js('$("#kit-search").value="zzzzqq";$("#kit-search").dispatchEvent(new Event("input"))');
+  await check("Search cleared output or stale results",'!$("#kit-list button") && !!$("#kit-output").value');
+  await js('$("#kit-clear").click();$("#kit-search").value="Word count";$("#kit-search").dispatchEvent(new Event("input"));$("#kit-search").focus()');
+  await key("Enter");
+  await check("Enter failed to open first match",'$("#kit-name").textContent==="Word count"');
+  await js('localStorage.removeItem("lanes-toolbox-favourites");localStorage.removeItem("lanes-toolbox-layout")');
+}
 async function vpnTest(){
   await visit("index.html");
   await size(960,"light");
@@ -648,10 +704,11 @@ async function workspaceTest(){
 }
 
 async function run(){
+  if (process.argv.includes("--toolbox")) return toolboxTest();
   if (process.argv.includes("--workspace")) return workspaceTest();
   if (process.argv.includes("--vpn")) return vpnTest();
   if (process.argv.includes("--road")) return roadTest();
-  await workspaceTest(); await pagesOf169(); await regression();
+  await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
   await roadTest(); await vpnTest(); await visit("index.html");
   for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
     await visit("index.html");
