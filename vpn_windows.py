@@ -88,7 +88,7 @@ def _change(key, want, automatic=False):
             return _result(False, "VPN status is uncertain. Refresh before changing it.", automatic)
         if row["connected"] == want:
             return _result(True, "Already connected." if want else "Already disconnected.", automatic)
-        if automatic and any(r["status"] != "disconnected" for r in rows):
+        if want and any(r["status"] != "disconnected" for r in rows):
             return _result(False, "Another Windows VPN is active or changing.", automatic)
 
         args = [str(system_tools.SYSTEM / "rasdial.exe"), row["name"]]

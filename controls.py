@@ -127,6 +127,35 @@ $rows=@(Get-CimInstance Win32_PnPSignedDriver -Filter "DeviceClass='MEDIA'" | Wh
 ConvertTo-Json -InputObject $rows -Compress
 """)
 
+    def vpn_site(self,key):
+        import os
+        urls={"webshare":"https://www.webshare.io/features/free-proxy",
+              "policy":"https://www.vpngate.net/en/about_abuse.aspx",
+              "guide":"https://www.vpngate.net/en/howto_sstp.aspx"}
+        if key not in urls:
+            raise ValueError("Unknown VPN resource.")
+        os.startfile(urls[key])
+
+    def vpn_relays(self):
+        import vpn_relays
+        return vpn_relays.profiles()
+
+    def vpn_add(self,key):
+        import vpn_public
+        return vpn_public.add(key)
+
+    def vpn_snapshot(self):
+        import vpn_panel
+        return vpn_panel.snapshot()
+
+    def vpn_label(self,key,country,city,favorite,preferred):
+        import vpn_panel
+        return vpn_panel.label(key,country,city,favorite,preferred)
+
+    def vpn_action(self,key,command):
+        import vpn_panel
+        return vpn_panel.action(key,command)
+
     def quick_open(self,key):
         import quick
         quick.native(key)

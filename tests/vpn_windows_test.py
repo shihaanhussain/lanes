@@ -89,6 +89,11 @@ class VpnTests(unittest.TestCase):
             self.assertFalse(result["ok"] or result["retryable"])
         self.dial.assert_not_called()
 
+    def test_new_connection_between_selection_and_dial(self):
+        self.ps.return_value = [ROW,dict(ON,name="Another VPN")]
+        self.assertFalse(vpn.connect(KEY)["ok"])
+        self.dial.assert_not_called()
+
     def test_selective_retry(self):
         for code in (691, 810, 1, 0, 809, 868):
             self.dial.return_value.returncode = code

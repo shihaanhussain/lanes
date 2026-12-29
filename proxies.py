@@ -87,6 +87,19 @@ def read_address(text):
     return {**out, "host": host.lower(), "port": port}
 
 
+def _local_tor(p):
+    if p.get("kind") != "socks5" or str(p.get("port")) not in ("9050","9150"):
+        return False
+    host=p["host"].lower().rstrip(".")
+    if host == "localhost":
+        return True
+    try:
+        ip=ipaddress.ip_address(host)
+        return ip.is_loopback or bool(getattr(ip,"ipv4_mapped",None) and ip.ipv4_mapped.is_loopback)
+    except ValueError:
+        return False
+
+
 def _host_ok(host):
     try:
         ipaddress.ip_address(host)
@@ -128,6 +141,8 @@ def save(name, kind, address, user="", word="", i=""):
     row = {"id": i or os.urandom(6).hex(), "name": name or got["host"], "kind": kind, "host": got["host"], "port": got["port"],
            "user": user, "secret": sealed}
     with _LOCK:
+        if i and _local_tor(row) and _use()["torrents"] == i:
+            return {"error":"Disconnect the torrent route before choosing a local Tor port."}
         if i and (_find(i) != old or kind != "socks5" and _use()["torrents"] == i):
             return {"error": "That proxy changed. Try again."}
         if not i and len(_all()) >= MOST:
@@ -160,6 +175,8 @@ def choose(what, i):
     with _LOCK:
         if what not in USES or i and not _find(i):
             return "That proxy isn't here any more."
+        if what == "torrents" and i and _local_tor(_find(i)):
+            return "Do not use local Tor ports for torrents."
         if what == "torrents" and i and _find(i)["kind"] != "socks5":
             return "Torrents need a SOCKS5 proxy."
         why = _put({**_use(), what: i}, what == "apps")
@@ -461,6 +478,8 @@ def for_torrents():
     """{host, port, user, word} for the engine, None for direct. Raises Problem when the password can't be read."""
     i = _use()["torrents"]
     p = _find(i)
+    if i and p and _local_tor(p):
+        raise Problem("Do not use local Tor ports for torrents. Choose a different proxy.")
     if i and (not p or p["kind"] != "socks5" or not p.get("host")):
         raise Problem("Choose an available SOCKS5 proxy.")
     return {"host": p["host"], "port": p["port"], "user": p.get("user", ""), "word": _secret(p)} if p else None

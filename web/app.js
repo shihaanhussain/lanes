@@ -3341,6 +3341,7 @@ function searchItems() {
     ...(NOW?.battery ? [["Battery health", "Clean", () => goTab("clean", "#bat-card")], ["Battery report", "Battery", () => goTab("clean", "#bat-card")]] : []),
     ["SSD wear and disk temperature", "Drive health", () => goTab("clean", "#dh-card")],
     ["What fills my drive", "Disk space", () => goTab("clean", "#st-card")],
+    ["VPN, countries, locations, reconnect", "Action", () => window.openLanesVPN()],
     ["Quick controls, Wi-Fi, Bluetooth, devices, audio, battery saver", "Action", () => window.openQuick()],
     ["Device controls, audio and power", "PC", () => goTab("pc", "#tools-card")],
     ["Connection test, ping, jitter and DNS", "PC", () => goTab("pc", "#link-card")],
@@ -3485,7 +3486,7 @@ function wireQuick() {
   };
   const on=(id,fn)=>{const b=el(id);b.onclick=()=>run(b,fn);};
   const apiCall=(name,...args)=>api[name](...args);
-  const links={devices:"Add or remove devices",printers:"Printers & scanners",eject:"Safely remove hardware",airplane:"Airplane mode",hotspot:"Mobile hotspot",vpn:"VPN",night:"Night light",project:"Project",notice:"Notifications",focus:"Focus",date:"Date & time",access:"Accessibility",taskbar:"Taskbar",security:"Windows Security",updates:"Windows Update"};
+  const links={devices:"Add or remove devices",printers:"Printers & scanners",eject:"Safely remove hardware",airplane:"Airplane mode",hotspot:"Mobile hotspot",vpn:"Windows VPN settings",night:"Night light",project:"Project",notice:"Notifications",focus:"Focus",date:"Date & time",access:"Accessibility",taskbar:"Taskbar",security:"Windows Security",updates:"Windows Update"};
   for(const [key,label] of Object.entries(links)){
     const b=document.createElement("button"); b.className="btn sm"; b.dataset.system=key;b.textContent=label;el("links").append(b);
   }
@@ -3781,6 +3782,23 @@ function wireQuick() {
     await apiCall("tray_autohide",barState);
     await readBar();
   });
+  let vpnLoad, placesLoad;
+  const loadVPNFile=name=>new Promise((ok,fail)=>{
+    const script=document.createElement("script");
+    script.src=name;script.onload=ok;script.onerror=fail;document.head.append(script);
+  });
+  window.loadVpnPlaces=()=>placesLoad??=loadVPNFile("vpn_places.js").then(()=>window.VpnPlaces).catch(e=>{placesLoad=null;throw e});
+  window.openLanesVPN=async()=>{
+    try {
+      vpnLoad ??= window.loadVpnPlaces().then(()=>loadVPNFile("vpn.js"));
+      await vpnLoad;
+      await window.LanesVPN.open(api,ask);
+    } catch {
+      vpnLoad=null;
+      await modal({title:"VPN unavailable",body:"Reopen Lanes and try again.",cancel:""});
+    }
+  };
+  el("vpn").onclick=window.openLanesVPN;
   on("refresh",refresh);
   el("close").onclick=()=>panel.close();
   let quickOpener=null;

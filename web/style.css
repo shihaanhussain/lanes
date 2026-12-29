@@ -1165,3 +1165,19 @@ main > header { flex: none; min-height: 68px; height: auto; padding: 0 28px; dis
 #kit-box #kit-tool {flex:1 1 240px}
 #kit-box [hidden] {display:none}
 #kit-hint {white-space:pre-line;overflow-wrap:anywhere}
+
+#vpn-panel { width:min(620px,94vw); margin:auto; color:var(--ink); border:1px solid var(--line); }
+#vpn-panel::backdrop { background:rgba(12,16,26,.48); }
+#vpn-panel .toolrow { flex-wrap:wrap; }
+#vpn-panel .field { min-width:0; max-width:100%; }
+#vpn-current { background:var(--soft); border-radius:12px; padding:6px 12px; margin-top:14px; }
+#vpn-query { flex:1 1 190px; }
+#vpn-region { width:auto; }
+#vpn-tabs [aria-pressed=true] { color:var(--accent); border-color:var(--accent); }
+#vpn-list { max-height:34vh; overflow:auto; margin:10px 0; }
+#vpn-help,#vpn-note:not(:empty) { margin-top:12px; line-height:1.55; }
+#vpn-panel summary { cursor:pointer; padding:9px; font-weight:600; }
+.vpn-row { display:flex; align-items:center; gap:6px; padding:9px 3px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.vpn-row > div { flex:1 1 125px; min-width:0; overflow-wrap:anywhere; }
+#vpn-panel [data-do=star] { color:var(--accent); font-size:18px; }
+#vpn-panel[aria-busy=true] .btn { opacity:.65; }

@@ -153,6 +153,11 @@ function setup(instrument,examiner) {
     check_update:null, backup_export:"", pick_folder:"", startup_set:false, hogs:[], mode_looks:{looks:["Demo"]}, apps:{apps:[],system:[]}, procs:[], services:{list:[]}, shots_take:{error:"Unavailable"}, guide:true, weather:null, pick_program:"", add_game:"", free_ram:0
   };
   w.curve=()=>{ fixtures.mouse.spec={kind:"formula",mode:"natural",params:{},sens:1,gain:true}; fixtures.mouse_curve={pts:[[0,1],[40,1]]}; };
+  fixtures.vpn_snapshot={profiles:[],retry:{},preferred:""};
+  fixtures.vpn_relays=[{code:"JP",name:"vpn123.opengw.net:443",id:"a".repeat(64)}];
+  fixtures.vpn_add={ok:true,message:"Added test profile"};
+  fixtures.vpn_action={ok:true,message:"Simulated"};
+  fixtures.vpn_label=true;
   const bridge = new Proxy({}, {get:(_,name)=> (...args)=>{
     if (name === "log_error") { w.bugs.add(String(args[0]).split("\n").slice(0,2).join(" ")); return Promise.resolve(); }
     w.calls.push(name);
@@ -544,10 +549,41 @@ async function roadTest(){
   await check("Idle page never released","lanesCanRest()");
   await send("Emulation.setFocusEmulationEnabled",{enabled:false});
 }
+async function vpnTest(){
+  await visit("index.html");
+  await size(960,"light");
+  await check("VPN started on Home",'!window.LanesVPN && !walk.calls.includes("vpn_snapshot")');
+  await js('openQuick();document.querySelector("#q-vpn").click()');
+  for(let i=0;i<80 && !await js('!!document.querySelector("#vpn-panel[open]:not([aria-busy])")');i++)await wait(60);
+  await check("No VPN quick panel",'!!document.querySelector("#vpn-panel[open]")');
+  await check("Relay lookup was not opt-in",'!walk.calls.includes("vpn_relays")');
+  await js('document.querySelector("#vpn-tabs [data-tab=all]").click()');
+  await check("Missing country labels",'document.querySelectorAll("#vpn-list .vpn-row").length===249');
+  await js('$("#vpn-query").value="Japan";$("#vpn-query").dispatchEvent(new Event("input"));$("#vpn-list [data-do=find]").click()');
+  await js('$("#vpn-help [data-do=load]").click()');
+  await wait(100);
+  await check("Missing relay",'$("#vpn-list").innerText.includes("vpn123.opengw.net")');
+  await js('$("#vpn-list [data-do=add]").click();$("#q-confirm").close("cancel")');
+  await wait(100);
+  await check("Decline changed profiles",'!walk.calls.includes("vpn_add")');
+  await js('$("#vpn-list [data-do=add]").click();$("#q-confirm").close("ok")');
+  await wait(100);
+  await check("Add dialed automatically or did not run",'walk.calls.filter(n=>n==="vpn_add").length===1 && !walk.calls.includes("vpn_action")');
+  await js('walk.data.vpn_snapshot.profiles=[{id:"a".repeat(64),name:"Example <strong>JP</strong>",scope:"user",status:"disconnected",connected:false,label:{country:"JP",city:"Tokyo",favorite:true}}];$("#vpn-panel [data-do=refresh]").click()');
+  await wait(100);
+  await js('$("#vpn-tabs [data-tab=star]").click()');
+  await check("Saved profile escaped or filtered incorrectly",'!$("#vpn-list strong") && $("#vpn-list").innerText.includes("Tokyo")');
+  await js('$("#vpn-current [data-do=connect]").click();$("#q-confirm").close("cancel")');
+  await wait(100);
+  await check("Cancel dialed VPN",'!walk.calls.includes("vpn_action")');
+  await js('$("#vpn-panel").close();$("#quick").close()');
+}
+
 async function run(){
+  if (process.argv.includes("--vpn")) return vpnTest();
   if (process.argv.includes("--road")) return roadTest();
   await pagesOf169(); await regression();
-  await roadTest(); await visit("index.html");
+  await roadTest(); await vpnTest(); await visit("index.html");
   for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
     await visit("index.html");
     await size(width,theme);

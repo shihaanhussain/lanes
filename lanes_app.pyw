@@ -31,7 +31,7 @@ import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies,
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy, native_tray
 from tray_page import TrayPage
-VERSION = "1.73.0"
+VERSION = "1.74.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -2868,6 +2868,8 @@ def quit_all():
     try:
         if getattr(API, "_page", None):
             attempt("tray timer", API._page.stop)
+        if "vpn_retry" in sys.modules:
+            attempt("VPN reconnect", sys.modules["vpn_retry"].stop)
         attempt("reconnect", endpoint_tools.cancel_all)
         attempt("search", finder.stop)
         attempt("downloads", fetch.stop)
