@@ -10,6 +10,14 @@ class Cut(BaseException):
     pass
 
 class Switch(unittest.TestCase):
+    def test_ignore_stale_helper(self):
+        for frozen in (True, False):
+            with patch.object(sys, "frozen", frozen, create=True), patch.object(t, "admin_ready", return_value=True), patch.object(t, "admin_old", return_value=True) as old:
+                with patch.object(t, "ADMIN_Q") as queue:
+                    self.assertIsNone(t.admin("purge"))
+                    old.assert_called_once()
+                    queue.mkdir.assert_not_called()
+
     def setUp(self):
         l.HOME.mkdir(exist_ok=True)
         self.enterContext(patch.object(t,"ADMIN_STATE",l.HOME/"state.json"))
@@ -23,7 +31,7 @@ class Switch(unittest.TestCase):
         self.enterContext(patch.object(l,"riot_pids",return_value=set()))
         self.enterContext(patch.object(t,"_run",side_effect=AssertionError("no Windows commands")))
         self.enterContext(patch.object(t,"admin_ready",return_value=False))
-        if self._testMethodName != "test_queue_clock":
+        if self._testMethodName not in ("test_queue_clock", "test_ignore_stale_helper"):
             self.enterContext(patch.object(t,"admin",return_value=None))
 
     def test_unconfirmed(self):

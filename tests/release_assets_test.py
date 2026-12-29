@@ -9,9 +9,9 @@ import release_assets as release
 folder.mkdir(parents=True, exist_ok=True)
 setup = folder / "Lanes-Setup-9.1.2.exe"
 archive = folder / "Lanes-9.1.2-win64.zip"
-setup.write_bytes(b"test")
 with zipfile.ZipFile(archive, "w") as z:
     z.writestr(archive.stem + "/app/lanes_app.pyw", 'VERSION = "9.1.2"\n')
+setup.write_bytes(b"test" + archive.read_bytes())
 for f in (archive, setup):
     Path(str(f)+".sha256").write_text(hashlib.sha256(f.read_bytes()).hexdigest()+"  "+f.name)
 signature = Path(str(archive)+".sig")
@@ -20,6 +20,11 @@ with patch.object(release.update_signature, "verify_artifact") as verify:
     assets = release.bundle_assets(folder, "9.1.2")
     verify.assert_called_once_with("9.1.2", archive)
     assert set(assets) == set(folder.iterdir()) and len(assets) == 5
+    setup.write_bytes(b"another build")
+    Path(str(setup)+".sha256").write_text(hashlib.sha256(setup.read_bytes()).hexdigest()+"  "+setup.name)
+    try: release.bundle_assets(folder, "9.1.2")
+    except ValueError as e: assert "Setup" in str(e)
+    else: raise AssertionError("different installer")
     verify.side_effect = ValueError("invalid signature")
     try: release.bundle_assets(folder, "9.1.2")
     except ValueError as e: assert "signature" in str(e)

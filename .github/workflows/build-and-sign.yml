@@ -50,9 +50,11 @@ jobs:
       - name: Build the setup .exe and the zip, then install, update, repair and remove from the .exe
         run: |
           python -B build/make_bundle.py dist-out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/bundle_trial.py (Get-ChildItem dist-out\Lanes-Setup-*.exe).FullName
 
-          python -B tests/bundle_trial.py (Get-ChildItem dist-out/Lanes-*-win64.zip).FullName
+      - name: Test ZIP independently
+        run: python -B tests/bundle_trial.py (Get-ChildItem dist-out/Lanes-*-win64.zip).FullName
 
       # The update key stays on the release machine. Sign the ZIP there before publication.
       - name: Keep the ZIP and its checksum alongside the installer

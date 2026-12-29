@@ -226,7 +226,7 @@ Copy-Item -LiteralPath {q(exe)} -Destination (Join-Path $d 'Lanes.exe') -Force
 $p = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
 $s = New-ScheduledTaskSettingsSet -Priority 4 -MultipleInstances Parallel -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 12)
 Register-ScheduledTask -TaskName {q(TASK)} -Action $a -Principal $p -Settings $s -Force | Out-Null""")
-    return admin_ready(fresh=True)
+    return admin_ready(fresh=True) and not admin_old()
 
 
 def _setup_admin_source():
@@ -346,8 +346,8 @@ def admin(cmd, wait=15, _cancel=False, **args):
     'startup_set' | 'store_remove') and wait up to `wait` seconds for its result. None if it isn't done by then: it still runs later."""
     if not admin_ready():
         return None
-    if not getattr(sys, "frozen", False) and admin_old():
-        return None  # an old helper from source is a packaged exe Smart App Control blocks: wait for Update
+    if admin_old():
+        return None  # Never queue work to a helper using the previous reply location.
     if HOME.resolve() != (Path.home() / ".lanes").resolve():
         return None  # the helper reads requests only from ~/.lanes: a test's own folder would wait for nothing
     ADMIN_Q.mkdir(parents=True, exist_ok=True)

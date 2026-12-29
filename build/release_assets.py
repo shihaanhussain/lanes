@@ -25,4 +25,7 @@ def bundle_assets(folder, version):
             raise ValueError("The ZIP has a different Lanes version")
         if bundle.testzip() is not None:
             raise ValueError("Invalid ZIP")
+    # make_bundle embeds the exact ZIP as a .NET resource, including after signing.
+    if archive.read_bytes() not in setup.read_bytes():
+        raise ValueError("Setup does not contain the verified update ZIP")
     return files + [archive.with_name(archive.name + ".sig")]
