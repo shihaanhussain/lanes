@@ -167,6 +167,8 @@ function setup(instrument,examiner) {
   fixtures.vpn_add={ok:true,message:"Added test profile"};
   fixtures.vpn_action={ok:true,message:"Simulated"};
   fixtures.vpn_label=true;
+  Object.assign(fixtures,{quick_open:true,vpn_site:true,speed_start:"Demo test disabled",speed_stop:true,rec_start:"Demo recording disabled",rec_stop:true,ai_switch:null,ai_forget:null,ai_connect:"Demo only",ai_allow:null,open_link:true});
+  fixtures.ai_state.fixed=[];
   const bridge = new Proxy({}, {get:(_,name)=> (...args)=>{
     if (name === "log_error") { w.bugs.add(String(args[0]).split("\n").slice(0,2).join(" ")); return Promise.resolve(); }
     w.calls.push(name);
@@ -791,7 +793,37 @@ async function workspaceTest(){
   await visit("index.html");
 }
 
+async function responseTest(){
+  await visit('index.html');await size(1440,'light');
+  await js(`Object.assign(walk.data,{vpn_site:true,quick_open:true,speed_start:"Demo",rec_start:"Demo",open_link:true,ai_switch:null});walk.data.ai_state.fixed=[];openQuick();document.querySelector("#q-vpn").click()`);
+  await wait(350);
+  const trigger=async(selector,test)=>{
+    await js(`walk.calls.length=0;document.querySelector('${selector}').click();void 0`);await wait(130);
+    await check("Control did not respond "+selector,test);
+  };
+  await trigger('[data-do=guide]','walk.calls.includes("vpn_site")');
+  await js('$("#vpn-panel").close();$("#quick").close();shellGo("speed");void 0');await wait(200);
+  for(const [key,test] of [["b",'walk.calls.includes("speed_start")'],["/",'!$("#sp-filter").hidden'],["c",'document.documentElement.style.getPropertyValue("--a")!==window.oldAccent'],["?",'$("#sp-dialog").open'],["s",'$("#sp-dialog").open']]){
+    await js('window.oldAccent=document.documentElement.style.getPropertyValue("--a")');
+    await trigger('[data-sp="'+key+'"]',test);
+    if(key==='s')await trigger('#sp-dialog form button','!$("#sp-dialog").open');
+    await js('$("#sp-dialog").close()');
+  }
+  await js('window.pickCount=0;$("#photo-file").onclick=e=>{e.preventDefault();window.pickCount++};void 0');await trigger("#own-photo","window.pickCount===1");
+  await trigger('[data-native="ms-settings:personalization-lighting"]','walk.calls.includes("open_link")');
+  await trigger('[data-rec=screen]','walk.calls.includes("rec_start")');
+  for(const [cmd,test] of [['add','AI.work==="add"'],['lines','AI.work==="lines"'],['layout','!!document.querySelector(".pop")'],['forget','!!document.querySelector(".modal-bg,dialog[open]")'],['pc','!!document.querySelector(".pop")'],['busy','!!document.querySelector(".pop")'],['search','!!document.querySelector(".pop")']]){
+    await visit("index.html");await js('walk.data.ai_state.fixed=[];shellGo("ai");void 0');await wait(250);
+    let sel='#v-ai [data-'+(['pc','busy','search'].includes(cmd)?'may':'do')+'='+cmd+']';
+    await trigger(sel,test);
+  }
+  await visit("onphone.html");await js('key="demo";window.fetch=async(url,o)=>{walk.calls.push(String(url));return new Response(JSON.stringify({pc:"Demo",rights:["sound","mode","jobs","modes"],modes:["Work","Play"],inbox:[],jobs:[],sound:{can:"play",volume:40}}))};show()');await wait(200);
+  await js('window.pickCount=0;document.getElementById("files").onclick=e=>{e.preventDefault();window.pickCount++};void 0');await trigger("#send","window.pickCount===1");
+  await trigger("#play","!!walk.calls.length");await js("window.confirm=()=>true;void 0");await trigger("#leave","!key");
+}
+
 async function run(){
+  if (process.argv.includes("--responses")) return responseTest();
   if (process.argv.includes("--matrix")) return matrixTest();
   if (process.argv.includes("--quick-search")) return quickSearchTest();
   if (process.argv.includes("--toolbox")) return toolboxTest();
