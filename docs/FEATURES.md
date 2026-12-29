@@ -34,6 +34,15 @@ changes mid-copy, a partial file may remain beside the backup for manual inspect
   and junctions are skipped. EFS-encrypted files, protected locations, unavailable media,
   write errors and insufficient free space stop the run. A 256 MiB free-space reserve applies.
 
+## Toolbox
+
+Lanes 1.81.0 combines File Power, Productivity and the expanded Toolbox in one release.
+The Toolbox now contains 240 local tools. The PDF group can inspect, reorder, rotate,
+compress, duplicate or remove pages and add watermarks or page numbers. Use Save a copy
+to keep the original. The new PDF tools accept up to 8 MiB and 400 pages. Encrypted
+documents and edits to interactive or signed forms are unsupported. See the
+[Toolbox inventory and limits](TOOLBOX-180.md).
+
 ## Productivity
 
 - **Read screen text** in All tools lets you drag over words or click a window. Windows uses its installed OCR languages to recognize the selection locally. Review the text and choose Copy text if needed. Lanes saves no screenshot in this mode. Game-mode capture restrictions still apply.

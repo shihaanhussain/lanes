@@ -565,6 +565,10 @@ async function productivityTest(){
   await js(`localStorage.removeItem("lanes-text-shortcuts");navigator.clipboard.writeText=async text=>walk.copied=text;runTool("Text shortcuts");void 0`);
   await js(`$(".pd-box [maxlength='48']").value="greet";$(".pd-box textarea").value="<b>Welcome</b>";$(".pd-box [data-save]").click();$(".pd-box .pd-list button:last-child").click();void 0`);
   await check("Expansion copied wrong text", 'walk.copied==="<b>Welcome</b>" && !$(".pd-box .pd-list b")');
+  await js(`$(".pd-box .pd-list button").click();void 0`);
+  await check("Shortcut editing missing", '$(".pd-box textarea").value==="<b>Welcome</b>"');
+  await js(`$(".pd-box [data-new]").click();void 0`);
+  await check("New shortcut failed to reset the editor or disturbed saved entries", 'document.activeElement===$(".pd-box input[maxlength]") && !$(".pd-box textarea").value && $(".pd-box .pd-list button").textContent==="greet"');
   await js(`$(".pd-box [data-close]").click();walk.data.shots_take={words:"<b>sample</b>"};runTool("Read screen text");void 0`);
   await wait(250);
   await check("OCR preview should require explicit copy", 'walk.copied==="<b>Welcome</b>" && $(".pd-box textarea")?.value==="<b>sample</b>"');
@@ -850,7 +854,7 @@ async function run(){
   if (process.argv.includes("--workspace")) return workspaceTest();
   if (process.argv.includes("--vpn")) return vpnTest();
   if (process.argv.includes("--road")) return roadTest();
-  await productivityTest(); await matrixTest(); await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
+  await responseTest(); await productivityTest(); await matrixTest(); await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
   await roadTest(); await vpnTest(); await visit("index.html");
   for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
     await visit("index.html");
