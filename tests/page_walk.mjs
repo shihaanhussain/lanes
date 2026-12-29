@@ -548,6 +548,19 @@ async function run(){
   if (process.argv.includes("--road")) return roadTest();
   await pagesOf169(); await regression();
   await roadTest(); await visit("index.html");
+  for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
+    await visit("index.html");
+    await size(width,theme);
+    await js('toolsOpen(false);walk.calls.length=0');
+    await check("Quit unreachable at "+width, '(()=>{const b=$("#header-quit"), r=b.getBoundingClientRect();return b.innerText==="Quit" && r.right<=innerWidth && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b})()');
+    await js('$("#header-quit").click()');
+    await check("Quit skipped confirmation", '!!$(".modal-bg [data-ok]") && !walk.calls.includes("quit")');
+    await js('$(".modal-bg [data-x]").click()');
+    await check("Quit cancelled incorrectly", '!$(".modal-bg") && !walk.calls.includes("quit")');
+    await js('$("#header-quit").click();$(".modal-bg [data-ok]").click()');
+    await check("Quit did not request exactly one clean exit", 'walk.calls.filter(n=>n==="quit").length===1 && !walk.calls.includes("hide")');
+  }
+  await visit("index.html");
   if (process.argv.includes("--quick")) return;
   await endurance();
   const routes=await pages();
