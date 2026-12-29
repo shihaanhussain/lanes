@@ -134,6 +134,27 @@ class Tests(unittest.TestCase):
             self.assertFalse(audio._watch)
             self.assertFalse(audio._starting)
 
+    def test_failed_inventory_is_atomic_when_last_other_watcher_exits(self):
+        first,second="a"*24,"b"*24
+        sessions={first:audio.Reconnect("Speaker"),second:audio.Reconnect("Headset")}
+        class ExitAfterInventoryLock:
+            def __enter__(self):
+                pass
+            def __exit__(self,*args):
+                if self.failed:
+                    audio._watch.pop(second,None)
+            failed=False
+        lock=ExitAfterInventoryLock()
+        def offline(_):
+            lock.failed=True
+            raise OSError
+        with patch.dict(audio._watch,sessions,clear=True), patch.object(audio,"_lock",lock),                 patch.object(audio.sound_modes,"audio",return_value=nullcontext(None)),                 patch.object(audio,"endpoints",side_effect=offline):
+            rows=audio.bluetooth(first,"stop")
+            self.assertTrue(sessions[first].stop.is_set())
+            self.assertFalse(audio._watch)
+            self.assertEqual(rows,[dict(key=second,name="Headset",connected=None,auto=True)])
+            self.assertIsNone(audio.bluetooth(second,"stop"))
+
     def test_missing_endpoint_can_be_stopped_from_quick_controls(self):
         key="4"*24
         visible={"key":key,"name":"Headset","connected":False}

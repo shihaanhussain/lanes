@@ -144,17 +144,20 @@ def bluetooth(key=None,action=None):
         with sound_modes.audio() as A:
             visible={row["key"]:row for row,_ in endpoints(A)}
     except _reconnect_errors:
+        # Check availability and capture stoppable sessions in one snapshot.
         with _lock:
-            # A failed read must still leave a way to stop any running watcher.
-            if not _watch:
-                if action=="stop":
-                    return None  # stop succeeded, inventory could not be read
-                raise
+            watchers=_watch.copy()
+        if not watchers:
+            if action=="stop":
+                return None  # stop succeeded, inventory could not be read
+            raise
         visible={}
-    with _lock:
-        rows=[dict(row,auto=key in _watch) for key,row in visible.items()]
-        rows.extend(dict(key=key,name=session.name,connected=None,auto=True)
-                    for key,session in _watch.items() if key not in visible)
+    else:
+        with _lock:
+            watchers=_watch.copy()
+    rows=[dict(row,auto=key in watchers) for key,row in visible.items()]
+    rows.extend(dict(key=key,name=session.name,connected=None,auto=True)
+                for key,session in watchers.items() if key not in visible)
     return rows
 
 
