@@ -1081,6 +1081,10 @@ class Api(controls.Controls):
         import image_viewer
         return image_viewer.read_image(path, thumbnail)
 
+    def toolbox_pdf(self, action, options, encoded):
+        import toolbox_pdf
+        return toolbox_pdf.run(action, options, encoded)
+
     def viewer_pick(self):
         import webview
         selected = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=(

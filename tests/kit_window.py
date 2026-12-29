@@ -9,7 +9,7 @@ probe="""
         page.send("shellGo('toolbox')")
         until(lambda:page.send("document.querySelectorAll('#kit-groups button').length===12"))
         assert page.send("typeof showSaveFilePicker==='function'")
-        assert page.send("Array.from(document.querySelectorAll('#kit-groups small')).reduce((n,b)=>n+Number(b.textContent),0)===195")
+        assert page.send("Array.from(document.querySelectorAll('#kit-groups small')).reduce((n,b)=>n+Number(b.textContent),0)===240")
         page.send("document.querySelector('#kit-list [data-star]').click()")
         assert page.send("document.querySelectorAll('#kit-stars [data-open]').length===1")
         page.send("document.querySelector('#kit-stars [data-star]').click()")
@@ -29,6 +29,26 @@ probe="""
             until(lambda:page.send("document.getElementById('kit-cancel').hidden"))
             return page.send("document.getElementById('kit-output').value")
         assert run("Uppercase","hello")=="HELLO"
+        assert run("Add or subtract days","2028-02-28 1")=="2028-02-29"
+        import io, base64, pypdf
+        sample=io.BytesIO()
+        w=pypdf.PdfWriter()
+        w.add_blank_page(350, 540)
+        w.write(sample)
+        page.send('''(() => {
+          const el=id=>document.getElementById("kit-"+id);
+          el("clear").click();
+          el("search").value="Inspect PDF metadata";
+          el("search").dispatchEvent(new Event("input"));
+          el("list").querySelector("[data-open]").click();
+          const file=new File([Uint8Array.from(atob("'''+base64.b64encode(sample.getvalue()).decode()+'''"),c=>c.charCodeAt(0))],"check.pdf");
+          const transfer=new DataTransfer();
+          transfer.items.add(file);
+          el("file").files=transfer.files;
+          el("run").click();
+        })()''')
+        until(lambda:page.send("document.getElementById('kit-output').value.includes('350.0')"))
+        print("PASS PDF inspection via the real bridge",flush=True)
         assert run("CONSTANT_CASE","Master Plan")=="MASTER_PLAN"
         assert run("Bump semantic version","1.2.3 patch")=="1.2.4"
         assert "rgb(255 0 0)" in run("Hex to RGB","#ff0000")
