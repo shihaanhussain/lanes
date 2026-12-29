@@ -1,0 +1,87 @@
+/* Matrix is opt-in. The preset chooses light, the style alone follows the user's palette. */
+@font-face{font-family:"Lanes Dots";src:url("fonts/LanesDots.ttf") format("truetype");font-display:swap}
+.lk-pic.Matrix{font-family:"Lanes Dots",monospace!important;text-transform:uppercase;font-weight:400!important}
+:root[data-style=Matrix]{
+  --mono:Consolas,"Lucida Console",monospace;--display:var(--mono);
+  --dot:color-mix(in srgb,var(--ink) 23%,transparent);
+  --paper:radial-gradient(circle at 16px 16px,var(--dot) 1px,transparent 1.25px) 0 0/144px 144px;
+  --panel:color-mix(in srgb,var(--page) 94%,var(--ink));
+}
+:root[data-style=Matrix][data-theme=light]{
+  --page:#f4f4f4;--panel:#ececec;--card:#fdfdfd;--soft:#ededed;--soft-2:#ddd;
+  --ink:#101010;--ink-2:#333;--muted:#606060;--line:#00000014;--line-strong:#00000032;
+}
+[data-style=Matrix] .app[data-workspace]{--gap:10px;--edge:clamp(12px,1vw,20px)}
+[data-style=Matrix] .app[data-workspace]:not(.pic) main{background:var(--paper),var(--page)}
+[data-style=Matrix] .app[data-workspace] :is(#workspace-nav,main>header){background:var(--card);box-shadow:none}
+[data-style=Matrix] .app :is(#logo,#place-title,#h-alt .tx2 h2,.ws-heading h2,.card-head>h2,.lk-pic.Matrix){
+  font-family:"Lanes Dots",var(--mono)!important;font-weight:400!important;text-transform:uppercase;font-synthesis:none;color:var(--ink)!important
+}
+[data-style=Matrix] .app #logo{font-size:21px}
+[data-style=Matrix] .app #logo img{display:none}
+[data-style=Matrix] .app #logo small{font:12px var(--mono)!important;text-transform:none}
+[data-style=Matrix] .app #place-title{font-size:24px}
+[data-style=Matrix] .app :is(.ws-heading h2,.card-head>h2){font-size:20px}
+[data-style=Matrix] .app :is(#workspace-nav [data-ws],#workspace-nav summary,.ws-pin,.ws-all,.ws-heading button,#header-quit,.ws-metrics button,.ws-detail,.go){text-transform:uppercase;font-weight:400!important}
+[data-style=Matrix] .app #workspace-nav [data-ws]{font-size:14px;color:var(--ink-2);border-radius:5px}
+[data-style=Matrix] .app #workspace-nav [data-ws][aria-current=page]{background:none;color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+[data-style=Matrix] .app #workspace-nav [data-ws]:hover{background:var(--soft)}
+[data-style=Matrix] .app :is(.card,#sheet,#ws-search,.modal,.sec-row){border-radius:7px!important;box-shadow:none}
+[data-style=Matrix] .app.row:not(.classic-home):not(.look-on) #h :is(#h-alt,#h-ctl,#ws-stats,#ws-memory){
+  border:0!important;border-radius:8px!important;box-shadow:none!important;background:var(--paper),var(--panel)!important
+}
+[data-style=Matrix] .app.row #h #h-alt .ws-road{filter:none;opacity:.86}
+[data-style=Matrix] .ws-road path{stroke:var(--ink);stroke-dasharray:.1 7;stroke-linecap:round}
+[data-style=Matrix] .ws-road path:not(:nth-of-type(4n+1)){display:none}
+[data-style=Matrix] .app.row #h #h-alt .li .ws-pin,
+[data-style=Matrix] .app.row #h #h-ctl>*{border:0!important;box-shadow:none!important;background:none!important}
+[data-style=Matrix] .app.row #h #h-alt .li .ws-pin:is(:hover,:focus-visible){text-decoration:underline;text-underline-offset:4px}
+[data-style=Matrix] .app.row #h #h-alt .go{background:var(--ink)!important;color:var(--page)!important;border-radius:5px!important}
+[data-style=Matrix] .app #h #ws-memory .ws-app svg{background:transparent;color:var(--ink)}
+[data-style=Matrix] .app #h .ws-app{font-size:14px}
+[data-style=Matrix] .app #h #h-ctl button:hover{outline:1px solid var(--line-strong)}
+
+[data-style=Matrix][data-theme=light]:root{
+  --panel:color-mix(in srgb,var(--a,#181818) 9%,white);
+  --page:color-mix(in srgb,var(--a,#181818) 5%,white);
+  --soft:var(--panel);
+}
+[data-style=Matrix][data-theme=dark]:root:not([data-black]){
+  --panel:color-mix(in srgb,var(--a,#a4bcff) 8%,#101421);
+  --card:#141824;--page:#0c0f17;--soft:var(--panel)
+}
+[data-style=Matrix] .app.row #h #h-alt .go{background:var(--accent)!important;color:var(--page)!important}
+[data-style=Matrix] .app.row #h #h-alt.on .go{background:var(--ink)!important}
+[data-style=Matrix] .ws-road path{stroke:var(--accent)}
+[data-style=Matrix] #kit-browser h3{font:400 20px "Lanes Dots",var(--mono)!important;text-transform:uppercase;color:var(--ink)}
+[data-style=Matrix] .app #ws-place{font:400 23px "Lanes Dots",var(--mono)!important;text-transform:uppercase}
+[data-style=Matrix] #kit-controls[data-layout=browser] #kit-browser{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto}
+[data-style=Matrix] #kit-controls[data-layout=browser] aside{grid-row:auto;border:0;padding:0}
+[data-style=Matrix] #kit-controls[data-layout=browser] aside h3{display:none}
+[data-style=Matrix] #kit-controls[data-layout=browser] #kit-groups{display:flex;overflow:auto;gap:14px}
+[data-style=Matrix] #kit-controls[data-layout=browser] #kit-groups button{flex:none;width:auto;text-transform:uppercase;padding:12px 3px;color:var(--muted);font-size:14px}
+[data-style=Matrix] #kit-controls[data-layout=browser] #kit-groups button:is(:hover,[aria-pressed=true]){text-decoration:underline;text-underline-offset:4px;color:var(--ink);background:none}
+[data-style=Matrix] #kit-controls[data-layout=browser] #kit-groups :is(svg,small){display:none}
+[data-style=Matrix] #kit-controls[data-layout=browser] #kit-list{grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:8px}
+[data-style=Matrix] #kit-controls[data-layout=browser] .kit-row{background:var(--panel);border:0;border-radius:7px;min-height:64px}
+#matrix-tools{display:none}
+@media(min-height:900px) and (min-width:1200px){
+  [data-style=Matrix] .app.row:not(.classic-home):not(.look-on):not(.no-read) #h{
+    grid-template-rows:minmax(320px,1fr) minmax(315px,1fr) clamp(60px,7.5vh,88px) auto
+  }
+  [data-style=Matrix] .app.row:not(.classic-home):not(.look-on):not(.no-read) #h #matrix-tools{
+    display:grid;grid-column:1/-1;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--gap)
+  }
+}
+#matrix-tools button{background:var(--panel);border:0;color:var(--ink);border-radius:7px;display:flex;gap:10px;align-items:center;justify-content:center;cursor:pointer;text-transform:uppercase;font-size:14px}
+#matrix-tools button:hover{background:var(--ink);color:var(--page)}
+#matrix-tools button:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+@media(max-width:1380px){#matrix-tools button{flex-direction:column;gap:4px;font-size:13px}}
+@media(min-width:891px){
+  [data-style=Matrix] .app.row:not(.classic-home):not(.look-on):not(.no-read) #v-overview #h{height:100%!important}
+  [data-style=Matrix] .app.row:not(.classic-home):not(.look-on) #h #h-ctl{padding-block:14px}
+  [data-style=Matrix] .app.row:not(.classic-home):not(.look-on) #h #ws-memory{padding-block:16px}
+}
+[data-style=Matrix] .app #kit-controls #kit-browser h3{color:var(--ink)!important}
+
+

@@ -16,10 +16,18 @@ const SHADES = { Blue: [["Lanes blue", "#2f55d8"], ["Sky", "#1c7bc0"], ["Navy", 
   Yellow: [["Gilded", "#7f6210"], ["Honey", "#b07a08"], ["Sand", "#d8bf69"], ["Lemon", "#8f8408"]], Orange: [["Ember", "#b8431f"], ["Tangerine", "#cc5a10"], ["Bronze", "#8d5a2a"], ["Peach", "#c46a45"]], Red: [["Ruby", "#b3203a"], ["Tomato", "#c8392b"], ["Wine", "#7f2438"], ["Coral", "#d0505a"]],
   Pink: [["Bloom", "#b03a6c"], ["Neon", "#c2268f"], ["Rose", "#b85b7c"], ["Berry", "#8c2a66"]], Purple: [["Haze", "#6a55b0"], ["Violet", "#7a3fd0"], ["Indigo", "#4a45b8"], ["Lilac", "#9068c4"]], Grey: [["Mono", "#3d4048"], ["Steel", "#5a6b7d"], ["Stone", "#6f675e"], ["Silver", "#7d828c"]] };
 const COLOURS = Object.fromEntries(Object.values(SHADES).flat());
-const FONT = { Normal: '"Segoe UI Variable Display","Segoe UI",sans-serif', Terminal: '"Cascadia Mono",Consolas,monospace', Pixel: '"VT323",monospace', Blueprint: '"Chakra Petch",sans-serif', Print: '"Source Serif 4",Georgia,serif', Soft: '"Manrope",sans-serif', Poster: '"Archivo",sans-serif', Glass: '"Segoe UI Variable Display","Segoe UI",sans-serif', Bold: '"Inter","Segoe UI",sans-serif' }, STYLES = Object.keys(FONT);
+const FONT = { Matrix: '"Lanes Dots",Consolas,monospace', Normal: '"Segoe UI Variable Display","Segoe UI",sans-serif', Terminal: '"Cascadia Mono",Consolas,monospace', Pixel: '"VT323",monospace', Blueprint: '"Chakra Petch",sans-serif', Print: '"Source Serif 4",Georgia,serif', Soft: '"Manrope",sans-serif', Poster: '"Archivo",sans-serif', Glass: '"Segoe UI Variable Display","Segoe UI",sans-serif', Bold: '"Inter","Segoe UI",sans-serif' }, STYLES = Object.keys(FONT);
 // A theme sets everything at once; every part can still be changed below it.
 // [style, colour, light, bars, frames, backdrop, page and words in the little picture]
-const THEMES = { Lanes: ["Normal", "#2f55d8", "Auto", "Solid", "Square", "Plain", "#f3f4f8", "#12151c"], "Lanes terminal": ["Terminal", "#2f55d8", "Dark", "Solid", "Square", "Plain", "#0c0f17", "#e2e5ec"], "Green screen": ["Terminal", "#2f8f4a", "Black", "Blocks", "Square", "Plain", "#000", "#e2e5ec"], "Old amber": ["Terminal", "#b07a08", "Dark", "Blocks", "Square", "Plain", "#14100a", "#ece4d6"], "Midnight sand": ["Bold", "#d8bf69", "Dark", "Solid", "Square", "Plain", "#141311", "#ebe6dc", "#d8bf69"], "Paper sand": ["Bold", "#7f6210", "Light", "Solid", "Square", "Plain", "#f1ede4", "#1b1916"], Arcade: ["Pixel", "#c2268f", "Dark", "Blocks", "Square", "Plain", "#130b12", "#efe2ec"], "8-bit sky": ["Pixel", "#1c7bc0", "Light", "Blocks", "Square", "Plain", "#eaf2f8", "#10202c"],
+const matrix = (accent, paper, light="Light") => ["Matrix", accent, light, "Thin", "Square", "Plain", paper, light==="Light"?"#111":"#fff"];
+const THEMES = {
+  "Dot Matrix": matrix("#181818","#ececec"),
+  "Dot Cobalt": matrix("#2545bc","#e3e9fb"),
+  "Dot Sage": matrix("#17644d","#e0eee7"),
+  "Dot Rose": matrix("#9f304e","#f5e3e7"),
+  "Dot Sand": matrix("#87460d","#f2e7d9"),
+  "Dot Midnight": matrix("#a4bcff","#1b2130","Dark"),
+  Lanes: ["Normal", "#2f55d8", "Auto", "Solid", "Square", "Plain", "#f3f4f8", "#12151c"], "Lanes terminal": ["Terminal", "#2f55d8", "Dark", "Solid", "Square", "Plain", "#0c0f17", "#e2e5ec"], "Green screen": ["Terminal", "#2f8f4a", "Black", "Blocks", "Square", "Plain", "#000", "#e2e5ec"], "Old amber": ["Terminal", "#b07a08", "Dark", "Blocks", "Square", "Plain", "#14100a", "#ece4d6"], "Midnight sand": ["Bold", "#d8bf69", "Dark", "Solid", "Square", "Plain", "#141311", "#ebe6dc", "#d8bf69"], "Paper sand": ["Bold", "#7f6210", "Light", "Solid", "Square", "Plain", "#f1ede4", "#1b1916"], Arcade: ["Pixel", "#c2268f", "Dark", "Blocks", "Square", "Plain", "#130b12", "#efe2ec"], "8-bit sky": ["Pixel", "#1c7bc0", "Light", "Blocks", "Square", "Plain", "#eaf2f8", "#10202c"],
   Blueprint: ["Blueprint", "#2f55d8", "Dark", "Solid", "Square", "Plain", "#141c3a", "#e4e9f8"], Draftsman: ["Blueprint", "#5a6b7d", "Light", "Thin", "Square", "Plain", "#eef1f4", "#1b222b"], "Morning paper": ["Print", "#b3203a", "Light", "Solid", "Square", "Plain", "#f7f5ef", "#17160f"], "Night edition": ["Print", "#b07a08", "Dark", "Solid", "Square", "Plain", "#15140f", "#f0ece1"], Candy: ["Soft", "#b03a6c", "Light", "Solid", "Square", "Plain", "#f6dde8", "#3a1526"], Lavender: ["Soft", "#7a3fd0", "Dark", "Solid", "Square", "Plain", "#241d33", "#ece6f6"],
   "Big red": ["Poster", "#b3203a", "Light", "Solid", "Square", "Plain", "#b3203a", "#fff", "#fff"], "Lanes poster": ["Poster", "#2f55d8", "Dark", "Solid", "Square", "Plain", "#2f55d8", "#fff", "#fff"], Frosted: ["Glass", "#1c7bc0", "Light", "Solid", "Square", "Plain", "linear-gradient(120deg,#a9d3f0,#e6cdf0,#c3ece6)", "#10202c"], "Night glass": ["Glass", "#4a45b8", "Dark", "Solid", "Square", "Plain", "linear-gradient(120deg,#3a3a80,#4a2a55,#1c4048)", "#eef0fa"], "Northern night": ["Normal", "#0c7564", "Dark", "Solid", "Square", "Northern lights", "linear-gradient(#0b2a33,#06151c)", "#e6f1ee"], Hills: ["Normal", "#b8431f", "Light", "Solid", "Square", "Paper hills", "linear-gradient(#fbf1ea,#eecdb9)", "#2a1a12"] };
 const opts = (k, list) => `<div class="lk-o" role="group" aria-label="${k}">${list.map(v => `<button data-lk="${k}" data-to="${v}">${v}</button>`).join("")}</div>`;
@@ -51,7 +59,7 @@ function apply() {
   qa("[data-lk]", look).forEach(b => { const k = b.dataset.lk, v = b.dataset.to; b.setAttribute("aria-pressed", String(k === "theme" ? isTheme(THEMES[v]) : k === "colour" ? v === c : k === "light" ? v.toLowerCase() === light() : P[k] === v)); });
   q("#lk-name").textContent = Object.keys(COLOURS).find(n => COLOURS[n] === c) || "Your own " + c; own.value = c; own.parentElement.classList.toggle("on", !Object.values(COLOURS).includes(c));
   for (const k of ["bar", "frame", "move"]) { const g = q(`[aria-label="${k}"]`, look); g.hidden = g.previousElementSibling.hidden = !(k === "frame" ? framed() : on()); }
-  if (on()) beat(); else q("#lv-now").classList.remove("on");
+  if (on() && P.style !== "Matrix") beat(); else q("#lv-now").classList.remove("on");
 }
 const save = () => { try { localStorage.setItem("lanes-style", JSON.stringify(P)); } catch { toast("This look will last until Lanes closes."); } };
 const paint = c => { Look.L.own = c; Look.apply(); Look.save(); apply(); };
@@ -115,9 +123,9 @@ area.innerHTML = `<div class="three"><fieldset><legend class="g">SPEED NOW</lege
 const flow = Array(44).fill(0), bigs = qa("big", area); let rate = 0, at = 0, frame = 0, next = 0, asking = false;
 const clock = s => s == null ? "—" : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, 0)}`;
 async function beat() {  // a reading a second while something downloads, one every four when nothing does; none when hidden or Normal
-  clearTimeout(next); if (!on() || document.hidden || asking || !window.pywebview?.api) return;
+  clearTimeout(next); if (!on() || P.style === 'Matrix' || document.hidden || asking || !window.pywebview?.api) return;
   let live = null; asking = true; try { live = await call("dl_live"); } catch { /* the next reading tries again */ } finally { asking = false; }
-  if (!on() || document.hidden) return;
+  if (!on() || P.style === 'Matrix' || document.hidden) return;
   const busyNow = !!live?.length; next = setTimeout(beat, busyNow ? 1000 : 4000);
   lineNow.classList.toggle("on", busyNow); area.classList.toggle("on", busyNow);
   if (!busyNow) { rate = at = 0; flow.fill(0); clearTimeout(frame); return; }

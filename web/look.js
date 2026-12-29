@@ -10,7 +10,9 @@ const Look = (() => {
     layout: "One row", size: "Normal", used: false, read: true, clock: true, ctl: true, dock: true, top: true, dnames: true, pins: null };
   const reduced = matchMedia("(prefers-reduced-motion: reduce)"), root = document.documentElement, app = $(".app"), panel = $("#look");
   let photo = null, weather = null, bits = null, cap = 0, flash = 0, nextFlash = 5, bulbs = 0, raf = 0, last = 0, arrived = 0;
-  try { Object.assign(L, JSON.parse(localStorage.getItem("lanes-ui-look")) || {}); } catch { /* first run, or storage is off */ }
+  try {
+    if (!localStorage.getItem("lanes-ui-look") && JSON.parse(localStorage.getItem("lanes-style"))?.style === "Matrix") L.own = "#181818";
+    Object.assign(L, JSON.parse(localStorage.getItem("lanes-ui-look")) || {}); } catch { /* first run, or storage is off */ }
 
   const save = () => { try { localStorage.setItem("lanes-ui-look", JSON.stringify(L)); } catch { toast("This look will last until Lanes closes."); } };
   const light = () => localStorage.getItem("lanes-theme") || "auto";

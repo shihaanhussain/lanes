@@ -15,10 +15,10 @@ const fail = msg => problems.add(msg);
 let edge, socket, base, serial = 0, closed = false;
 const server = createServer((req,res) => {
   const name = req.url.split("?")[0].slice(1) || "index.html";
-  const type = {js:"text/javascript", css:"text/css", html:"text/html", png:"image/png"}[name.split(".").pop()];
+  const type = {js:"text/javascript", css:"text/css", html:"text/html", png:"image/png",ttf:"font/ttf",woff2:"font/woff2"}[name.split(".").pop()];
   res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; form-action 'none'");
   if (req.method === "POST") { res.writeHead(403); return res.end(); }
-  if (type && /^[a-z0-9_.-]+$/i.test(name)) {
+  if (type && (/^[a-z0-9_.-]+$/i.test(name) || /^fonts\/[a-z0-9_-]+\.(ttf|woff2)$/i.test(name))) {
     try {
       const data = readFileSync(join(site,name));
       res.setHeader("Content-Type",type);
@@ -558,6 +558,25 @@ async function roadTest(){
   await check("Idle page never released","lanesCanRest()");
   await send("Emulation.setFocusEmulationEnabled",{enabled:false});
 }
+async function matrixTest(){
+  await visit("index.html");
+  await js("localStorage.clear()"); await visit("index.html");
+  await js('document.fonts.ready.then(()=>true)');
+  await check("Default Dot Matrix theme missing",`document.documentElement.dataset.theme==="light" && document.querySelector('[data-to="Dot Matrix"]').ariaPressed==="true" && document.fonts.check('22px "Lanes Dots"')`);
+  for(const [width,height] of [[1680,960],[1200,900],[960,720]]){
+    await send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
+    await wait(180);
+    await check("Matrix tool row at "+width,`$("#matrix-tools").children.length===6 && Boolean($("#matrix-tools").offsetWidth)===${width>=1200} && $("#h").scrollWidth <= $("#h").clientWidth+1`);
+  }
+  for(const theme of ["Dot Cobalt","Dot Sage","Dot Rose","Dot Sand","Dot Midnight","Lanes"]){
+    await js(`document.querySelector('[data-to="${theme}"][data-lk=theme]').click()`);
+    await wait(300);
+    await check("Theme selection "+theme,`document.querySelector('[data-to="${theme}"][data-lk=theme]').ariaPressed==="true"`);
+  }
+  await visit("index.html");
+  await check("Existing Lanes appearance replaced",'Styles.P.style==="Normal" && !$("#matrix-tools").offsetWidth');
+  await js("localStorage.clear()");
+}
 async function typewriterTest(){
   await visit("index.html");
   for (const [style, font] of [["Classic","Courier New"],["Modern","Consolas"],["Compact","Lucida Console"]]){
@@ -767,12 +786,13 @@ async function workspaceTest(){
 }
 
 async function run(){
+  if (process.argv.includes("--matrix")) return matrixTest();
   if (process.argv.includes("--quick-search")) return quickSearchTest();
   if (process.argv.includes("--toolbox")) return toolboxTest();
   if (process.argv.includes("--workspace")) return workspaceTest();
   if (process.argv.includes("--vpn")) return vpnTest();
   if (process.argv.includes("--road")) return roadTest();
-  await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
+  await matrixTest(); await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
   await roadTest(); await vpnTest(); await visit("index.html");
   for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
     await visit("index.html");

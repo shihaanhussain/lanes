@@ -6,12 +6,21 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="overview.css">
+<link rel="stylesheet" href="matrix.css">
 <link rel="stylesheet" href="archives.css">
 <link rel="stylesheet" href="clips.css">
 <link rel="stylesheet" href="window_layouts.css">
 <link rel="stylesheet" href="image_viewer.css">
 <script>/* theme before first paint: no flash */
-  (function () { var t = localStorage.getItem("lanes-theme") || "auto";
+  (function () {
+    // Keep saved appearances intact, including an explicit Auto setting.
+    if (["lanes-theme","lanes-style","lanes-ui-look"].every(k => localStorage.getItem(k) === null)) {
+      try {
+        localStorage.setItem("lanes-style", JSON.stringify({style:"Matrix", bar:"Thin", move:"Off"}));
+        localStorage.setItem("lanes-theme", "light");
+      } catch { /* storage unavailable */ }
+    }
+    var t = localStorage.getItem("lanes-theme") || "auto";
     var dark = t === "dark" || t === "black" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light"; })();
 </script>

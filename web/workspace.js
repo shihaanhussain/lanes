@@ -88,6 +88,19 @@ window.Workspace = (() => {
     <section id="ws-memory">${heading("Memory by app","View all")}<div class="ws-app">Reading memory…</div></section>
     <div id="ws-links"><span id="ws-power"></span><span id="ws-engine"></span></div>`);
   $("#ws-memory button").onclick=()=>showHogs("all");
+  const shortcuts = document.createElement("nav");
+  shortcuts.id = "matrix-tools";
+  shortcuts.setAttribute("aria-label","Home shortcuts");
+  for(const name of ["Archives","Clipboard history","Window layouts","Image viewer","Downloads","Toolbox"]){
+    const item=ALL.find(t=>t[0]===name);
+    if(!item) continue;
+    const button=document.createElement("button");
+    button.type="button";
+    button.innerHTML=icon(item[1])+"<span>"+esc(name)+"</span>";
+    button.onclick=()=>runTool(name);
+    shortcuts.append(button);
+  }
+  $("#ws-links").before(shortcuts);
   const dialog=document.createElement("dialog");
   dialog.id="ws-dialog";
   dialog.setAttribute("aria-labelledby","ws-dialog-title");
