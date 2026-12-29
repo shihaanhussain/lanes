@@ -16,7 +16,7 @@ const userDrafts = new Set();
 let busyActions = 0;
 document.addEventListener("input", e => {
   const el = e.target;
-  if (!e.isTrusted || !el.matches('textarea,input:not([type]),input:is([type=text],[type=url],[type=search],[type=number],[type=email],[type=password]),[contenteditable]')) return;
+  if (el.id==="kit-search" || !e.isTrusted || !el.matches('textarea,input:not([type]),input:is([type=text],[type=url],[type=search],[type=number],[type=email],[type=password]),[contenteditable]')) return;
   userDrafts.add(el);
 }, true);
 window.lanesCanRest = () => {
@@ -24,6 +24,7 @@ window.lanesCanRest = () => {
     if (el.isConnected && (el.value ?? el.textContent)) return false;
     userDrafts.delete(el);
   }
+  if (window.lanesKitBusy) return false;
   if (busyActions || document.querySelector("dialog[open],.modal-bg,[aria-modal=true]:not([hidden])")) return false;
   const pending = window.pywebview?._returnValuesCallbacks;
   return !!api && !!pending && !Object.values(pending).some(group => Object.keys(group).length);
@@ -3118,6 +3119,20 @@ function showTab(v) {
   if (v === "speed") loadSpeed();
   if (v === "files") loadFiles();
   if (v === "memory") loadHogs();
+  if (v === "toolbox") {
+    if (window.openToolbox) window.openToolbox();
+    else if (!$("#kit-loader")) {
+      const script=document.createElement("script");
+      script.src="kit.js";
+      script.id="kit-loader";
+      script.onload=()=>window.openToolbox();
+      script.onerror=()=>{
+        script.remove();
+        $("#kit-status").textContent="Open Toolbox again to retry.";
+      };
+      document.head.append(script);
+    }
+  }
   if (v === "convert") loadConvert();
   if (v === "apps") loadApps();
   if (v === "torrents") loadTorrents();
@@ -3299,7 +3314,7 @@ async function nowClick(k, el) {
     run: async () => { const r = await call("now_look", l); toast(r.ok ? `${l} on ${r.ok} of ${r.of} screen${r.of === 1 ? "" : "s"}.` : "No screen took the look. Open Monitors to see why."); loadNow(); } })),
     "-", { label: "Open Monitors", run: () => goTab("monitors") }]);
 }
-const TAB_NAMES = { overview: "Home", files: "Files", apps: "Apps", torrents: "Torrents", phone: "Phone", ai: "AI", proxies: "Proxies", convert: "Convert", shots: "Screenshots", record: "Screen recorder", speed: "Internet speed", modes: "Modes", optimize: "Optimizer", mouse: "Mouse", vibrance: "Vibrance", monitors: "Monitors", smooth: "Smoothness", focus: "Focus", clean: "Clean", search: "Search", downloads: "Downloads", pc: "PC", settings: "Settings" };
+const TAB_NAMES = { overview: "Home", files: "Files", apps: "Apps", torrents: "Torrents", phone: "Phone", ai: "AI", proxies: "Proxies", toolbox: "Toolbox", convert: "Convert", shots: "Screenshots", record: "Screen recorder", speed: "Internet speed", modes: "Modes", optimize: "Optimizer", mouse: "Mouse", vibrance: "Vibrance", monitors: "Monitors", smooth: "Smoothness", focus: "Focus", clean: "Clean", search: "Search", downloads: "Downloads", pc: "PC", settings: "Settings" };
 function searchItems() {
   const out = [];
   for (const [v, name] of Object.entries(TAB_NAMES)) {

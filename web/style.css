@@ -1158,3 +1158,10 @@ main > header { flex: none; min-height: 68px; height: auto; padding: 0 28px; dis
 }
 @media (prefers-reduced-motion: reduce) { .ai-lane, .px-to, .ai-left i { transition: none; } }
 #look .lstyles { display: grid; gap: 2px; width: 100%; margin-top: 14px; padding: 12px 14px; text-align: left; border: 1px solid var(--line-strong); border-radius: 12px; } #look .lstyles:hover { background: var(--soft); } #look .lstyles span { color: var(--muted); font-size: 13px; }
+
+#kit-box {min-width:0}
+#kit-box textarea.field {width:100%;height:auto;resize:vertical;padding:10px;margin-top:8px;line-height:1.5}
+#kit-box select,#kit-box input {min-width:0;max-width:100%}
+#kit-box #kit-tool {flex:1 1 240px}
+#kit-box [hidden] {display:none}
+#kit-hint {white-space:pre-line;overflow-wrap:anywhere}

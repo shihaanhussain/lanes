@@ -1,0 +1,47 @@
+"use strict";
+// Only this local, short-lived worker imports the tool implementations.
+const catalog = [];
+const modules = {
+  text: ["kit_text.js","kit_tables.js"],
+  everyday: ["kit_daily.js"],
+  documents: ["kit_docs.js"],
+  files: ["kit_files.js","kit_photo.js"]
+};
+let group="core";
+function register(category, name, run, hint = "", accept = "") {
+  catalog.push({group, category, name, run, hint, accept});
+}
+
+register("Security", "Random password", input => {
+  const size = Number(input.trim() || 24);
+  if (!Number.isInteger(size) || size < 16 || size > 128) throw Error("Choose 16 to 128 characters.");
+  const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  return Array.from(crypto.getRandomValues(new Uint8Array(size)), n=>alphabet[n & 63]).join("");
+}, "Length in characters, 16 to 128. Leave empty for 24. Clear the result after use.");
+register("Security", "Random identifiers", input => {
+  const count = Number(input.trim() || 1);
+  if (!Number.isInteger(count) || count < 1 || count > 1000) throw Error("Choose 1 to 1,000 identifiers.");
+  return Array.from({length:count},()=>crypto.randomUUID()).join("\n");
+}, "Number of random UUIDs to generate, up to 1,000.");
+onmessage = async ({data}) => {
+  try {
+    // The metadata pass loads once when opened. Each subsequent job imports
+    // only the selected family. The host terminates this worker after one run.
+    for (const [key,files] of Object.entries(modules)) {
+      if (data.list || data.group===key) {
+        group=key;
+        importScripts(...files);
+      }
+    }
+    if (data.list) return postMessage({list:catalog.map(({run,...meta},id)=>({...meta,id}))});
+    const tool = catalog.find(t=>t.group===data.group && t.name===data.name && t.category===data.category);
+    if (!tool || typeof tool.run!=="function") throw Error("Select a tool.");
+    if (data.text.length>262144) throw Error("Limit input to 262,144 characters.");
+    if (tool.accept && !data.file) throw Error("Choose a file first.");
+    if (data.file && data.file.size>64*1024*1024) throw Error("Choose a file up to 64 MiB.");
+    const result=await tool.run(data.text,data.file);
+    if (typeof result==="string" && result.length<=1048576) postMessage({text:result});
+    else if (result?.blob instanceof Blob && result.blob.size<=64*1024*1024) postMessage({blob:result.blob,name:result.name});
+    else throw Error("Result too large. Try a smaller input.");
+  } catch(e) {postMessage({error:String(e.message || "Check your input.").slice(0,350)});}
+};
