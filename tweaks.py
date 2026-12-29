@@ -6,6 +6,7 @@ scheduled task, "Lanes Admin", that the user allows once with a UAC prompt (setu
 writing a file per request in admin_q; the task can only do the fixed actions in admin_run(), nothing else.
 """
 import ctypes, json, os, re, subprocess, sys, time
+from bisect import bisect_left
 from ctypes import wintypes
 from pathlib import Path
 
@@ -670,10 +671,18 @@ def presentmon():
     return None
 
 
+# Capture exact target counts in one bucket per frame. Sampled histogram bins alone
+# cannot distinguish a frame either side of e.g. 1000/144 ms.
+FRAME_TARGETS = (540, 500, 480, 360, 300, 280, 250, 240, 200, 180, 165, 160, 144, 120, 100, 90, 75, 60, 50, 48, 45, 40, 30)
+FRAME_BUDGETS = tuple(1000 / hz for hz in FRAME_TARGETS)
+
+
 class FrameStats:
     """Frame times kept as a histogram: hours of play in a few KB, exact enough for percentiles."""
     def __init__(self, game):
         self.game, self.hist, self.frames, self.ms = game, {}, 0, 0.0
+        self.budgets = [0] * (len(FRAME_BUDGETS) + 1)
+        self.long_frames = 0
 
     def add(self, ms):
         if 0 < ms < 5000:  # 5 s+ is a pause or a loading screen, not a frame
@@ -681,6 +690,9 @@ class FrameStats:
             self.hist[b] = self.hist.get(b, 0) + 1
             self.frames += 1
             self.ms += ms
+            self.budgets[bisect_left(FRAME_BUDGETS, ms)] += 1
+            if ms >= 50:
+                self.long_frames += 1
 
     def pct(self, p):
         """Frame time (ms) that p of frames are faster than."""
@@ -695,16 +707,33 @@ class FrameStats:
         if self.frames < 100:
             return None
         fps = lambda ms: round(1000 / ms, 1) if ms else 0
+        p99 = self.pct(.99)
+        met = {}
+        count = 0
+        for hz, n in zip(FRAME_TARGETS, self.budgets):
+            count += n
+            met[str(hz)] = count
         return {"game": self.game, "frames": self.frames, "seconds": round(self.ms / 1000),
-                "avg_fps": fps(self.ms / self.frames), "low1": fps(self.pct(0.99)), "low01": fps(self.pct(0.999)),
-                "p99_ms": round(self.pct(0.99), 2)}
+                "duration_ms": round(self.ms, 3),
+                "pacing": {"met": met, "long": self.long_frames, "p50": round(self.pct(.50), 3),
+                           "p95": round(self.pct(.95), 3), "p99": round(p99, 3)},
+                "avg_fps": fps(self.ms / self.frames), "low1": fps(p99), "low01": fps(self.pct(0.999)),
+                "p99_ms": round(p99, 2)}
 
 
 def summarize(lines, game, on_progress=None):
     """Read PresentMon CSV lines; returns FrameStats. on_progress(stats) is called about every 5 s."""
     stats, col, last = FrameStats(game), None, time.time()
+    import csv
     for line in lines:
-        cells = line.rstrip("\r\n").split(",")
+        # Application names can contain commas. Keep the fast path for plain rows.
+        if '"' in line:
+            try:
+                cells = next(csv.reader([line]))
+            except (csv.Error, StopIteration):
+                continue
+        else:
+            cells = line.rstrip("\r\n").split(",")
         if col is None:
             col = next((cells.index(c) for c in ("MsBetweenPresents", "FrameTime", "msBetweenPresents") if c in cells),
                        None)

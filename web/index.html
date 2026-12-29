@@ -349,6 +349,22 @@
           <select class="field" id="hi-game" aria-label="Game" style="width:200px"></select></div>
         <svg id="hi-plot" viewBox="0 0 800 220" preserveAspectRatio="none"></svg>
         <div class="empty" id="hi-empty">No measured sessions yet. Every game played in Gaming or Baseline adds a point here.</div></div>
+      <div class="card" id="pace" hidden>
+        <div class="card-head"><h2>Graphics Studio</h2><span class="sub" id="pace-title"></span></div>
+        <div class="toolrow" id="pace-choices">
+          <label class="lbl">Measured session<select class="field" id="pace-run"></select></label>
+          <label class="lbl">Frame target<select class="field" id="pace-rate"></select></label>
+          <label class="lbl">Compare with<select class="field" id="pace-base"></select></label>
+        </div>
+        <p id="pace-result" role="status"></p>
+        <div id="pace-body" hidden>
+          <div class="bar acc"><i id="pace-bar"></i></div>
+          <div id="pace-grid"></div>
+          <p id="pace-delta" hidden></p>
+          <p id="pace-tip"></p>
+          <div class="small muted">Local targets change this analysis only. They do not cap FPS. PresentMon measures intervals between presents, not display latency. Pauses of 5 seconds or more are excluded.</div>
+        </div>
+      </div>
       <div class="card"><div class="card-head"><h2>Measured sessions</h2></div>
         <table id="sm"><thead><tr><th>Game</th><th>Mode</th><th class="num">Played</th><th class="num">Avg FPS</th><th class="num">1% low</th><th class="num">0.1% low</th><th class="num">Sessions</th></tr></thead><tbody></tbody></table>
         <div class="empty" id="sm-empty">No measured games yet</div></div>
@@ -1151,6 +1167,7 @@
 <script src="studio.js"></script>
 <script src="dashboard.js"></script>
 <script src="plain.js"></script>
+<script src="frame_pacing.js"></script>
 <script src="app.js"></script>
 <script src="controls_v2.js"></script>
 <script src="find.js"></script>

@@ -857,6 +857,7 @@ async function loadHistory() {
   $("#hi-empty").hidden = games.length > 0; $("#hi-plot").style.display = games.length ? "" : "none";
   $("#hi-game").hidden = !games.length;
   drawHistory();
+  window.FramePacing?.show(sel.value, HI[sel.value]);
 }
 function drawHistory() {
   const rows = HI?.[$("#hi-game").value] || [], svg = $("#hi-plot");
@@ -4134,7 +4135,10 @@ wirePC();
   $("#po-stop").onclick = e => busy(e.currentTarget, async () => { S.pomo = await call("pomo_stop"); renderPomo(); toast("Timer stopped."); });
   $("#po-work").oninput = renderPomo;
   // history
-  $("#hi-game").onchange = drawHistory;
+  $("#hi-game").onchange = e => {
+    drawHistory();
+    window.FramePacing?.show(e.target.value, HI?.[e.target.value]);
+  };
   new ResizeObserver(() => tab === "smooth" && drawHistory()).observe($("#hi-plot"));
   // per game
   $("#pg-game").onchange = renderGame;

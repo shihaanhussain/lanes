@@ -560,6 +560,27 @@ async function roadTest(){
   await check("Idle page never released","lanesCanRest()");
   await send("Emulation.setFocusEmulationEnabled",{enabled:false});
 }
+async function pacingTest(){
+  await visit("index.html"); await size(1440,"light");
+  const sample={t:1234567,mode:"Baseline",avg:100,low1:80,low01:60,mins:2,frames:10000,seconds:100,slow_s:0};
+  const pacing={p50:6,p95:6.5,p99:9,long:3,met:{60:10000,90:9900,144:9700}};
+  const history={"sample.exe":[{...sample,pacing},{...sample,mode:"Gaming",t:1234999,pacing:{...pacing,met:{...pacing.met,144:9600}}}],"old.exe":[sample]};
+  await js('localStorage.removeItem("lanes-pace-target:sample.exe");walk.data.history='+JSON.stringify(history)+';shellGo("smooth");void 0');
+  await wait(300);
+  await check("Graphics Studio unavailable",'$("#pace").offsetWidth>0 && $("#pace-run").length===2 && $("#pace-result").textContent.includes("100.0%")');
+  const choose=(id,v)=>js('var box=document.getElementById("'+id+'");box.value="'+v+'";box.dispatchEvent(new Event("change"));void 0');
+  await choose("pace-rate","144"); await choose("pace-base","1");
+  await check("Frame comparison failed",'$("#pace-delta").textContent.includes("-1.0 percentage points") && $("#pace-result").textContent.includes("400 of") && $("#pace-tip").textContent.includes("90 FPS")');
+  await choose("pace-run","1");
+  await check("Session change kept stale comparison",'$("#pace-delta").hidden && $("#pace-result").textContent.includes("300 of")');
+  await choose("hi-game","old.exe");
+  await check("Legacy history displayed stale frame data",'$("#pace-body").hidden && $("#pace-choices").hidden && $("#pace-result").textContent.includes("No frame timing")');
+  await choose("hi-game","sample.exe"); await size(960,"dark");
+  await check("Frame target lost or overflowing", '$("#pace-rate").value==="144" && $("#pace").scrollWidth<=$("#pace").clientWidth+1');
+  await js('walk.data.history={};loadHistory()'); await wait(100);
+  await check("Empty history retained previous game",'$("#pace").hidden');
+}
+
 async function productivityTest(){
   await visit("index.html");
   await js(`localStorage.removeItem("lanes-text-shortcuts");navigator.clipboard.writeText=async text=>walk.copied=text;runTool("Text shortcuts");void 0`);
@@ -846,6 +867,7 @@ async function responseTest(){
 }
 
 async function run(){
+  if (process.argv.includes("--pacing")) return pacingTest();
   if (process.argv.includes("--responses")) return responseTest();
   if (process.argv.includes("--productivity")) return productivityTest();
   if (process.argv.includes("--matrix")) return matrixTest();
@@ -854,7 +876,7 @@ async function run(){
   if (process.argv.includes("--workspace")) return workspaceTest();
   if (process.argv.includes("--vpn")) return vpnTest();
   if (process.argv.includes("--road")) return roadTest();
-  await responseTest(); await productivityTest(); await matrixTest(); await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
+  await responseTest(); await pacingTest(); await productivityTest(); await matrixTest(); await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
   await roadTest(); await vpnTest(); await visit("index.html");
   for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
     await visit("index.html");
