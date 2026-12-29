@@ -59,6 +59,21 @@ documents and edits to interactive or signed forms are unsupported. See the
 - **Your history and backups**: Lanes keeps every session unless you set a limit in Settings, and backs up its database before an upgrade.
 - **Light when you're not using it**: Home's moving background rests after ten seconds. In the tray the window goes to sleep, and after ten minutes it gives its memory back, unless you left something unfinished.
 
+## Graphics Studio
+
+Open **Smoothness**, select a game in History and choose a measured session. Compare
+up to 30 recent captures for the selected game. The frame target is saved locally
+by game name. Changing it does not set a system or driver cap. The existing
+PresentMon helper measures application present intervals on supported systems.
+After updating an older helper, finish a new round to get detailed readings.
+
+- Median, 95th and 99th percentile times use 0.05 ms histogram bins.
+- Target misses and frames lasting 50 ms or longer are counted directly. Intervals
+  at least five seconds long are omitted. These numbers cannot identify the cause
+  of a slowdown or measure input latency.
+- A one-minute capture can suggest the highest listed target reached by at least
+  99% of sampled frames. Compare similar scenes before and after adjusting a game.
+
 ## Hardware, screens and sound
 
 - **Laptop & Desktop Hardware Controls**: Windows power plan/policy overrides, Lenovo Legion thermal presets, EnergyDrv Conservation (charge limit) & Rapid Charge, GPU MUX / iGPU switching, custom fan curve designer + Legion firmware table apply, NVML desktop GPU fan control, and keyboard lighting.

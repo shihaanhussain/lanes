@@ -62,7 +62,7 @@ const dockOrder = ["Files", "Apps", "Convert", "Downloads", "Torrents", "Phone",
 const dockMost = () => Math.max(12, Math.floor((innerWidth - 56) / 84) - 2);
 // Optimizer gathers what makes the PC faster, wherever it lives: [name, what for, page, section]
 const OPTIMIZE = [["Performance check", "What holds your frame rate back, and the fix.", "pc", "Performance check"],
-  ["Smoothness", "See your frame rate, and whether Gaming mode helps.", "smooth"],
+  ["Smoothness", "Compare frame rates and check frame pacing in Graphics Studio.", "smooth"],
   ["Startup apps", "Choose what opens when the PC starts.", "settings", "Startup apps"],
   ["Keep memory free", "Free memory on its own when it runs low.", "settings", "Keep memory free"],
   ["Network during games", "Hold back downloads while you play.", "settings", "Network during games"],

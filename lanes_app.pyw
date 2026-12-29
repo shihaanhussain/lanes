@@ -338,6 +338,14 @@ def optimized(state, on):
     return {"head": head, "rows": rows}
 
 
+def frame_seconds(fp):
+    """Use elapsed frame time where available. Older summaries rounded to seconds."""
+    ms = fp.get("duration_ms")
+    if type(ms) in (int, float) and 0 < ms < 5_000 * fp.get("frames", 0):
+        return ms / 1000
+    return fp.get("seconds") or 0
+
+
 def smoothness():
     """Per game and mode: frame-weighted averages of every measured session, plus Gaming-vs-Baseline verdicts."""
     groups = {}
@@ -348,7 +356,7 @@ def smoothness():
     agg = {}
     for key, runs in groups.items():
         frames = sum(x["frames"] for x in runs)
-        secs = sum(x["seconds"] for x in runs) or 1
+        secs = sum(frame_seconds(x) for x in runs) or 1
         w = lambda k: sum(x[k] * x["frames"] for x in runs) / frames
         agg[key] = {"avg": frames / secs, "low1": w("low1"), "low01": w("low01"), "secs": secs, "n": len(runs)}
     rows = [{"game": g, "mode": m, **a} for (g, m), a in sorted(agg.items())]
@@ -2394,14 +2402,24 @@ class Api(controls.Controls):
         out = {}
         for r in store.sessions():
             fp = r.get("fps")
-            if not (fp and fp.get("frames") and fp.get("seconds")):
+            seconds = frame_seconds(fp) if fp and fp.get("frames") else 0
+            if seconds <= 0:
                 continue
             pk, ht = r.get("peak") or {}, r.get("heat") or {}
             out.setdefault(fp["game"], []).append({
-                "t": r.get("start"), "mode": r.get("profile"), "avg": round(fp["frames"] / fp["seconds"], 1),
+                "t": r.get("start"), "mode": r.get("profile"), "avg": round(fp["frames"] / seconds, 1),
+                "frames": fp["frames"], "seconds": seconds, "pacing": fp.get("pacing"),
                 "low1": round(fp.get("low1", 0), 1), "low01": round(fp.get("low01", 0), 1),
-                "mins": round(fp["seconds"] / 60), "cpu": pk.get("cpu"), "gpu": pk.get("gpu"),
+                "mins": round(seconds / 60), "cpu": pk.get("cpu"), "gpu": pk.get("gpu"),
                 "gpu_temp": ht.get("gpu_max"), "slow_s": round((ht.get("gpu_slow_s") or 0) + (ht.get("cpu_slow_s") or 0))})
+        # Keep the full trend, but bound the extra frame breakdown sent to the UI.
+        for runs in out.values():
+            detailed = 0
+            for run in reversed(runs):
+                if run["pacing"]:
+                    detailed += 1
+                    if detailed > 30:
+                        run["pacing"] = None
         return out
 
     def games(self):

@@ -402,6 +402,15 @@ header > [data-tip]:last-child:hover::after, header .btn[data-tip]:hover::after 
 .clock.home { box-shadow: 0 0 0 1.5px var(--accent); border-color: transparent; }
 
 /* 1.4: history chart, focus timer, per game, startup apps */
+#pace-choices:not([hidden]) { display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:14px; }
+#pace-choices label,#pace-choices select { min-width:0;width:100%; }
+#pace-title { overflow-wrap:anywhere; }
+#pace-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px;margin:16px 0; }
+#pace-grid > div { display:grid;gap:6px;padding:14px;background:var(--soft);border-radius:8px; }
+#pace-grid b { font-size:18px;font-variant-numeric:tabular-nums; }
+#pace-result { margin:16px 0 10px; }
+#pace-body p { line-height:1.5;margin:10px 0; }
+@media(max-width:1050px){#pace-choices:not([hidden]) {grid-template-columns:minmax(0,1fr)}}
 #hi-plot { width: 100%; height: 220px; display: block; overflow: visible; }
 #hi-plot .grid-l { stroke: var(--line); } #hi-plot .ax { fill: var(--muted); font-size: 11px; }
 #hi-plot .avg { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
