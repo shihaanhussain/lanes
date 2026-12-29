@@ -7,6 +7,8 @@ import shutil; H = WORK / "fpshome"; shutil.rmtree(H, ignore_errors=True); H.mkd
 os.environ["LANES_HOME"] = str(H)
 sys.path.insert(0, str(LANES))
 import tweaks
+tweaks.FPS_LIVE = H / "fps_live.json"
+tweaks._run = lambda *a, **kw: None  # never stop a real trace
 
 results = []
 def check(name, ok):
@@ -29,7 +31,8 @@ check("0.1% low catches the 10 ms frames", abs(s["low01"] - 99.8) < 0.5)
 check("9 s loading hitch ignored", s["frames"] == 10000)
 
 check("stop with nothing running returns at once", tweaks.fps_stop(wait=3) is None)
-t = threading.Thread(target=tweaks.fps_capture, args=("game.exe",), daemon=True); t.start()
+tweaks._fps_write("test", "game.exe")
+t = threading.Thread(target=tweaks.fps_capture, args=("game.exe","test"), daemon=True); t.start()
 def live():
     for _ in range(20):
         if (tweaks.fps_live() or {}).get("frames"):

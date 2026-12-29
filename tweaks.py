@@ -561,8 +561,7 @@ def _admin_do(req, *, failure=None):
             if not GAME_EXE.fullmatch(name) or not presentmon():
                 res.update(ok=False, why="bad game name" if presentmon() else "PresentMon missing")
             else:
-                subprocess.Popen(_self_cmd("--fps", name), creationflags=NOWIN | subprocess.DETACHED_PROCESS,
-                                 close_fds=True)
+                res["session"] = _launch_fps(name)
         elif cmd == "net_limit":  # upload caps, in the ActiveStore only: they vanish at reboot whatever happens
             apps = [a for a in req.get("apps", []) if isinstance(a, str) and GAME_EXE.fullmatch(a)]
             bps = max(100_000, min(1_000_000_000, int(req.get("bps", 2_000_000))))
@@ -635,7 +634,7 @@ def _admin_do(req, *, failure=None):
 
 
 # --- frame times (Intel PresentMon, tools\PresentMon.exe) -------------------
-FPS_LIVE, FPS_STOP = HOME / "fps_live.json", HOME / "fps_stop"
+FPS_LIVE, FPS_STOP = ADMIN_NOTES / "fps_live.json", HOME / "fps_stop"
 GAME_EXE = re.compile(r"[\w .()+\-]{1,100}\.exe", re.I)
 BIN = 0.05  # ms per histogram bin
 
@@ -720,70 +719,140 @@ def summarize(lines, game, on_progress=None):
     return stats
 
 
-def fps_capture(game):
-    """Runs elevated (started by the admin task): record the game's frame times until it exits or Lanes says stop."""
+def _fps_read():
+    """None means absent. An unreadable note must not authorize another trace."""
+    try:
+        record = json.loads(FPS_LIVE.read_text())
+        if isinstance(record, dict) and isinstance(record.get("session"), str):
+            return record
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def _fps_write(session, game, done=False, summary=None):
+    note = {"t": time.time(), "session": session, "game": game, "done": done, **(summary or {})}
+    tmp = FPS_LIVE.with_suffix("." + os.urandom(8).hex() + ".tmp")
+    try:
+        with tmp.open("x") as f:
+            json.dump(note, f)
+        for retry in range(20):
+            try:
+                os.replace(tmp, FPS_LIVE)
+                break
+            except PermissionError:
+                if retry == 19:
+                    raise
+                time.sleep(.02)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _launch_fps(game):
+    # The serialized admin queue reserves the trace BEFORE acknowledging launch.
+    old = _fps_read()
+    if old is not None and old.get("done") is not True:
+        raise RuntimeError("Previous frame capture has not stopped.")
+    session = os.urandom(16).hex()
+    _fps_write(session, game)
+    try:
+        subprocess.Popen(_self_cmd("--fps", game, session), creationflags=NOWIN | subprocess.DETACHED_PROCESS,
+                         close_fds=True)
+    except Exception:
+        _fps_write(session, game, True)
+        raise
+    return session
+
+
+def fps_capture(game, session):
+    """A delayed helper must honor a stop sent before it started."""
     import threading
-    FPS_STOP.unlink(missing_ok=True)
-    write = lambda s, done=False: FPS_LIVE.write_text(json.dumps({"t": time.time(), "done": done,
-                                                                   **(s.summary() or {"game": game})}))
-    write(FrameStats(game))
-    p = subprocess.Popen([str(presentmon()), "--process_name", game, "--output_stdout", "--no_console_stats",
-                          "--v1_metrics", "--terminate_on_proc_exit", "--no_track_input", "--session_name", "Lanes",
-                          "--stop_existing_session"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                         creationflags=NOWIN)
+    note = _fps_read() or {}
+    if not session or note.get("session") != session or note.get("game") != game or note.get("done"):
+        return
+
+    def stopped():
+        try:
+            with FPS_STOP.open() as f:
+                return f.read(33) == session
+        except (OSError, ValueError):
+            return False
+
+    if stopped():
+        _fps_write(session, game, True)
+        return
+    try:
+        p = subprocess.Popen([str(presentmon()), "--process_name", game, "--output_stdout", "--no_console_stats",
+                              "--v1_metrics", "--terminate_on_proc_exit", "--no_track_input", "--session_name", "Lanes",
+                              "--stop_existing_session"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                             creationflags=NOWIN)
+    except Exception:
+        _fps_write(session, game, True)
+        raise
 
     def stopper():
         while p.poll() is None:
-            if FPS_STOP.exists():
+            if stopped():
                 p.terminate()
                 return
-            time.sleep(1)
+            time.sleep(.25)
     threading.Thread(target=stopper, daemon=True).start()
-    stats = summarize(p.stdout, game, write)
-    FPS_STOP.unlink(missing_ok=True)
-    try:  # a PresentMon ended this way can leave its Windows trace session ("Lanes") recording
-        _run("logman", "stop", "Lanes", "-ets", timeout=3)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    # Only now can fps_stop let the next game start the same named trace.
-    write(stats, done=True)
+    stats = None
+    try:
+        stats = summarize(p.stdout, game, lambda s: _fps_write(session, game, summary=s.summary()))
+    finally:
+        if p.poll() is None:
+            p.terminate()
+        p.wait(timeout=3)  # on timeout leave the reservation active
+        try:
+            _run("logman", "stop", "Lanes", "-ets", timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        _fps_write(session, game, True, stats.summary() if stats else None)
 
 
 def fps_start(game):
-    """Ask the admin task to start measuring. Returns None if started, else why not."""
     if not presentmon():
         return "PresentMon missing"
-    FPS_LIVE.unlink(missing_ok=True)
+    old = _fps_read()
+    if old is not None and old.get("done") is not True:
+        return "Previous frame capture has not stopped."
     r = admin("fps", game=game)
-    return None if r and r.get("ok") else (r or {}).get("why", "admin tweaks not allowed")
+    return None if r and r.get("ok") and r.get("session") else (r or {}).get("why", "admin tweaks not allowed")
 
 
 def fps_stop(wait=6):
-    """Stop measuring; returns the final summary (None if too few frames)."""
-    def read():
-        try:
-            return json.loads(FPS_LIVE.read_text())
-        except (OSError, ValueError):
-            return None
-    s = read()
-    if s is None:  # never started (no admin tweaks): nothing to wait for
+    """Only the caller writes the stop token. A timeout leaves that request intact."""
+    end = time.monotonic() + wait
+    note = _fps_read()
+    while note == {} and time.monotonic() < end:
+        time.sleep(.05)
+        note = _fps_read()
+    if not note:
         return None
-    HOME.mkdir(parents=True, exist_ok=True)
-    FPS_STOP.write_text("stop")
-    end = time.time() + wait
-    while time.time() < end and not (s and s.get("done")):  # the helper's last write says done
-        time.sleep(0.25)
-        s = read()
-    FPS_STOP.unlink(missing_ok=True)
-    return s if s and s.get("frames") else None
+    session = note["session"]
+    if not note.get("done"):
+        FPS_STOP.parent.mkdir(parents=True, exist_ok=True)
+        FPS_STOP.write_text(session)
+    while True:
+        if note and note.get("session") == session and note.get("done") is True:
+            try:
+                if FPS_STOP.read_text() == session:
+                    FPS_STOP.unlink(missing_ok=True)
+            except (OSError, ValueError):
+                pass
+            return note if note.get("frames") else None
+        if time.monotonic() >= end or (note and note.get("session") != session):
+            return None
+        time.sleep(.1)
+        note = _fps_read()
 
 
 def fps_live():
-    try:
-        s = json.loads(FPS_LIVE.read_text())
-        return s if s.get("frames") and time.time() - s["t"] < 15 else None
-    except (OSError, ValueError, KeyError):
-        return None
+    s = _fps_read()
+    return s if s and s.get("frames") and time.time() - s["t"] < 15 else None
 
 
 # --- profile on / off -------------------------------------------------------

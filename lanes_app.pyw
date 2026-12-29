@@ -3681,7 +3681,9 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--boxes"]:
         boxes.worker_main()
     elif "--fps" in sys.argv:  # started elevated by the admin task: one game's frame times
-        tweaks.fps_capture(sys.argv[sys.argv.index("--fps") + 1])
+        index = sys.argv.index("--fps")
+        if len(sys.argv) == index + 3:
+            tweaks.fps_capture(sys.argv[index+1], sys.argv[index+2])
     elif getattr(sys, "frozen", False) and Path(sys.executable).stem.lower().startswith("lanes-setup"):
         setup_wizard()
     elif "--install" in sys.argv:

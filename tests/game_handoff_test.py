@@ -92,9 +92,39 @@ class Handoff(unittest.TestCase):
             proc.return_value.poll.return_value = 0
             cleanup = stack.enter_context(patch.object(t, "_run"))
             cleanup.side_effect = lambda *a, **k: self.assertFalse(json.loads(live.read_text())["done"])
-            t.fps_capture(FIRST)
+            t._fps_write("first", FIRST)
+            t.fps_capture(FIRST, "first")
             cleanup.assert_called_once()
             self.assertTrue(json.loads(live.read_text())["done"])
+
+    def test_delayed_helper_timeout_and_stale_completion(self):
+        import tempfile
+        t = lanes.tweaks
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            live = Path(tmp) / "live"
+            stop = Path(tmp) / "stop"
+            stack.enter_context(patch.object(t, "FPS_LIVE", live))
+            stack.enter_context(patch.object(t, "FPS_STOP", stop))
+            stack.enter_context(patch.object(t, "presentmon", return_value="fake"))
+            proc = stack.enter_context(patch.object(t.subprocess, "Popen"))
+            admin = stack.enter_context(patch.object(t, "admin"))
+            token = t._launch_fps(FIRST)
+            self.assertEqual(t._fps_read()["session"], token)
+            self.assertIsNone(t.fps_stop(wait=0))
+            self.assertEqual(stop.read_text(), token)
+            self.assertTrue(t.fps_start(SECOND))
+            admin.assert_not_called()
+            with self.assertRaises(RuntimeError):
+                t._launch_fps(SECOND)
+            t.fps_capture(FIRST, token)
+            proc.assert_called_once()  # cancelled before PresentMon launch
+            other = t._launch_fps(SECOND)
+            t.fps_capture(FIRST, token)
+            self.assertEqual(t._fps_read()["session"], other)
+            self.assertFalse(t._fps_read()["done"])
+            live.write_text("{")
+            self.assertTrue(t.fps_start(FIRST))
+            admin.assert_not_called()
 
     def test_work_trigger_is_not_a_game(self):
         calls, records = self.exercise([(A, 11), (B, 22), ({}, 0)], mode="Writing", measure=False)

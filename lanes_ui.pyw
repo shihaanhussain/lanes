@@ -1135,7 +1135,9 @@ if __name__ == "__main__":
         lanes.watch(int(sys.argv[sys.argv.index("--watch") + 1]))
         sys.exit()
     if "--fps" in sys.argv:  # started elevated by the admin task: measure one game's frame times
-        tweaks.fps_capture(sys.argv[sys.argv.index("--fps") + 1])
+        index = sys.argv.index("--fps")
+        if len(sys.argv) == index + 3:
+            tweaks.fps_capture(sys.argv[index+1], sys.argv[index+2])
         sys.exit()
     if "--clean" in sys.argv:  # started elevated by the admin task: the cleanup places that need admin
         import cleaner

@@ -20,7 +20,9 @@ def main(argv):
         import cleaner
         cleaner.run_cli(argv)
     elif "--fps" in argv and argv.index("--fps") + 1 < len(argv):
-        tweaks.fps_capture(argv[argv.index("--fps") + 1])
+        index = argv.index("--fps")
+        if len(argv) == index + 3:
+            tweaks.fps_capture(argv[index+1], argv[index+2])
 
 
 if __name__ == "__main__":
