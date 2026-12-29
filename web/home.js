@@ -75,7 +75,7 @@ const Home = (() => {
       draw.key = null;
       stage.dataset.sig = sig;
       stage.innerHTML = modes.map(m => `<div class="ht" data-name="${esc(m.name)}"><div class="fill"></div><canvas></canvas><div class="tx">${icon(m.icon)}<h2${m.name.length > 15 ? ' class="long"' : ""}>${esc(m.name)}</h2><p></p><button class="go"></button></div></div>`).join("");
-      alt.innerHTML = `<canvas id="h-road" aria-hidden="true"></canvas><div class="tx2"><h2></h2><p></p><button class="go"></button><button class="more">Browse modes</button></div><div class="li">${modes.map(m => `<button class="row-tile" data-name="${esc(m.name)}">${icon(m.icon)}<span>${esc(m.name)}</span></button>`).join("")}</div>`;
+      alt.innerHTML = `<canvas id="h-road" aria-hidden="true"></canvas><div class="tx2"><div id="ws-status"></div><h2></h2><p></p><button class="go"></button><button class="ws-detail"></button><button class="more">Browse modes</button></div><div class="li">${modes.map(m => `<button class="row-tile" data-name="${esc(m.name)}">${icon(m.icon)}<span>${esc(m.name)}</span></button>`).join("")}<button class="ws-all">All modes ${icon("chev")}</button></div>`;
     }
     draw();
     if (alt.lastChild && !alt.lastChild.onscroll) alt.lastChild.onscroll = more;
@@ -102,6 +102,7 @@ const Home = (() => {
     });
     if (onCard && !$(".ht.c .go", stage).matches(":focus")) $(".ht.c .go", stage).focus({ preventScroll: true });
     if (onRow && !$(".s", alt.lastChild)?.matches(":focus")) $(".s", alt.lastChild)?.focus({ preventScroll: true });
+    window.Workspace?.mode(m0, modes);
     const w0 = word(m0);
     say($("h2", alt), m0.name); say($("p", alt), line(m0)); say($(".go", alt), w0); $(".go", alt).setAttribute("aria-label", `${w0}: ${m0.name}`); $(".go", alt).disabled = !!turning; alt.classList.toggle("on", isOn(m0));
     if (draw.seen !== cur + app.className) { draw.seen = cur + app.className;
@@ -110,6 +111,7 @@ const Home = (() => {
   }
   function layout() {
     if (app.dataset.view !== "overview" || !board.parentElement.clientWidth) return;
+    window.Workspace?.place();
     const L = window.Look.L, box = board.parentElement, side = app.classList.contains("look-on") ? 414 : 0, W = box.clientWidth, H = box.clientHeight - (Top.place() ? 34 : 0);  // the line under the cards has its own room
     const tall = L.ctl ? 516 : 372, fit = Math.min(W / 1200, (H - 26) / tall, 1.7) * { Compact: .84, Normal: 1, Large: 1.12 }[L.size];
     const k = Math.max(.6, Math.min(fit, (H - 14) / tall)), wide = Math.min(1200, (W - side) / k);  // beside the look panel the board gets narrower, not smaller
@@ -158,7 +160,8 @@ const Home = (() => {
 
   // ---------- moving between modes ----------
   stage.addEventListener("click", e => { const t = e.target.closest(".ht"); if (!t || dragged) return; if (e.target.closest(".go") && t.dataset.name === cur) turn(); else if (t.dataset.name !== cur) { cur = t.dataset.name; draw(); window.Look.restartRoad(); } });
-  alt.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.name) { cur = b.dataset.name; draw(); } else if (b.classList.contains("more")) pick(true); else turn(); });
+  alt.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; if (b.matches(".ws-detail,.ws-all")) return window.Workspace?.panel(b.matches(".ws-all"), list(), cur);
+    if (b.dataset.name) { cur = b.dataset.name; draw(); } else if (b.classList.contains("more")) pick(true); else if (b.matches(".go")) turn(); });
   $("#h-done").onclick = () => pick(false);
   stage.addEventListener("pointerdown", e => { downX = e.clientX; dragged = false; });
   addEventListener("pointerup", e => { if (downX !== null && Math.abs(e.clientX - downX) > 40) { dragged = true; go(e.clientX < downX ? 1 : -1); } downX = null; });
@@ -179,6 +182,7 @@ const Home = (() => {
   let speed = .35, glow = 0;
   function paint(dt) {
     const wide = !app.classList.contains("names") && app.classList.contains("row"), t = wide ? alt : $(".ht.c", stage), cv = wide ? $("#h-road") : t && $("canvas", t);
+    if (wide && !app.classList.contains("look-on") && window.Workspace) return Workspace.paint(dt);
     if (wide && cv) cv.style.width = 2 * half + "px";
     const W = cv?.offsetWidth, H = cv?.offsetHeight;
     if (!W) return;
@@ -215,6 +219,6 @@ const Home = (() => {
   document.addEventListener("visibilitychange", () => { syncCtlTimer(); if (!document.hidden) readControls(); });
   syncCtlTimer();
   addEventListener("pywebviewready", async () => { try { uses = await api.mode_uses(); render(); } catch { /* the usual order */ } });
-  return { render, layout, paint, ledges, readControls, go, turn, pick, get picking() { return picking; }, set picking(v) { picking = v; }, get current() { return cur; } };
+  return { selectMode(name) { if(list().some(m=>m.name===name)){ cur=name; draw(); window.Look.restartRoad(); } }, render, layout, paint, ledges, readControls, go, turn, pick, get picking() { return picking; }, set picking(v) { picking = v; }, get current() { return cur; } };
 })();
 window.Home = Home;

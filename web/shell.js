@@ -4,10 +4,51 @@ const PLACES = { overview: ["Home", ["overview"]], pc: ["This PC", ["pc"]], mode
 const AREAS = { mouse: ["Mouse"], vibrance: ["Vibrance"], monitors: ["Display"], smooth: ["Smoothness"], focus: ["Focus timer"], clean: ["Clean up"], search: ["Search"], files: ["Files"], memory: ["Memory"], apps: ["Apps"], torrents: ["Torrents"], phone: ["Phone"], ai: ["AI"], proxies: ["Proxies"], toolbox: ["Toolbox"], convert: ["Convert"], shots: ["Screenshots"], record: ["Screen recorder"], downloads: ["Downloads"], speed: ["Internet speed"] };
 // Every tool: [name, icon, page, section on it or what to run, short name for the dock]. A tool is listed once it exists.
 const TOOLS = [
-  ["Everyday", [["Files", "folder", "files"], ["Apps", "apps", "apps"], ["Toolbox", "layers", "toolbox"], ["Convert", "swap", "convert"], ["Downloads", "download", "downloads"], ["Torrents", "magnet", "torrents"], ["Phone", "phone", "phone"], ["AI", "ai", "ai"], ["Proxies", "route", "proxies"], ["Search", "search", "search"], ["Screenshots", "crop", "shots", null, "Screenshot"], ["Screen recorder", "rec", "record", null, "Record"], ["Internet speed", "net", "speed", null, "Speed test"], ["Focus timer", "timer", "focus"], ["Quick controls", "sliders", "", () => window.openQuick?.(), "Controls"]]],
-  ["Your PC", [["This PC", "cpu", "pc"], ["Disk space", "hdd", "clean", "Disk space"], ["Memory", "ram", "memory"], ["Clean up", "broom", "clean"], ["Optimizer", "gauge", "optimize"], ["Installed apps", "layers", "pc", "Installed apps", "Installed"], ["Temperatures", "thermo", "pc", "Temperatures", "Heat"], ["Startup apps", "power", "settings", "Startup apps", "Startup"]]],
-  ["Play", [["Mouse", "mouse", "mouse"], ["Vibrance", "palette", "vibrance"], ["Display", "monitor", "monitors"], ["Smoothness", "activity", "smooth"], ["Add a game", "plus", "", () => $("#add-game").click(), "Add game"]]],
-  ["Lanes", [["Modes", "zap", "modes"], ["Queue", "clock", "modes", () => { shellGo("modes"); $("#jobs-card").scrollIntoView({ block: "start" }); }], ["Look and feel", "spark", "", () => Look.open(true), "Look"], ["Hotkeys", "code", "settings", "Hotkeys"], ["Settings", "sliders", "settings"]]]];
+  ["Workspace", [
+    ["Files", "folder", "files"],
+    ["Apps", "apps", "apps"],
+    ["Toolbox", "layers", "toolbox"],
+    ["Convert", "swap", "convert"],
+    ["Search", "search", "search"],
+    ["AI", "ai", "ai"],
+    ["Screenshots", "crop", "shots", null, "Screenshot"],
+    ["Screen recorder", "rec", "record", null, "Record"]
+  ]],
+  ["System", [
+    ["This PC", "cpu", "pc"],
+    ["Disk space", "hdd", "clean", "Disk space"],
+    ["Memory", "ram", "memory"],
+    ["Clean up", "broom", "clean"],
+    ["Optimizer", "gauge", "optimize"],
+    ["Installed apps", "layers", "pc", "Installed apps", "Installed"],
+    ["Temperatures", "thermo", "pc", "Temperatures", "Heat"],
+    ["Startup apps", "power", "settings", "Startup apps", "Startup"],
+    ["Quick controls", "sliders", "", () => window.openQuick?.(), "Controls"]
+  ]],
+  ["Connections", [
+    ["Downloads", "download", "downloads"],
+    ["Torrents", "magnet", "torrents"],
+    ["Phone", "phone", "phone"],
+    ["Internet speed", "net", "speed", null, "Speed test"],
+    ["VPN", "shield", "", () => window.openLanesVPN()],
+    ["Proxies", "route", "proxies"]
+  ]],
+  ["Play & focus", [
+    ["Mouse", "mouse", "mouse"],
+    ["Vibrance", "palette", "vibrance"],
+    ["Display", "monitor", "monitors"],
+    ["Smoothness", "activity", "smooth"],
+    ["Add a game", "plus", "", () => $("#add-game").click(), "Add game"],
+    ["Focus timer", "timer", "focus"]
+  ]],
+  ["Lanes", [
+    ["Modes", "zap", "modes"],
+    ["Queue", "clock", "modes", () => { shellGo("modes"); $("#jobs-card").scrollIntoView({ block: "start" }); }],
+    ["Look and feel", "spark", "", () => Look.open(true), "Look"],
+    ["Hotkeys", "code", "settings", "Hotkeys"],
+    ["Settings", "sliders", "settings"]
+  ]]
+];
 // The dock runs from edge to edge: as many of these as the window has room for, the everyday ones first.
 const DOCK = ["Modes","Toolbox","Downloads","This PC","Settings"];
 const dockMost = () => Math.max(12, Math.floor((innerWidth - 56) / 84) - 2);

@@ -581,6 +581,22 @@ async function vpnTest(){
 
 async function workspaceTest(){
   await visit("index.html");
+  await size(1920,"dark");
+  await js('shellGo("overview");walk.calls.length=0;$("#h-alt .ws-all").click()');
+  await check("Mode chooser incomplete",'$("#ws-dialog").open && $$("#ws-dialog [data-choice]").length===S.modes.length');
+  await js('$$("#ws-dialog [data-choice]")[1].click()');
+  await check("Preview activated a mode or lost focus",'Home.current===S.modes[1].name && !walk.calls.includes("activate") && document.activeElement===$("#h-alt .go")');
+  await js('$("#h-alt .ws-detail").click()');
+  await check("Wrong details", '$("#ws-dialog-title").textContent===Home.current');
+  await key("Escape");
+  await js('$("#ws-stats [data-reading=ram]").click()');
+  await check("Memory chart selection failed",'$("#ws-stats [data-reading=ram]").ariaPressed==="true" && $("#ws-stats canvas").offsetHeight>0');
+  await js('$("#ws-search").click()');
+  await check("Header search did not open",'!!$(".srch-bg input")');
+  await key("Escape");
+  await js('$("#ws-memory button").click()');
+  await check("Memory link did not navigate",'tab==="memory"');
+  await js('shellGo("overview");void 0');
   await check("First launch needs Sidebar", 'frame.dataset.workspace==="sidebar"');
   await js('localStorage.setItem("lanes-ui-workspace","unknown");Look.L.pins=["Settings","Downloads"];Look.save();void 0');
   await visit("index.html");

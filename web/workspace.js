@@ -5,7 +5,8 @@ window.Workspace = (() => {
   const choices = $$("[data-workspace-choice]");
   const groups = [
     ["", ["Home", "Modes", "This PC"]],
-    ["Everyday", ["Toolbox", "Downloads", "Files", "Apps", "Queue"]],
+    ["Workspace", ["Toolbox", "Downloads", "Files", "Apps", "Queue"]],
+    ["System", ["Optimizer","Mouse","Display","Clean up"]],
     ["Network", ["VPN", "Proxies"]]
   ];
   const extra = {Home:"home", VPN:"shield", "All tools":"plus"};
@@ -65,58 +66,168 @@ window.Workspace = (() => {
   const railSize=matchMedia("(max-width:1100px)");
   const expandRail=()=>{ if(railSize.matches)for(const section of $$("details",nav))section.open=true; };
   railSize.addEventListener("change",expandRail);
-  const title=document.createElement("div");
-  title.id="ws-title";
-  title.innerHTML='<h1>Overview</h1><span class="pill" id="ws-status"></span>';
-  $("#h").prepend(title);
   const vpn=document.createElement("button");
   vpn.innerHTML=icon("shield")+"<span><b>VPN</b><small>Manage</small></span>";
   vpn.id="ws-vpn";
   vpn.onclick=()=>window.openLanesVPN();
-  $("#dash-wifi").after(vpn);
-  const stats=document.createElement("section");
-  stats.id="ws-stats";stats.setAttribute("aria-label","Recent performance");
-  const meters=[["cpu","CPU","cpu"],["gpu","GPU","gpu"],["ram","Memory","ram"]];
-  stats.innerHTML='<h2>Performance</h2>'+meters.map(([id,name,symbol])=>`<div data-reading="${id}"><span>${icon(symbol)}${name}</span><b>—</b><canvas width="320" height="44" aria-hidden="true"></canvas></div>`).join("");
-  $("#h").append(stats);
-  const links=document.createElement("div");
-  links.id="ws-links";
-  links.innerHTML=["Quick controls","Downloads","Queue"].map(item).join("");
-  $("#h").append(links);
-  links.onclick=e=>{
-    const name=e.target.closest("[data-ws]")?.dataset.ws;
-    if(name)runTool(name);
-  };
+  $("#dash-bluetooth").after(vpn);
+  const say=(e,t)=>{if(e.textContent!==t)e.textContent=t;};
+  const heading=(title,action)=>`<div class="ws-heading"><h2>${title}</h2>${action?`<button>${action} ${icon("chev")}</button>`:'<small>Recent readings</small>'}</div>`;
+  $("#top-l").insertAdjacentHTML("beforebegin",`<span id="ws-place">Home</span><button id="ws-search">${icon("search")}<span>Find a setting or tool</span><kbd>Ctrl K</kbd></button>`);
+  $("#ws-search").onclick=()=>$("#srch-btn").click();
+  $("#header-quit").insertAdjacentHTML("afterbegin",icon("power"));
+  $("#h-ctl").insertAdjacentHTML("afterbegin",heading("Quick controls","All controls"));
+  $("#h-ctl .ws-heading button").onclick=()=>window.openQuick();
+  const meters=[["cpu","CPU"],["gpu","GPU"],["ram","Memory"]];
+  $("#h").insertAdjacentHTML("beforeend",`
+    <section id="ws-stats">${heading("Performance")}
+      <div class="ws-metrics">${meters.map(([id,n])=>`<button data-reading="${id}"><span>${n}</span><b>—</b><small></small></button>`).join("")}</div>
+      <canvas width="1000" height="180" aria-hidden="true"></canvas>
+      <div class="ws-axis"><span>Earlier</span><span>Now</span></div>
+    </section>
+    <section id="ws-memory">${heading("Memory by app","View all")}<div class="ws-app">Reading memory…</div></section>
+    <div id="ws-links"><span id="ws-power"></span><span id="ws-engine"></span></div>`);
+  $("#ws-memory button").onclick=()=>showHogs("all");
+  const dialog=document.createElement("dialog");
+  dialog.id="ws-dialog";
+  dialog.setAttribute("aria-labelledby","ws-dialog-title");
+  document.body.append(dialog);
+  function panel(picker,modes,current){
+    const selected=modes.find(m=>m.name===current);
+    const rows=S.optimized?.head?.profile===current && S.optimized.head.live ? S.optimized.rows||[] : [];
+    const title=picker?"All modes":current;
+    dialog.innerHTML=`<div class="ws-heading"><h2 id="ws-dialog-title">${esc(title)}</h2><button class="btn ghost" aria-label="Close">${icon("x")}</button></div>`+
+      (picker?`<p>Choose a mode to review before turning it on.</p><div class="ws-picks">${modes.map((m,i)=>`<button class="btn" data-choice="${i}">${icon(m.icon)}${esc(m.name)}</button>`).join("")}</div>`:
+      `<p>${esc(selected?.desc||"Custom mode")}</p>`+
+      (rows.length?rows.map(r=>`<div class="ws-change"><b>${esc(r.app)}</b> · ${esc(r.change)}<span>${esc(r.before)} → ${esc(r.after)}</span></div>`).join(""):S.armed===current?"<p>No changes reported yet.</p>":""));
+    dialog.onclick=e=>{
+      const b=e.target.closest("button");
+      if(!b)return;
+      dialog.close();
+      if(b.dataset.choice!=null){
+        Home.selectMode(modes[Number(b.dataset.choice)].name);
+        $("#h-alt .go").focus({preventScroll:true});
+      }
+    };
+    dialog.showModal();
+  }
+  function mode(m,modes){
+    const armed=S.armed===m.name, live=!!(armed&&S.live&&S.running);
+    const status=$("#ws-status");
+    say(status,live?"Mode active":armed?(S.running?(m.auto?"Waiting for a game":"Starting mode"):"Lanes paused"):S.armed?`Preview · ${S.armed} ${S.live?"active":"selected"}`:"No active mode");
+    status.classList.toggle("live",live);
+    $("#h-alt h2").classList.toggle("long",m.name.length>15);
+    say($("#h-alt .ws-detail"),live?"View changes":"Mode details");
+    const names=modes.map(x=>x.name);
+    const first=Look.L.used?names:["Gaming","Code","Focus","Battery Saver","Music"];
+    const fromRow=$("#h-alt .li").contains(document.activeElement);
+    const pins=[...new Set([...(fromRow?[m.name]:[]),...first,...names])].filter(n=>(fromRow||n!==m.name)&&names.includes(n)).slice(0,4);
+    $$("#h-alt .row-tile").forEach(b=>{
+      const rank=pins.indexOf(b.dataset.name)+1;
+      b.classList.toggle("ws-pin",rank>0);
+      b.dataset.rank=rank;
+      b.style.order=rank;
+      b.title=b.dataset.name;
+    });
+    paint();
+  }
+  function paint(dt=0){
+    const alt=$("#h-alt");
+    if(!alt.firstChild)return;
+    let art=$(".ws-road",alt);
+    const on=Look.mood()==="Road lights";
+    if(!art&&on){
+      const paths=[];
+      for(let j=0;j<55;j++){
+        const f=j/54;
+        const d=`M${50+500*f} 400 C ${230+300*f} ${105+230*f} ${600+220*f} ${260+120*f} ${525+164*f} ${152+58*f} S ${507+45*f} ${54+15*f} 860 ${-15+58*f}`;
+        const stroke=j%12===0?"#def3ff":j<19?"#92baff":j<38?"#5177ff":"#b29cff";
+        paths.push(`<path d="${d}" stroke="${stroke}" opacity="${j%6===0?.94:.14+.24*Math.sin(j)**2}" stroke-width="${j%12===0?2.4:j%3===0?1.6:.8}"/>`);
+      }
+      alt.insertAdjacentHTML("afterbegin",`<svg class="ws-road" viewBox="0 0 800 340" preserveAspectRatio="none" fill="none" aria-hidden="true">${paths.join("")}</svg>`);
+      art=$(".ws-road",alt);
+    }
+    if(!art)return;
+    if(art.style.display!==(on?"":"none"))art.style.display=on?"":"none";
+    // Composite the static artwork only during the existing motion window.
+    if(dt>0&&on){
+      paint.phase=((paint.phase||0)+dt*1.3)%(2*Math.PI);
+      art.style.opacity=String(.88+.12*Math.sin(paint.phase));
+    }else if(!dt)art.style.removeProperty("opacity");
+  }
+  let metric="cpu", lastRead=-Infinity, pending=false;
+  const stats=$("#ws-stats"), memory=$("#ws-memory");
+  for(const b of $$("[data-reading]",stats))b.onclick=()=>{metric=b.dataset.reading;readings();};
+  // Reuse the existing Home refresh. Only query the process list while this panel is visible.
+  async function memoryRows(){
+    if(pending||performance.now()-lastRead<15000||!memory.offsetWidth||!window.pywebview?.api)return;
+    pending=true;
+    lastRead=performance.now();
+    try{
+      const result=await api.apps();
+      if(document.hidden||tab!=="overview"||!memory.offsetWidth){lastRead=-Infinity;return;}
+      const rows=[...(result.apps||[]),...(result.system||[])].filter(r=>Number.isFinite(r.ram)&&r.ram>0).sort((a,b)=>b.ram-a.ram).slice(0,5);
+      const html=rows.map(r=>{
+        const name=r.label||r.name||r.key||"Application";
+        return `<div class="ws-app">${icon(r.kind==="window"?"apps":"layers")}<span>${esc(name)}</span>${r.n>1?`<small>${Number(r.n)} processes</small>`:""}<b>${fmtMB(r.ram*1024)}</b></div>`;
+      }).join("");
+      $$(".ws-app",memory).forEach(e=>e.remove());
+      memory.insertAdjacentHTML("beforeend",html||'<div class="ws-app">No memory readings available</div>');
+    }catch{
+      $$(".ws-app",memory).forEach(e=>e.remove());
+      memory.insertAdjacentHTML("beforeend",'<div class="ws-app">Memory readings unavailable</div>');
+    }finally{pending=false;}
+  }
+  function chart(value){
+    const canvas=$("canvas",stats),ctx=canvas.getContext("2d");
+    if(!ctx)return;
+    const css=getComputedStyle(canvas);
+    ctx.clearRect(0,0,1000,180);
+    ctx.strokeStyle=css.getPropertyValue("--line-strong");
+    ctx.setLineDash([4,6]);
+    for(let y=6;y<=174;y+=42){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(990,y);ctx.stroke();}
+    ctx.setLineDash([]);
+    if(!Number.isFinite(value))return;
+    const pts=HIST[metric], path=new Path2D();
+    let y=174;
+    pts.forEach((v,i)=>{
+      y=174-Math.min(100,Math.max(0,v))*1.68;
+      path.lineTo(990-(pts.length-1-i)*990/(HMAX-1),y);
+    });
+    ctx.strokeStyle=css.color;ctx.lineWidth=2.5;ctx.stroke(path);ctx.lineWidth=1;
+    path.lineTo(990,174);path.lineTo(990-(pts.length-1)*990/(HMAX-1),174);
+    ctx.fillStyle=css.color;ctx.globalAlpha=.14;ctx.fill(path);ctx.globalAlpha=1;
+    ctx.beginPath();ctx.arc(990,y,5,0,Math.PI*2);ctx.fill();
+  }
   function readings(){
-    if(document.hidden || tab!=="overview" || !S?.kpi || !frame.classList.contains("row"))return;
-    const status=$("#ws-status"), engine=$("#engine-status").textContent;
-    if(status.textContent!==engine)status.textContent=engine;
-    status.classList.toggle("on",!!S.running);
-    const jobs=S.jobs?.length || 0;
-    const queue=$('[data-ws="Queue"] span',links), label=jobs?"Queue · "+jobs:"Queue";
-    if(queue.textContent!==label)queue.textContent=label;
+    if(document.hidden||tab!=="overview"||!S?.kpi||!frame.matches(".row:not(.look-on)"))return;
+    say($("#ws-engine"),$("#engine-status").textContent);
+    const battery=NOW?.battery;
+    say($("#ws-power"),battery&&Look.L.top?`${battery.pct}% · ${battery.plugged?"Plugged in":"On battery"}`:"");
     if(!Look.L.read)return;
     const k=S.kpi, values={cpu:k.cpu,gpu:k.gpu?.load,ram:k.ram};
+    const hint={cpu:k.threads?k.threads+" threads":"",gpu:Number.isFinite(k.gpu?.temp)?k.gpu.temp+" °C":"",ram:k.ram_total&&Number.isFinite(k.ram_free)?(k.ram_total-k.ram_free).toFixed(1)+" of "+Math.round(k.ram_total)+" GB":""};
     for(const [id] of meters){
       const box=$('[data-reading="'+id+'"]',stats), value=values[id];
-      const text=Number.isFinite(value)?Math.round(value)+"%":"—";
-      if($("b",box).textContent!==text)$("b",box).textContent=text;
-      const canvas=$("canvas",box), ctx=canvas.getContext("2d");
-      if(!ctx)continue;
-      ctx.clearRect(0,0,320,44);
-      if(!Number.isFinite(value))continue;
-      ctx.fillStyle=getComputedStyle(canvas).color;
-      const points=HIST[id].slice(-40);
-      points.forEach((v,i)=>{
-        if(!Number.isFinite(v))return;
-        const height=Math.max(1,Math.min(6,Math.ceil(v*6/100)));
-        for(let y=0;y<height;y++)ctx.fillRect((40-points.length+i)*8+2,39-y*7,4,4);
-      });
+      box.setAttribute("aria-pressed",String(id===metric));
+      say($("b",box),Number.isFinite(value)?Math.round(value)+"%":"—");
+      say($("small",box),hint[id]);
     }
+    chart(values[metric]);
+    memoryRows();
+  }
+  function place(){
+    const target=frame.matches(".row:not(.look-on)")?$("#ws-links"):$(".head-r");
+    if($("#top-r").parentNode!==target)target.prepend($("#top-r"));
   }
   let initial;
   try{initial=localStorage.getItem(key);}catch{}
   apply(initial);
+  place();
   mark("Home");
-  return {launcher,mark,readings};
+  if(S?.modes?.length){
+    const current=S.modes.find(m=>m.name===Home.current);
+    if(current)mode(current,S.modes);
+  }
+  return {launcher,mark,readings,mode,panel,paint,place};
 })();
