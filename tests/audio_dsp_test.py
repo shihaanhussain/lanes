@@ -97,6 +97,52 @@ class AudioDSPTest(unittest.TestCase):
             self.assertEqual(file.read_bytes(),b"manual edit")
             store.delete(mode_eq.KEY)
 
+    def test_protected_apo_and_mic_detach(self):
+        # Exercise the actual write script against a disposable config, without UAC.
+        import base64, subprocess, mode_eq
+        src = Path(__file__).resolve().parents[1]
+        self.assertIn('id="dsp-detach-cap"', (src/"web/index.html").read_text(encoding="utf8"))
+        self.assertIn('on("dsp-detach-cap", () => toggleDSPInclude("capture", false))',
+                      (src/"web/controls_v2.js").read_text(encoding="utf8"))
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Path(d)/"EqualizerAPO"/"config"
+            cfg.mkdir(parents=True)
+            file = cfg/"config.txt"
+            old = b"# local-only comment \xe9\r\n"
+            file.write_bytes(old)
+            calls = []
+            def consent(script):
+                calls.append(script)
+                self.assertNotIn("local-only", script)
+                original = "([Environment]::GetFolderPath('ProgramFiles'))"
+                self.assertIn(original, script)
+                scratch = "'" + d.replace("'", "''") + "'"
+                script = script.replace(original, scratch)
+                encoded = base64.b64encode(script.encode("utf-16-le")).decode()
+                result = subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-EncodedCommand",encoded],
+                                        capture_output=True,timeout=20,creationflags=0x08000000)
+                self.assertEqual(result.returncode, 0, result.stderr[:700])
+                return True
+            store.delete(mode_eq.KEY)
+            with patch.object(dsp,"apo_config_dir",return_value=cfg), \
+                 patch.object(dsp.tweaks,"_program_files",return_value=Path(d)), \
+                 patch.object(dsp.tweaks,"_elevated",side_effect=consent), \
+                 patch.object(dsp.tempfile,"NamedTemporaryFile",side_effect=PermissionError):
+                self.assertTrue(dsp.attach_include("capture")["capture_attached"])
+                self.assertFalse(dsp.attach_include("capture",False)["capture_attached"])
+                self.assertEqual(file.read_bytes(),old)
+                dsp.apply_playback_dsp([1]*10)
+                dsp.apply_capture_dsp("voice",3)
+                self.assertEqual(len(calls),4)
+                with patch.object(dsp.tweaks,"_elevated",return_value=False):
+                    with self.assertRaises(PermissionError):
+                        dsp.attach_include("playback")
+                    self.assertEqual(file.read_bytes(),old)
+                with self.assertRaises(PermissionError):
+                    dsp._admin_write(Path(d)/"config.txt",old,b"other")
+                self.assertEqual(len(calls),4)
+            store.delete(mode_eq.KEY)
+
     def test_capture_mic_dsp(self):
         with tempfile.TemporaryDirectory() as d:
             cfg_dir = Path(d)

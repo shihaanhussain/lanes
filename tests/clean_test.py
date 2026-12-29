@@ -140,8 +140,8 @@ check("missing: no error", r["t_missing"]["why"] is None and r["t_missing"]["fre
 
 # --- the elevated runner (run here as a user, on the stand-in admin folder) ---
 home = WORK / "home"; home.mkdir(exist_ok=True)
-(home / "clean_job.json").write_text(json.dumps({"t": 123.5, "ids": ["t_admin", "t_temp", "bogus"]}))
-cleaner.run_job(home)
+(home / "clean-00000000000000000000000000000001.json").write_text(json.dumps({"t": 123.5, "ids": ["t_admin", "t_temp", "bogus"]}))
+cleaner.run_job(home, "clean-00000000000000000000000000000001.json")
 out = json.loads((home / "clean_result.json").read_text())
 check("runner: only admin places from the job", set(out["result"]) == {"t_admin"}, out)
 check("runner: admin place cleaned", not (WORK / "admin" / "dump.dmp").exists() and out["result"]["t_admin"]["freed"] == 4096)

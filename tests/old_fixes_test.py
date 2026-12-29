@@ -63,7 +63,7 @@ def cut(name):
 opened, killed = [], []
 L = NS(ACTIVE="Focus", profiles=lambda: {"Focus": {}, "Code": {}}, JOBS_HELD={7: "demo"}, resume=Mock(return_value=set()), job_hold=Mock(), STOP=threading.Event(),
        cancel=Mock(), job_tree=lambda j: [NS(pid=7, kill=lambda: killed.append(7))], apply=lambda ps, f: [f(x) for x in ps])
-T = NS(HOME=tmp, admin_old=lambda: False, admin=lambda *a, **k: dict(t=1.0, ok=True))
+T = NS(HOME=tmp, ADMIN_NOTES=tmp, admin_old=lambda: False, admin=lambda *a, **k: dict(t=1.0, ok=True))
 link = cut("open_link")
 for u in ("https://bad.example\\@github.com/", "https://github.com:1234/", "https://github.com@bad.example/", "http://github.com/", "https://user@github.com/"): link(None, u)
 check("a trick address doesn't open", not opened, opened)

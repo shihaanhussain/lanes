@@ -577,6 +577,7 @@ const ControlsV2 = (() => {
     on("dsp-detach-play", () => toggleDSPInclude("playback", false));
     on("dsp-apply-play", applyPlaybackDSP);
     on("dsp-attach-cap", () => toggleDSPInclude("capture", true));
+    on("dsp-detach-cap", () => toggleDSPInclude("capture", false));
     on("dsp-apply-cap", applyCaptureDSP);
 
     on("gpu-vendor-read", loadGPUVendors);

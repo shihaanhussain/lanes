@@ -94,8 +94,8 @@ check("clean leaves the item holding a kept file, clears the rest",
       (cache / "a" / "1.bin").exists() and not (cache / "b").exists() and not (cache / "3.bin").exists())
 job = WORK / "job"; job.mkdir()
 mk(cache / "c.bin")
-(job / "clean_job.json").write_text(json.dumps({"t": 1, "ids": ["adm"], "keep": [str(cache)]}))
-cleaner.run_job(job)
+(job / "clean-00000000000000000000000000000001.json").write_text(json.dumps({"t": 1, "ids": ["adm"], "keep": [str(cache)]}))
+cleaner.run_job(job, "clean-00000000000000000000000000000001.json")
 check("the admin cleaner gets the keep list with its job", (cache / "c.bin").exists())
 cleaner.set_keep([])
 tobin.keep_remove(str(k.parent))
@@ -117,8 +117,8 @@ check("optimize: only a fixed drive letter", cleaner.drive_of("optimize:C") == "
 ran, run0 = [], cleaner.subprocess.run
 cleaner.subprocess.run = lambda cmd, **kw: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0)
 check("optimize without admin does nothing", cleaner.clean(["optimize:C"])["optimize:C"]["why"] == "admin" and not ran)
-(job / "clean_job.json").write_text(json.dumps({"t": 2, "ids": ["optimize:C", "optimize:C & calc"]}))
-cleaner.run_job(job)
+(job / "clean-00000000000000000000000000000001.json").write_text(json.dumps({"t": 2, "ids": ["optimize:C", "optimize:C & calc"]}))
+cleaner.run_job(job, "clean-00000000000000000000000000000001.json")
 cleaner.subprocess.run = run0
 res = json.loads((job / "clean_result.json").read_text())["result"]
 check("optimize runs Windows' defrag /O, once", len(ran) == 1 and ran[0][0].lower().endswith(r"system32\defrag.exe")

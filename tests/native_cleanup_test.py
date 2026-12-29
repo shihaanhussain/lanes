@@ -125,12 +125,23 @@ class NativeAndCleanupTest(unittest.TestCase):
             self.assertFalse(sc.eligible(msft))
 
             tok = sc.token(dict(good, digest=sc.fingerprint(good)))
-            with patch.object(sc.system_tools, "ps", side_effect=[[good], {"ok": True, "size": 512}, [good], {"removed": True}]):
+            with patch.object(sc.system_tools, "ps", side_effect=[[good], {"ok": True, "size": 512}, [good]]), \
+                    patch.object(sc.tweaks, "_elevated", return_value=True) as elevate:
                 res = sc.remove_orphan(tok)
+                elevate.assert_called_once()
+                script = elevate.call_args.args[0]
+                self.assertIn("$svc.State -ne 'Stopped'", script)
+                self.assertIn("$svc.PathName -cne $row.exe", script)
+                self.assertIn("Test-Path -LiteralPath $file", script)
                 self.assertEqual(res["removed"], "OldMakerUpdater")
                 self.assertTrue(res["backup"].endswith(".reg"))
                 self.assertEqual(len(store.get("removed_services", [])), 1)
 
+            with patch.object(sc.system_tools, "ps", side_effect=[[good], {"ok": True, "size": 512}, [good]]), \
+                    patch.object(sc.tweaks, "_elevated", return_value=False):
+                with self.assertRaises(RuntimeError):
+                    sc.remove_orphan(tok)
+                self.assertEqual(len(store.get("removed_services", [])), 1)
             # Reject stale/wrong token
             with patch.object(sc.system_tools, "ps", return_value=[good]):
                 with self.assertRaises(ValueError):

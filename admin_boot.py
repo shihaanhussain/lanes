@@ -18,7 +18,7 @@ def main(argv):
         tweaks.admin_run()
     elif "--clean" in argv:
         import cleaner
-        cleaner.run_job(tweaks.HOME)
+        cleaner.run_cli(argv)
     elif "--fps" in argv and argv.index("--fps") + 1 < len(argv):
         tweaks.fps_capture(argv[argv.index("--fps") + 1])
 

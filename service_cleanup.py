@@ -8,7 +8,7 @@ Strict eligibility rules:
 """
 import hashlib, os, re, threading, time
 from pathlib import Path
-import cleaner, lanes, local_tools, quick, store, system_tools
+import cleaner, lanes, local_tools, quick, store, system_tools, tweaks
 
 _LOCK = threading.Lock()
 PROTECTED_PREFIXES = (
@@ -88,6 +88,28 @@ if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $dest)){throw 'Backup failed
     return dest
 
 
+def _removal_request(row):
+    import base64, json
+    data = {key: row.get(key) for key in ("name", "display", "exe", "start", "stype")}
+    encoded = base64.b64encode(json.dumps(data).encode()).decode("ascii")
+    return "$reviewed = '" + encoded + "'\n" + r"""
+$ErrorActionPreference = 'Stop'
+$row = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($reviewed)) | ConvertFrom-Json
+if($row.name -notmatch '^[A-Za-z0-9._-]{1,120}$'){ exit 1 }
+$svc = Get-CimInstance Win32_Service -Filter ("Name='" + $row.name + "'")
+if(!$svc -or $svc.State -ne 'Stopped' -or $svc.DisplayName -cne $row.display -or
+   $svc.PathName -cne $row.exe -or $svc.StartMode -cne $row.start -or
+   $svc.ServiceType -cne $row.stype -or $svc.ServiceType -notmatch 'Own Process|Share Process'){ exit 1 }
+$exe = [Environment]::ExpandEnvironmentVariables($svc.PathName.Trim())
+if($exe -notmatch '^"([^"]+\.exe)"(?:\s|$)|^([A-Za-z]:\\[^"]+?\.exe)(?:\s|$)'){ exit 1 }
+$file = if($Matches[1]){ $Matches[1] }else{ $Matches[2] }
+if(!(Test-Path -LiteralPath ([IO.Path]::GetDirectoryName($file)) -PathType Container) -or
+    (Test-Path -LiteralPath $file)){ exit 1 }
+& ([IO.Path]::Combine([Environment]::SystemDirectory, 'sc.exe')) delete $row.name | Out-Null
+exit $LASTEXITCODE
+"""
+
+
 def remove_orphan(selected_token):
     """Re-verify eligibility & fingerprint, back up the service registry key, then remove the orphan service."""
     with _LOCK:
@@ -98,17 +120,10 @@ def remove_orphan(selected_token):
         backup_path = backup_service_key(row["name"])
         if scan().get(selected_token) != row:
             raise ValueError("Service changed during backup. Scan again.")
-        # Re-verify still stopped before deletion
-        res = system_tools.ps(r"""
-$name=$env:LANES_SVC_NAME
-$svc=Get-CimInstance Win32_Service -Filter ("Name='" + $name.Replace("'","''") + "'") -ErrorAction Stop
-if($svc.State -ne 'Stopped'){throw 'Service is running'}
-& sc.exe delete $name | Out-Null
-if($LASTEXITCODE -ne 0){throw 'Delete failed'}
-@{removed=$true} | ConvertTo-Json -Compress
-""", env={**os.environ, "LANES_SVC_NAME": row["name"]})
-        if not res or not res.get("removed"):
-            raise RuntimeError("Windows did not confirm service removal. Review Services.")
+        # Never put deletion on the background helper's user-writeable queue.
+        # Pass the exact reviewed identity, then check it again after UAC.
+        if not tweaks._elevated(_removal_request(row)):
+            raise RuntimeError("Service removal was declined, failed, or the service changed. Scan again.")
         history = store.get("removed_services", [])
         history.append(dict(name=row["name"], display=row.get("display"), backup=str(backup_path), when=int(time.time())))
         store.put("removed_services", history[-50:])

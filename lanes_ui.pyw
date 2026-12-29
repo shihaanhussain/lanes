@@ -1139,7 +1139,7 @@ if __name__ == "__main__":
         sys.exit()
     if "--clean" in sys.argv:  # started elevated by the admin task: the cleanup places that need admin
         import cleaner
-        cleaner.run_job(tweaks.HOME)
+        cleaner.run_cli(sys.argv)
         sys.exit()
     if "--install" in sys.argv:
         install()

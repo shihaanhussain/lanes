@@ -623,13 +623,24 @@ def _clean_one(c, r, elevated):
                 r["why"] = "Windows Update didn't start again. Restart the PC, or start it in Windows Services."
 
 
-def run_job(home):
-    """The elevated cleaner process (Lanes.exe --clean): the admin task started it with home/clean_job.json.
+def run_cli(argv):
+    import tweaks
+    index = argv.index("--clean") + 1
+    if index < len(argv):
+        run_job(tweaks.ADMIN_NOTES, argv[index])
+
+
+def run_job(home, job_name):
+    """The elevated cleaner reads the protected job named by its parent.
     Progress goes to clean_progress.json, the result to clean_result.json, each tagged with the job's time."""
     import json
     home = Path(home)
     try:
-        job = json.loads((home / "clean_job.json").read_text())
+        if not re.fullmatch(r"clean-[a-f0-9]{32}\.json", job_name):
+            return
+        note = home / job_name
+        job = json.loads(note.read_text())
+        note.unlink()  # a worker can only claim this job once
     except (OSError, ValueError):
         return
     t = job.get("t")

@@ -29,11 +29,11 @@ def save_default(gains, mix, spatial):
         data = store.get(KEY, {"profiles": {}})
         data["default"] = dict(gains=gains, mix=mix, spatial=spatial)
         active = lanes.ON_MODE[0]
-        update(data, active)
+        update(data, active, prompt=True)
         return active if active in data["profiles"] else None
 
 
-def update(data,active):
+def update(data,active, *, prompt=False):
     path=target()
     if not path.with_name("config.txt").is_file():
         raise ValueError("Equalizer APO config.txt was not found in the default installation.")
@@ -60,6 +60,11 @@ def update(data,active):
                 raise ValueError("Playback EQ changed while saving.")
             if path.read_bytes()!=text.encode("ascii"):
                 raise ValueError("Playback EQ write could not be verified.")
+        except PermissionError:
+            if not prompt:
+                raise  # an automatic mode switch must not raise a Windows prompt
+            import audio_dsp
+            audio_dsp._admin_write(path, existing, text.encode("ascii"))
         finally:
             if temp:
                 temp.unlink(missing_ok=True)
@@ -93,7 +98,7 @@ def configure(mode,action,gains=None,mix="stereo"):
             raise ValueError("Default Equalizer APO installation not found. Use Export for a manual setup.")
         if action!="read":
             try:
-                update(data,lanes.ON_MODE[0])
+                update(data,lanes.ON_MODE[0],prompt=True)
             except OSError as exc:
                 raise ValueError("Cannot write the Equalizer APO config folder. Use Export instead.") from exc
         current=data["profiles"].get(lanes.ON_MODE[0])

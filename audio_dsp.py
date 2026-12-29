@@ -5,7 +5,7 @@ All config.txt edits create a verified backup first and support clean 1-click de
 """
 import hashlib, os, tempfile, threading, uuid
 from pathlib import Path
-import lanes, mode_devices, store
+import lanes, mode_devices, store, tweaks
 
 _LOCK = threading.RLock()
 PLAYBACK_INCLUDE = "Include: Lanes-playback.txt"
@@ -93,16 +93,95 @@ def status():
     )
 
 
-def _atomic_write(path, text):
+def _admin_write(path, before, data):
+    """Retry a user action through Windows consent. Never elevate a path from HKCU."""
+    import base64
+    if (path.name not in ("config.txt", "Lanes-playback.txt", "Lanes-capture.txt")
+            or path.parent != tweaks._program_files() / "EqualizerAPO" / "config"):
+        raise PermissionError("For a custom Equalizer APO folder, use the manual setup.")
+    expected = hashlib.sha256(before).hexdigest() if before is not None else "missing"
+    digest = hashlib.sha256(data).hexdigest()
+    # Don't expose the user's config in process arguments. Recreate the one
+    # include change in the administrator process from the checked original.
+    header = f"$name='{path.name}'; $expected='{expected}'; $digest='{digest}'\n"
+    if path.name == "config.txt":
+        for directive in (PLAYBACK_INCLUDE, CAPTURE_INCLUDE):
+            line = directive.encode()
+            old = any(x.strip() == line for x in before.splitlines())
+            new = any(x.strip() == line for x in data.splitlines())
+            if old != new:
+                break
+        else:
+            raise ValueError("No include change requested.")
+        header += f"$directive='{directive}'; $enable=$" + str(new).lower() + "\n"
+    else:
+        header += "$payload='" + base64.b64encode(data).decode("ascii") + "'\n"
+    script = header + r"""
+$ErrorActionPreference='Stop'
+$apo = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'EqualizerAPO'
+$dir = Join-Path $apo 'config'
+$file = Join-Path $dir $name
+foreach($item in @($apo,$dir,$file)){
+    if((Test-Path -LiteralPath $item) -and ((Get-Item -LiteralPath $item -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){ exit 1 }
+}
+function Get-Digest($path) {
+    $hash = [Security.Cryptography.SHA256]::Create()
+    $inputFile = [IO.File]::OpenRead($path)
+    try { return [BitConverter]::ToString($hash.ComputeHash($inputFile)).Replace('-','') }
+    finally { $inputFile.Dispose(); $hash.Dispose() }
+}
+function Check-Target {
+    if($expected -eq 'missing'){
+        if(Test-Path -LiteralPath $file){ throw 'Target appeared' }
+    } elseif((Get-Digest $file) -ne $expected){ throw 'Target changed' }
+}
+Check-Target
+if($name -eq 'config.txt'){
+    $encoding = [Text.Encoding]::GetEncoding(28591)
+    $text = $encoding.GetString([IO.File]::ReadAllBytes($file))
+    if($enable){
+        $nl = if($text.Contains([Environment]::NewLine)){[Environment]::NewLine}else{[string][char]10}
+        if($text -and $text -notmatch '[\r\n]\z'){ $text += $nl }
+        $text += $directive + $nl
+    }else{
+        $pattern = '(?m)^[ \t]*' + [regex]::Escape($directive) + '[ \t]*(?:\r\n|\n|\z)'
+        $text = [regex]::Replace($text,$pattern,'')
+    }
+    $bytes = $encoding.GetBytes($text)
+}else{
+    $bytes = [Convert]::FromBase64String($payload)
+}
+$tmp = Join-Path $dir ([IO.Path]::GetRandomFileName())
+$stream = [IO.File]::Open($tmp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+try {
+    try { $stream.Write($bytes,0,$bytes.Length) } finally { $stream.Dispose() }
+    if((Get-Digest $tmp) -ne $digest){ throw 'Verification failed' }
+    Check-Target
+    if($expected -eq 'missing'){ [IO.File]::Move($tmp,$file) }
+    else{ [IO.File]::Replace($tmp,$file,[NullString]::Value) }
+} finally { [IO.File]::Delete($tmp) }
+"""
+    if not tweaks._elevated(script) or path.read_bytes() != data:
+        raise PermissionError("Windows permission was declined or Equalizer APO could not verify the change.")
+
+
+def _atomic_write(path, text, before):
     data = text if isinstance(text, bytes) else text.encode("utf-8")
     tmp = None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
             tmp = Path(f.name)
             f.write(data)
-        os.replace(tmp, path)
+        if before is None:
+            os.rename(tmp, path)
+        elif path.read_bytes() == before:
+            os.replace(tmp, path)
+        else:
+            raise ValueError("Equalizer APO settings changed. Check them and try again.")
         if path.read_bytes() != data:
             raise RuntimeError(f"Could not verify write to {path.name}.")
+    except PermissionError:
+        _admin_write(path, before, data)
     finally:
         if tmp and tmp.exists():
             tmp.unlink(missing_ok=True)
@@ -143,7 +222,7 @@ def attach_include(kind="playback", enable=True):
             new_lines = lines + [directive + nl]
         else:
             new_lines = [ln for ln in lines if ln.strip() != directive]
-        _atomic_write(cfg, b"".join(new_lines))
+        _atomic_write(cfg, b"".join(new_lines), before)
         store.put("apo_config_backup", str(backup))
         return status()
 
@@ -195,7 +274,7 @@ def apply_capture_dsp(mode="off", preamp_db=0):
         if not cfg_dir or not (cfg_dir / "config.txt").is_file():
             raise ValueError("Equalizer APO config folder not found.")
         out = cfg_dir / "Lanes-capture.txt"
-        _atomic_write(out, text)
+        _atomic_write(out, text, out.read_bytes() if out.exists() else None)
         store.put("dsp_mic_mode", mode)
         return dict(path=str(out), mode=mode, preamp_db=preamp_db)
 

@@ -249,9 +249,13 @@ class Faults(unittest.TestCase):
             self.assertEqual(run.call_args.args, ("sc","start","BITS"))
 
     def test_admin_lock(self):
-        with patch.object(tweaks, "HOME", root), patch.object(tweaks.ctypes, "windll") as dll, \
+        with patch.object(tweaks, "ADMIN_NOTES", root), patch.object(tweaks.ctypes, "windll") as dll, \
                 patch.object(tweaks, "_admin_queue") as work:
+            self.assertEqual(tweaks.ADMIN_LOG.parent, tweaks.ADMIN_DIR / "state")
+            self.assertEqual(tweaks.ADMIN_STATE.parent, tweaks.ADMIN_DIR / "state")
             (root / "admin_prio_set").write_text("4")
+            self.enterContext(patch.object(tweaks, "_run", side_effect=AssertionError("no real scheduler")))
+            self.enterContext(patch.object(tweaks,"HOME",root / "user"))
             k = dll.kernel32
             k.CreateMutexW.return_value = 44
             k.WaitForSingleObject.return_value = 258

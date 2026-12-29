@@ -10,7 +10,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 HOME = Path(os.environ.get("LANES_HOME") or Path.home() / ".lanes")
-ADMIN_CMD, ADMIN_STATE, ADMIN_LOG = HOME / "admin_cmd.json", HOME / "admin_state.json", HOME / "admin_log.txt"
+ADMIN_CMD = HOME / "admin_cmd.json"
 ADMIN_Q = HOME / "admin_q"  # one file per request, done in order: a later request never overwrites an earlier one
 UNDO_CMDS = ("updates_on", "net_restore", "startup_set", "clean_scan")  # safe however late they run; the others go stale
 TASK = "Lanes Admin"
@@ -99,6 +99,11 @@ def _program_files():
 # The elevated task runs this copy of Lanes.exe and PresentMon.exe. Only an administrator can write here, so a
 # normal program can't swap the file the task runs (it could when the task ran the exe from the user's own folders).
 ADMIN_DIR = _program_files() / "Lanes Admin"
+# Only the inbound queue is writable by an unelevated client. Never follow
+# old flags, jobs or log paths in the user's profile from the admin helper.
+ADMIN_NOTES = ADMIN_DIR / "state"
+ADMIN_STATE = ADMIN_NOTES / "admin_state.json"
+ADMIN_LOG = ADMIN_NOTES / "admin_log.txt"
 HELPER_PY = ADMIN_DIR / "py" / "pythonw.exe"
 HELPER_APP = ADMIN_DIR / "app"
 # Parts of the Python install the helper never needs (it uses the standard library only)
@@ -236,14 +241,11 @@ def _setup_admin_source():
     sid = _my_sid()
     guard = f"if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne '{sid}') {{ exit 1 }}\n" if sid else ""
     pm_copy = "" if not pm or keep_pm else f"Copy-Item -LiteralPath {q(pm)} -Destination (Join-Path $d 'tools\\PresentMon.exe') -Force\n"
-    err = HOME / "admin_setup_error.txt"
-    err.unlink(missing_ok=True)
     _elevated(f"""{guard}$ErrorActionPreference = 'Stop'
-trap {{ ($_ | Out-String) | Out-File -LiteralPath {q(err)} -Encoding utf8; exit 1 }}
 $d = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Lanes Admin'
 Stop-ScheduledTask -TaskName {q(TASK)} -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d + '\\', 'OrdinalIgnoreCase') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}
-if (Test-Path -LiteralPath $d) {{ Get-ChildItem -LiteralPath $d -Force | Where-Object Name -ne 'tools' | Remove-Item -Recurse -Force }}
+if (Test-Path -LiteralPath $d) {{ Get-ChildItem -LiteralPath $d -Force | Where-Object Name -notin 'tools','state' | Remove-Item -Recurse -Force }}
 New-Item -ItemType Directory -Force (Join-Path $d 'tools'), (Join-Path $d 'app'), (Join-Path $d 'py') | Out-Null
 & robocopy.exe {q(pyhome)} (Join-Path $d 'py') /E /XD {skip} /XF *.pyc /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) {{ throw 'Python copy failed' }}
@@ -263,11 +265,20 @@ def _elevated(script):
     import base64
     b64 = base64.b64encode(script.encode("utf-16-le")).decode()
     try:
-        _run("powershell", "-NoProfile", "-Command",
-             f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "
-             f"'-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','{b64}'", timeout=180)
+        folder = ctypes.create_unicode_buffer(32768)
+        if not 0 < ctypes.windll.kernel32.GetSystemDirectoryW(folder, len(folder)) < len(folder):
+            return False
+        shell = Path(folder.value) / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        command = ("$ErrorActionPreference='Stop'; "
+                   "$child = Start-Process (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -Wait -PassThru "
+                   f"-WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','{b64}'; "
+                   "exit $child.ExitCode")
+        result = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", command],
+                                env={k:v for k,v in os.environ.items() if k.upper() != "PSMODULEPATH"},
+                                capture_output=True, creationflags=NOWIN, timeout=180)
+        return result.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
-        pass  # declined, or the prompt was left open: the caller checks whether the task exists
+        return False
 
 
 def remove_admin():
@@ -416,7 +427,8 @@ def admin_run():
     # Task Scheduler starts tasks at below-normal priority: on a busy PC (a game, a training run) a request then
     # waits minutes for CPU time. Run at normal priority, and fix the task itself once for every later run.
     ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x20)  # NORMAL
-    flag = HOME / "admin_prio_set"
+    ADMIN_NOTES.mkdir(parents=True, exist_ok=True)
+    flag = ADMIN_NOTES / "admin_prio_set"
     if not flag.exists():
         r = _run("powershell", "-NoProfile", "-Command", f"$t = Get-ScheduledTask -TaskName '{TASK}'; "
                  "$t.Settings.Priority = 4; Set-ScheduledTask -InputObject $t | Out-Null", timeout=120)
@@ -570,8 +582,15 @@ def _admin_do(req, *, failure=None):
         elif cmd == "clean":  # cleaning can take many minutes (DISM): its own elevated process, so the queue moves on
             import cleaner
             ids = [i for i in req.get("ids", []) if isinstance(i, str) and (cleaner.CATS.get(i, {}).get("admin") or cleaner.drive_of(i))]
-            (HOME / "clean_job.json").write_text(json.dumps({"t": req.get("t"), "ids": ids, "keep": req.get("keep") or []}))
-            subprocess.Popen(_self_cmd("--clean"), creationflags=NOWIN | subprocess.DETACHED_PROCESS, close_fds=True)
+            job = "clean-" + os.urandom(16).hex() + ".json"
+            note = ADMIN_NOTES / job
+            with note.open("x") as output:
+                json.dump({"t": req.get("t"), "ids": ids, "keep": req.get("keep") or []}, output)
+            try:
+                subprocess.Popen(_self_cmd("--clean", job), creationflags=NOWIN | subprocess.DETACHED_PROCESS, close_fds=True)
+            except OSError:
+                note.unlink(missing_ok=True)
+                raise
             res["ids"] = ids
         elif cmd == "fw":  # one fixed Legion firmware operation; hardware_controls checks the name and every number
             import hardware_controls
@@ -608,8 +627,11 @@ def _admin_do(req, *, failure=None):
             ADMIN_LOG.write_text("".join(ADMIN_LOG.read_text(errors="replace").splitlines(True)[-500:]))
     except OSError:
         pass
-    with open(ADMIN_LOG, "a") as f:
-        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {cmd} {({k: v for k, v in res.items() if k != 'scan'})}\n")
+    try:
+        with open(ADMIN_LOG, "a") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {cmd!r} {({k: v for k, v in res.items() if k != 'scan'})}\n")
+    except OSError:
+        pass  # logging must not turn a completed action into an interrupted request
 
 
 # --- frame times (Intel PresentMon, tools\PresentMon.exe) -------------------

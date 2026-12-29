@@ -2511,14 +2511,14 @@ def admin_clean(adm):
     got, seen = None, False
     while r and time.time() < end:
         try:
-            j = json.loads((tweaks.HOME / "clean_result.json").read_text())
+            j = json.loads((tweaks.ADMIN_NOTES / "clean_result.json").read_text())
             if f"{j.get('t', 0):.6f}" == t:
                 got = j["result"]
                 break
         except (OSError, ValueError, TypeError):
             pass
         try:
-            pr = json.loads((tweaks.HOME / "clean_progress.json").read_text())
+            pr = json.loads((tweaks.ADMIN_NOTES / "clean_progress.json").read_text())
             if f"{pr.get('t', 0):.6f}" == t:
                 CLEAN["step"], seen = pr.get("step"), True
         except (OSError, ValueError, TypeError):
@@ -3664,7 +3664,7 @@ if __name__ == "__main__":
         lanes.watch(int(sys.argv[sys.argv.index("--watch") + 1]))
     elif "--clean" in sys.argv:  # started elevated by the admin task: the cleanup places that need admin
         import cleaner
-        cleaner.run_job(tweaks.HOME)
+        cleaner.run_cli(sys.argv)
     elif sys.argv[1:2] == ["--find-index"]:  # the packaged exe's own copy of finder.py's and fetch.py's processes
         finder.index_main(sys.argv[2:])
     elif sys.argv[1:2] == ["--fetch"]:

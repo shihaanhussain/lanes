@@ -12,6 +12,8 @@ class Cut(BaseException):
 class Switch(unittest.TestCase):
     def setUp(self):
         l.HOME.mkdir(exist_ok=True)
+        self.enterContext(patch.object(t,"ADMIN_STATE",l.HOME/"state.json"))
+        self.enterContext(patch.object(t,"ADMIN_LOG",l.HOME/"admin_log.txt"))
         self.enterContext(patch.object(l,"ON_MODE",[None]))
         self.enterContext(patch.object(l,"_MODE_IDS",{},create=True))
         self.enterContext(patch.object(l,"_TOUCHED",{}))
@@ -88,6 +90,41 @@ class Switch(unittest.TestCase):
             t.ADMIN_STATE.write_text("{")
             t._admin_do(dict(t=time.time(),cmd="updates_on"))
             run.assert_called_with("sc","start",t.UPDATE_SERVICES[0])
+
+    def test_consent_exit_code(self):
+        with patch.object(t.subprocess,"run",return_value=Mock(returncode=1)) as shell:
+            self.assertFalse(t._elevated("exit 1"))
+            args = shell.call_args.args[0]
+            self.assertTrue(Path(args[0]).is_absolute())
+            self.assertIn("-Verb RunAs", args[-1])
+            self.assertIn("exit $child.ExitCode", args[-1])
+            self.assertFalse(any(k.upper()=="PSMODULEPATH" for k in shell.call_args.kwargs["env"]))
+            shell.return_value.returncode = 0
+            self.assertTrue(t._elevated("exit 0"))
+
+    def test_private_admin_notes(self):
+        import cleaner
+        self.assertEqual(t.ADMIN_NOTES.parent, t.ADMIN_DIR)
+        root = l.HOME / "protected"
+        root.mkdir()
+        old = l.HOME / "clean_job.json"
+        old.write_text("untouched")
+        with patch.object(t,"ADMIN_NOTES",root),patch.object(t,"ADMIN_STATE",root/"state.json"), \
+                patch.object(t,"ADMIN_LOG",root/"admin_log.txt"),patch.object(t.subprocess,"Popen") as launch:
+            for i in range(2):
+                t._admin_do(dict(t=time.time(),cmd="clean",ids=["invalid"]))
+            jobs=[c.args[0][-1] for c in launch.call_args_list]
+            self.assertEqual(len(set(jobs)),2)
+            self.assertTrue(t.ADMIN_LOG.is_file())
+            self.assertTrue(all((root/j).is_file() for j in jobs))
+            with patch.object(cleaner, "clean", return_value={}) as clean:
+                cleaner.run_job(root, "../clean_job.json")
+                clean.assert_not_called()
+                cleaner.run_job(root,jobs[0])
+                cleaner.run_job(root,jobs[0])
+                clean.assert_called_once()
+                self.assertTrue((root/jobs[1]).exists())
+                self.assertEqual(old.read_text(),"untouched")
 
     def test_interrupted_queue(self):
         with patch.object(t,"ADMIN_Q",l.HOME/"queue"),patch.object(t,"ADMIN_STATE",l.HOME/"queue.json"),patch.object(t,"ADMIN_LOG",l.HOME/"queue.log"),patch.object(t,"_run") as run:
