@@ -106,13 +106,19 @@ function modal({ title, body = "", fields = [], ok = "OK", cancel = "Cancel", da
   return new Promise(res => {
     const bg = document.createElement("div");
     bg.className = "modal-bg";
-    bg.innerHTML = `<div class="modal" role="dialog"><h3>${esc(title)}</h3>${body ? `<p>${esc(body)}</p>` : ""}
+    bg.innerHTML = `<div class="modal" role="dialog" aria-label="${esc(title)}"><h3>${esc(title)}</h3>${body ? `<p>${esc(body)}</p>` : ""}
       ${fields.map((f, i) => `<label class="lbl" style="margin-bottom:10px">${esc(f.label)}
         ${f.type === "check" ? `<span style="display:flex;gap:8px;align-items:center;color:var(--ink)"><span class="switch"><input type="checkbox" data-f="${i}" aria-label="${esc([f.label, f.hint].filter(Boolean).join(" "))}" ${f.value ? "checked" : ""}><span></span></span>${esc(f.hint || "")}</span>`
+        : f.type === "select" ? `<select class="field" data-f="${i}"></select>`
         : `<span style="display:flex;gap:6px"><input class="field" data-f="${i}" value="${esc(f.value || "")}" placeholder="${esc(f.placeholder || "")}">
            ${f.browse ? `<button class="btn sm" data-browse="${i}">Browse…</button>` : ""}</span>`}</label>`).join("")}
       <div class="acts">${cancel ? `<button class="btn ghost" data-x>${esc(cancel)}</button>` : ""}
         <button class="btn ${danger ? "danger" : "primary"}" data-ok>${esc(ok)}</button></div></div>`;
+    fields.forEach((field, i) => {
+      if (field.type === "select") {
+        $(`[data-f="${i}"]`, bg).replaceChildren(...field.options.map(value => new Option(value, value)));
+      }
+    });
     const close = v => { unmount(); res(v); };
     const vals = () => fields.map((f, i) => { const el = $(`[data-f="${i}"]`, bg); return f.type === "check" ? el.checked : el.value; });
     // Enter confirms only from a text box. On a button the browser presses that button, so Enter on Cancel cancels.
@@ -126,7 +132,7 @@ function modal({ title, body = "", fields = [], ok = "OK", cancel = "Cancel", da
       if (b) { const v = await fields[+b.dataset.browse].browse(); if (v) $(`[data-f="${b.dataset.browse}"]`, bg).value = v; }
     });
     // A stray Enter or Space must not confirm a destructive action.
-    const initial = (danger && $("[data-x]", bg)) || $("input.field", bg) || $("[data-ok]", bg);
+    const initial = (danger && $("[data-x]", bg)) || $("input.field, select.field", bg) || $("[data-ok]", bg);
     const unmount = mountModal(bg, () => close(null), initial);
   });
 }
@@ -304,13 +310,33 @@ function renderJobs() {
   $("#jobs").hidden = !S.jobs.length;
 }
 
-async function loadBackupStatus() {
+async function loadBackupStatus(preserveLimit = false) {
   const rev = loadBackupStatus.rev = (loadBackupStatus.rev || 0) + 1;
   const info = await call("backup_status");
   if (!info || rev !== loadBackupStatus.rev) return;
-  $("#bk-limit").value = String(info.limit);
+  if (!preserveLimit) $("#bk-limit").value = String(info.limit);
   $("#bk-limit").disabled = $("#bk-apply").disabled = false;
-  $("#bk-status").textContent = info.count + " sessions saved · " + info.backups + " automatic backups. Restoring a backup resets the limit to Keep all.";
+  $("#bk-recover").hidden = !info.backups;
+  $("#bk-status").textContent = info.count + " sessions saved · " + info.backups + " automatic backups. A full restore resets the limit to Keep all.";
+}
+
+async function recoverSessionHistory() {
+  const status = $("#bk-recover-status");
+  status.textContent = "";
+  const list = await call("history_backups");
+  if (!Array.isArray(list?.names) || !list.names.length) {
+    status.textContent = list?.message || (list ? "No eligible automatic backups found." : "Could not list automatic backups.");
+    return;
+  }
+  const chosen = await modal({
+    title: "Recover session history",
+    body: "Add missing sessions from an automatic backup and keep your current settings and history.",
+    fields: [{ type: "select", label: "Automatic backup", options: list.names }],
+    ok: "Recover sessions"
+  });
+  if (!chosen) return;
+  status.textContent = await call("recover_history", chosen[0]);
+  await loadBackupStatus(true);
 }
 function renderSettings() {
   $("#s-boot").checked = S.boot;
@@ -4272,6 +4298,7 @@ wirePC();
     if (!await modal({ title: "Restore a backup?", danger: true, body: "Your current modes, mouse curves, vibrance, settings and history are replaced by the backup's.", ok: "Choose file…" })) return;
     const r = await call("backup_import"); if (r) { toast(r, 5000); await loadBackupStatus(); }
   });
+  $("#bk-recover").onclick = e => busy(e.currentTarget, recoverSessionHistory);
   // settings
   for (const name of ["boot", "focus"]) {
     const box = $("#s-" + name);

@@ -10,7 +10,7 @@ updater.py; this file only connects them to the page, the tray icon and the glob
   Lanes.exe --uninstall     undo all of that
   --admin / --watch / --fps internal: the admin task, the crash watcher, the frame-time helper
 """
-import ctypes, json, os, queue, shlex, shutil, subprocess, sys, threading, time
+import ctypes, json, os, queue, shlex, shutil, sqlite3, subprocess, sys, threading, time
 from pathlib import Path
 
 if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--watch" and sys.argv[2].isdecimal():
@@ -2624,6 +2624,23 @@ class Api(controls.Controls):
 
     def backup_status(self):
         return store.backup_status()
+
+    def history_backups(self):
+        try:
+            return {"names": store.history_backups()}
+        except (OSError, ValueError):
+            return {"message": "Could not list automatic backups."}
+
+    def recover_history(self, name):
+        try:
+            added = store.recover_history(name)
+        except ValueError as exc:
+            return str(exc)
+        except (OSError, sqlite3.Error):
+            return "Could not save recovered sessions. Nothing changed."
+        if not added:
+            return "All sessions from this backup are already present."
+        return f"Recovered {added} {'session' if added == 1 else 'sessions'}."
 
     def history_limit(self, limit):
         return store.set_history_limit(limit)
