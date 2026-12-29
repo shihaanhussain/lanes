@@ -1115,8 +1115,8 @@ function renderJunk(kind) {
   }
 }
 function renderKeep() {
-  $("#kl-body").innerHTML = JN.keep.map(p => `<div class="st-row">${icon("lock")}<span class="st-n" title="${esc(p)}">${esc(p)}</span><button class="btn sm ghost" data-kl-rm="${esc(p)}">Remove</button></div>`).join("")
-    || `<div class="muted small">Nothing yet. Add a folder and Lanes won't clean it or move it to the Recycle Bin.</div>`;
+  $("#kl-body").innerHTML = JN.keep.map(p => `<div class="st-row">${icon("lock")}<span class="st-n" title="${esc(p)}">${esc(p)}</span><button class="btn sm ghost" data-kl-rm="${esc(p)}" aria-label="Remove ${esc(p)} from Never clean these">Remove</button></div>`).join("")
+    || `<div class="muted small">Add a file or folder to protect it from cleanup and moves to the Recycle Bin.</div>`;
 }
 const junkPoll = pagePoll("clean", 800, () => call("junk_state"), s => {
   JN.s = s;
@@ -1160,6 +1160,19 @@ function wireJunk() {
   $("#pj-add").onclick = e => busy(e.currentTarget, async () => { const p = await call("pick_folder"); if (!p) return; const err = await call("junk_root", p, true); if (err) toast(err); junkPoll(); });
   $("#pj-roots").addEventListener("click", e => { const b = e.target.closest("[data-pj-rm]"); if (b) busy(b, async () => { await call("junk_root", b.dataset.pjRm, false); junkPoll(); }); });
   $("#kl-add").onclick = e => busy(e.currentTarget, async () => { const p = await call("pick_folder"); if (!p) return; const err = await call("keep_add", p); if (err) return toast(err); JN.keep = await call("keep_list"); renderKeep(); loadClean(); });
+  const addFile = $("#kl-add-file");
+  if (addFile && typeof api?.keep_pick_file === "function") {
+    addFile.onclick = e => busy(e.currentTarget, async () => {
+      const err = await call("keep_pick_file");
+      if (err === null) return;
+      if (err) return toast(err);
+      JN.keep = await call("keep_list");
+      renderKeep();
+      toast("File added to Never clean these.");
+      loadClean();
+    });
+    addFile.hidden = false;
+  }
   $("#kl-body").addEventListener("click", e => { const b = e.target.closest("[data-kl-rm]"); if (b) busy(b, async () => { JN.keep = await call("keep_remove", b.dataset.klRm); renderKeep(); loadClean(); }); });
 }
 // ---------- drive optimize ----------
@@ -3412,7 +3425,7 @@ function searchItems() {
     ["Command line, let scripts and AI apps use Lanes", "Settings", () => goTab("settings", "#cli-card")],
     ["Tidy my Downloads folder, sort files into folders", "Downloads", () => goTab("downloads", "#td-card")],
     ["Old installers in Downloads", "Clean", () => goTab("clean", "#oi-card")],
-    ["Never clean these folders", "Clean", () => goTab("clean", "#kl-card")],
+    ["Never clean these files and folders", "Clean", () => goTab("clean", "#kl-card")],
     ["Optimize a drive, TRIM, defragment", "Clean", () => goTab("clean", "#dh-card")],
     ...(NOW?.battery ? [["Battery health", "Clean", () => goTab("clean", "#bat-card")], ["Battery report", "Battery", () => goTab("clean", "#bat-card")]] : []),
     ["SSD wear and disk temperature", "Drive health", () => goTab("clean", "#dh-card")],

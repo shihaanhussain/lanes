@@ -442,6 +442,7 @@ class Api(controls.Controls):
         self._thread, self._manual, self._window = None, set(), None
         self._plug=power_policy.PlugSwitch()
         self._activation_lock=threading.RLock()
+        self._keep_picker_lock = threading.Lock()
         self._update, self._update_msg = None, None
 
     # -- engine ---------------------------------------------------------------
@@ -827,6 +828,29 @@ class Api(controls.Controls):
 
     def keep_add(self, path):
         return tobin.keep_add(path)
+
+    def keep_pick_file(self):
+        import webview
+        if not self._keep_picker_lock.acquire(blocking=False):
+            return "The file picker is already open."
+        try:
+            busy = "Wait for the current cleanup to finish before adding a file."
+            with CLEAN_LOCK:
+                if CLEAN["running"]:
+                    return busy
+            selected = self._window.create_file_dialog(webview.FileDialog.OPEN)
+            if selected is None:
+                return None
+            if not isinstance(selected, (tuple, list)) or len(selected) > 1:
+                return "Choose one file."
+            if not selected:
+                return None
+            # A cleanup may have started while the native picker was open.
+            # Its existing worker and elevated job already have their exclusions.
+            with CLEAN_LOCK:
+                return busy if CLEAN["running"] else tobin.keep_file(selected[0])
+        finally:
+            self._keep_picker_lock.release()
 
     def keep_remove(self, path):
         tobin.keep_remove(path)
@@ -2478,7 +2502,10 @@ class Api(controls.Controls):
     # -- disk cleanup -----------------------------------------------------------------
     def clean_scan(self):
         """Every cleanup place with its size now, plus what Lanes leaves out and the last clean."""
-        cleaner.set_keep(tobin.keep_list())
+        # Never replace the active cleanup worker's exclusion snapshot.
+        with CLEAN_LOCK:
+            if not CLEAN["running"]:
+                cleaner.set_keep(tobin.keep_list())
         res = cleaner.scan()
         admin = tweaks.admin_ready()
         if admin:  # the admin task sees into Windows' own folders

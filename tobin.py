@@ -5,8 +5,9 @@ to the Recycle Bin. Lanes never deletes these for good: what the Recycle Bin can
 
 Always left alone: whole drives, Windows, program folders, installed apps (uninstall those), the profile and its
 standard folders, Lanes itself, links, Riot and other anti-cheat, and the user's keep list."""
-import ctypes, os, time, winreg
+import ctypes, os, stat, threading, time, winreg
 from ctypes import wintypes
+from contextlib import ExitStack
 from pathlib import Path
 
 import cleaner, store
@@ -34,6 +35,9 @@ def inside(p, root):
 
 
 # ---------- keep list ----------
+_KEEP_LOCK = threading.Lock()
+
+
 def keep_list():
     return [p for p in (store.get("keep_list") or []) if isinstance(p, str)]
 
@@ -46,15 +50,90 @@ def keep_add(path):
     p = os.path.abspath(raw)
     if len(norm(p)) < 3:
         return "Pick a folder, not a whole drive."
-    have = keep_list()
-    if any(norm(x) == norm(p) for x in have):
-        return "It's already on the list."
-    store.put("keep_list", have + [p])
+    return _keep_add(p)
+
+
+def _keep_add(path, limit=None):
+    with _KEEP_LOCK:
+        have = keep_list()
+        if any(norm(p) == norm(path) for p in have):
+            return "It's already on the list."
+        if limit is not None and len(have) >= limit:
+            return "The keep list is full. Remove an entry first."
+        store.put("keep_list", have + [path])
     return ""
 
 
+def _pin_keep_component(stack, path):
+    """Hold the entry itself open through persistence. Deny write and delete sharing."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
+    # FILE_READ_DATA (FILE_LIST_DIRECTORY), FILE_SHARE_READ, OPEN_EXISTING.
+    # OPEN_REPARSE_POINT and BACKUP_SEMANTICS open the directory itself.
+    handle = create(path, 1, 1, None, 3, 0x00200000 | 0x02000000, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    stack.callback(close, handle)
+
+
+def keep_file(path):
+    """Protect a file chosen in the native picker. Check each component before going deeper."""
+    error = "Pick an existing file on a local drive."
+    if not isinstance(path, str) or not 3 < len(path) < 32767:
+        return error
+    drive, tail = os.path.splitdrive(path)
+    if len(drive) != 2 or drive[0] not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" or drive[1] != ":":
+        return error
+    parts = tail[1:].split("\\")
+    if (not tail.startswith("\\") or "/" in tail or ":" in tail or len(parts) > 128
+            or any(part in ("", ".", "..") or os.path.isreserved(part) for part in parts)):
+        return error
+    current = drive + "\\"
+    if ctypes.windll.kernel32.GetDriveTypeW(current) != 3:
+        return error
+    with ExitStack() as stack:
+        try:
+            checked = []
+            for part in parts:
+                current = os.path.join(current, part)
+                _pin_keep_component(stack, current)
+                info = os.lstat(current)
+                if info.st_file_attributes & REPARSE:
+                    return error
+                checked.append((current, info))
+            if not stat.S_ISREG(info.st_mode):
+                return error
+            # Expand short names without resolving a newly inserted junction to
+            # its target. Only the selected path may become a keep-list entry.
+            buf = ctypes.create_unicode_buffer(32768)
+            size = ctypes.windll.kernel32.GetLongPathNameW(current, buf, len(buf))
+            if not 0 < size < len(buf):
+                return error
+            expanded = buf.value
+            if os.path.splitdrive(expanded)[0].lower() != drive.lower():
+                return error
+            # Reject replacements during expansion, including a same-drive
+            # junction and a file replaced under the original name.
+            for component, before in checked:
+                after = os.lstat(component)
+                if after.st_file_attributes & REPARSE or not os.path.samestat(before, after):
+                    return error
+            if not os.path.samestat(info, os.lstat(expanded)):
+                return error
+        except (OSError, ValueError):
+            return error
+        return _keep_add(expanded, limit=1000)
+
+
 def keep_remove(path):
-    store.put("keep_list", [x for x in keep_list() if norm(x) != norm(path)])
+    with _KEEP_LOCK:
+        store.put("keep_list", [x for x in keep_list() if norm(x) != norm(path)])
 
 
 def kept(path):
