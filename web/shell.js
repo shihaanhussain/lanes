@@ -9,6 +9,8 @@ const TOOLS = [
     ["Apps", "apps", "apps"],
     ["Toolbox", "layers", "toolbox"],
     ["Archives", "folder", "", () => {shellGo("files");fxArchives();}],
+    ["Text shortcuts", "file", "", () => Productivity.shortcuts()],
+    ["Read screen text", "crop", "", () => { shellGo("shots"); $("#sh-go [data-take=words]").click(); }],
     ["Clipboard history", "file", "", () => openUtility("clips"), "Clipboard"],
     ["Window layouts", "monitor", "", () => openUtility("windows"), "Layouts"],
     ["Image viewer", "crop", "", () => openUtility("viewer"), "Viewer"],

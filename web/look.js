@@ -29,6 +29,8 @@ const Look = (() => {
   }
   const isDark = () => {
     if (L.back === "Yours" && photo) return !!photo.dark;
+    const scheduled = typeof Productivity !== "undefined" && Productivity.schedule();
+    if (scheduled) return scheduled === "dark";
     const t = light();
     return t === "dark" || t === "black" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches)
       || L.back === "Night sky" || L.back === "Northern lights";
@@ -41,7 +43,7 @@ const Look = (() => {
   }
 
   function apply() {
-    const a = colour(), c = rgb(a), dark = isDark(), ink = darkInk(c), black = light() === "black" && dark;
+    const a = colour(), c = rgb(a), dark = isDark(), ink = darkInk(c), black = (typeof Productivity === 'undefined' || !Productivity.schedule()) && light() === "black" && dark;
     root.dataset.theme = dark ? "dark" : "light";
     root.toggleAttribute("data-black", black);
     root.style.setProperty("--a", a);

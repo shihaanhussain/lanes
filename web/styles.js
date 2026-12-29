@@ -38,6 +38,9 @@ q("#v-settings .card").insertAdjacentHTML("beforebegin", `<div class="card" id="
 <span>Font</span><div class="lk-o" role="group" aria-label="font">${Object.entries(FACES).map(([n, f]) => `<button data-lk="font" data-to="${n}" style="${f ? `font-family:${esc(f)}!important` : ""}">${n === "Own" ? "The style's own" : n}</button>`).join("")}<div id="lk-sample" aria-live="polite"></div></div>
 <span>Colour</span><div><div class="lk-sh">${Object.entries(SHADES).map(([f, l]) => `<div role="group" aria-label="${f}"><span>${f}</span>${l.map(([n, c]) => `<button data-lk="colour" data-to="${c}" title="${n}" aria-label="${n}" style="--c:${c}"></button>`).join("")}</div>`).join("")}</div><div class="lk-line"><span id="lk-name"></span><label class="lk-own"><i style="background:conic-gradient(#e33,#ea3,#3a4,#29d,#63d,#e33)"></i>Your own<input type="color" aria-label="Your own colour"></label></div></div>
 <span>Light</span>${opts("light", ["Auto", "Light", "Dark", "Black"])}
+<span>Daily schedule</span><div class="pd-daily"><label><input id="pd-daily" type="checkbox"> Follow schedule</label>
+<label>Light from <input class="field" type="time" id="pd-light"></label><label>Dark from <input class="field" type="time" id="pd-dark"></label>
+<small role="status" id="pd-state"></small></div>
 <span data-t>Bars</span>${opts("bar", ["Solid", "Blocks", "Thin"])}<span data-t>Frames</span>${opts("frame", ["Square", "Round", "None"])}<span data-t>Movement</span>${opts("move", ["Full", "Calm", "Off"])}
 <span>Home</span><div class="lk-o"><button id="lk-more">Mood, backdrop and what Home shows</button></div></div></div>`);
 
@@ -154,6 +157,7 @@ document.addEventListener("click", e => { const g = e.target.closest("#h-alt .go
     if (done) { say.textContent = S.armed ? `${S.armed} is on` : "Your settings are back"; return setTimeout(() => { box.classList.remove("on"); type(q("#h .tx2 h2")); }, 600); }
     if (t > 15000) return box.classList.remove("on"); setTimeout(wait, 90); }; wait(); }, true);
 
+if (typeof Productivity !== 'undefined') Productivity.mountSchedule();
 addEventListener("pywebviewready", apply); apply(); if (shellAt === "settings") shellDraw();
 return { P, apply, enter, next() { const all = Object.values(COLOURS); paint(all[(all.indexOf(Look.colour().toLowerCase()) + 1) % all.length]); }, on };
 })();

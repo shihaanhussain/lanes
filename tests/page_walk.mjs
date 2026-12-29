@@ -560,6 +560,25 @@ async function roadTest(){
   await check("Idle page never released","lanesCanRest()");
   await send("Emulation.setFocusEmulationEnabled",{enabled:false});
 }
+async function productivityTest(){
+  await visit("index.html");
+  await js(`localStorage.removeItem("lanes-text-shortcuts");navigator.clipboard.writeText=async text=>walk.copied=text;runTool("Text shortcuts");void 0`);
+  await js(`$(".pd-box [maxlength='48']").value="greet";$(".pd-box textarea").value="<b>Welcome</b>";$(".pd-box [data-save]").click();$(".pd-box .pd-list button:last-child").click();void 0`);
+  await check("Expansion copied wrong text", 'walk.copied==="<b>Welcome</b>" && !$(".pd-box .pd-list b")');
+  await js(`$(".pd-box [data-close]").click();walk.data.shots_take={words:"<b>sample</b>"};runTool("Read screen text");void 0`);
+  await wait(250);
+  await check("OCR preview should require explicit copy", 'walk.copied==="<b>Welcome</b>" && $(".pd-box textarea")?.value==="<b>sample</b>"');
+  await js(`$(".pd-box [data-close]").click();walk.data.files_look.items=[{name:"sample.txt",path:"Demo/sample.txt",tags:[],kind:"doc",size:30,mtime:100}];walk.data.files_preview={name:"sample.txt",text:"<em>sample</em>",tags:[],kind:"doc",size:30,mtime:100};shellGo("files");void 0`);
+  await wait(300);
+  await js(`$(".fx-col .fx-r[data-p]").click();$(".fx-col").focus();void 0`);
+  await key(" ","Space");await wait(180);
+  await check("Space preview missing or unsafe",'$(".pd-preview pre")?.textContent==="<em>sample</em>" && !$(".pd-preview em")');
+  await key(" ","Space"); await wait(100);
+  await check("Space preview failed to close",'!$(".pd-preview")');
+  await js(`shellGo("settings");openSection("Look");$("#pd-light").value="00:00";$("#pd-dark").value="12:00";$("#pd-daily").click();void 0`);
+  await check("Scheduled theme did not follow local time",'document.documentElement.dataset.theme === (new Date().getHours()>=12?"dark":"light")');
+  await js('$("#pd-daily").click();localStorage.clear()');
+}
 async function matrixTest(){
   await visit("index.html");
   await js("localStorage.clear()"); await visit("index.html");
@@ -824,13 +843,14 @@ async function responseTest(){
 
 async function run(){
   if (process.argv.includes("--responses")) return responseTest();
+  if (process.argv.includes("--productivity")) return productivityTest();
   if (process.argv.includes("--matrix")) return matrixTest();
   if (process.argv.includes("--quick-search")) return quickSearchTest();
   if (process.argv.includes("--toolbox")) return toolboxTest();
   if (process.argv.includes("--workspace")) return workspaceTest();
   if (process.argv.includes("--vpn")) return vpnTest();
   if (process.argv.includes("--road")) return roadTest();
-  await matrixTest(); await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
+  await productivityTest(); await matrixTest(); await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
   await roadTest(); await vpnTest(); await visit("index.html");
   for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
     await visit("index.html");
