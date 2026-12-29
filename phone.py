@@ -749,6 +749,15 @@ class _Request(socketserver.BaseRequestHandler):
         if not self.sent:
             body = json.dumps(data or {}, allow_nan=False).encode()
             self.request.sendall(_head(status, "application/json", len(body)) + body)
+            if status >= 400:
+                # A refused POST may have its small body in the next TLS record.
+                # On Windows, closing with unread bytes can reset the connection
+                # before the phone receives the refusal. Never parse those bytes.
+                try:
+                    self.request.settimeout(0.15)
+                    self.request.recv(16384)
+                except OSError:
+                    pass
 
     def dispatch(self, stream):
         s, peer = self.server, self.client_address[0]

@@ -111,6 +111,14 @@ for name, text, want in (("another name for this PC", "GET / HTTP/1.1\r\nHost: e
     try: got = raw(text)[0]
     except OSError: got = want  # cut off, which is a refusal too
     check("refuses " + name, got == want, got)
+# Model a separate TLS record arriving just after the server rejects the headers.
+with ctx.wrap_socket(socket.create_connection((IP, PORT), 10)) as split:
+    split.sendall(f"POST /now HTTP/1.1\r\n{H}Sec-Fetch-Site: cross-site\r\nContent-Length: 2\r\n\r\n".encode())
+    time.sleep(.03)
+    split.sendall(b"{}")
+    response = http.client.HTTPResponse(split)
+    response.begin()
+    check("late POST body preserves refusal", response.status == 403 and response.read() == b"{}")
 check("refuses another site's page", req("/now", Origin="https://evil.example")[0] == 403 and req("/now", Origin=None)[0] == 403 and req("/now", Sec_Fetch_Site="cross-site")[0] == 403)
 check("refuses a form post", req("/pair", body="code=1", Content_Type="text/plain")[0] == 415)
 
