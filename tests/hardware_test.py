@@ -140,4 +140,5 @@ class Hardware(unittest.TestCase):
             self.assertFalse(local_tools.startup_leftovers(token))
             change.assert_called_once_with(row["id"],False)
 
-unittest.main(argv=sys.argv[:1])
+if __name__ == "__main__":
+    unittest.main(argv=sys.argv[:1])

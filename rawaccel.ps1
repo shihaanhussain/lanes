@@ -33,6 +33,18 @@ try {
     } else {
         $r = [DriverConfig]::Convert([IO.File]::ReadAllText($File))
         if ($r.Item2) { [Console]::Error.Write("Bad settings: " + $r.Item2); exit 1 }
+        # Recheck immediately before the write. Loading the wrapper can take time.
+        try {
+            $names = @(Get-Process -ErrorAction Stop | ForEach-Object { $_.ProcessName })
+            if (!$names.Count -or ($names -contains "") -or ($names -contains $null)) { throw "Unknown process" }
+            if ($names -like "faceit*") {
+                [Console]::Error.Write("FACEIT is running. Lanes will leave the mouse unchanged.")
+                exit 3
+            }
+        } catch {
+            [Console]::Error.Write("Unable to verify mouse protection. No curve was applied.")
+            exit 3
+        }
         $r.Item1.Activate()
     }
 } catch {

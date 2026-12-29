@@ -43,7 +43,7 @@ c = disks.clean_counters(raw)
 check("only known number readings pass", c == {"1": {"temp": 40, "temp_max": None, "wear": 3, "hours": 100, "read_err": None,
                                                     "write_err": None, "starts": None, "read_lat": None, "write_lat": None}}, c)
 
-t0 = time.time() - 3 * 86400
+t0 = time.mktime((2025, 1, 15, 12, 0, 0, 0, 0, -1))  # Both readings on one local date.
 disks.remember({"1": {"wear": 3, "hours": 10, "temp": 40}}, now=t0)
 disks.remember({"1": {"wear": 4, "hours": 80, "temp": 41}}, now=t0 + 3600)
 disks.remember({"1": {"wear": 5, "hours": 90, "temp": 42}}, now=t0 + 2 * 86400)

@@ -23,6 +23,7 @@ from pathlib import Path
 import psutil
 
 import store, tweaks
+import mouse_guard
 
 RESERVE_GB = 4.0          # always keep this much RAM free
 GAME_GB = 6.0             # default extra kept free while a profile is on
@@ -433,29 +434,32 @@ def _ra_chosen():
 
 
 def faceit_running():
-    """Is FACEIT's client or anti-cheat running? Read from the process list by name only; nothing is opened."""
-    try:
-        return any(str(v[0]).lower().startswith("faceit") for v in _snapshot().values())
-    except Exception:
-        return False
+    """Use the same fail-closed decision for labels and mouse writes."""
+    return mouse_guard.blocked()
 
 
-FACEIT_NO = "FACEIT's anti-cheat is running, so Lanes leaves your mouse as it is. Close FACEIT to change curves."
+FACEIT_NO = mouse_guard.FACEIT_NO
+_CURVE_LOCK = threading.RLock()
+_CURVE_WAITING = threading.Event()
 
 
 def ra(cmd, file=None, extra=None):
     """Run the Raw Accel bridge; returns its output, raises RuntimeError with Raw Accel's message.
     Nothing is sent to the driver while FACEIT runs: Raw Accel is not on FACEIT's list of allowed programs."""
+    if cmd not in ("read", "curve", "check", "limits", "apply"):
+        raise RuntimeError("Unknown mouse driver command.")
     d = ra_dir()
     if not d:
         raise RuntimeError("Mouse driver folder not set (the one with rawaccel.exe and wrapper.dll)")
     if cmd == "apply" and driver_state() == "missing":
         raise RuntimeError("The Lanes Mouse driver isn't installed. Install it from the Mouse tab, then restart.")
-    if cmd == "apply" and faceit_running():
-        raise RuntimeError(FACEIT_NO)
+    if cmd == "apply":
+        mouse_guard.check()
     args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(RA_SCRIPT), str(d), cmd]
     r = subprocess.run(args + ([str(file)] if file else []) + ([str(extra)] if extra else []), capture_output=True,
                        text=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+    if r.returncode == 3:
+        raise mouse_guard.Blocked(r.stderr.strip() or mouse_guard.UNKNOWN)
     if r.returncode:
         raise RuntimeError(r.stderr.strip() or f"Mouse driver bridge failed ({r.returncode})")
     return r.stdout
@@ -488,17 +492,85 @@ def game_mouse(game):
     return f if f.exists() else None
 
 
+def _curve_value(text):
+    try:
+        cfg = json.loads(text)
+        if not isinstance(cfg, dict):
+            raise ValueError
+        return cfg
+    except (ValueError, RecursionError):
+        raise RuntimeError("The mouse curve could not be verified.") from None
+
+
 def mouse_on(file):
-    if not MOUSE_RESTORE.exists():  # keep the oldest snapshot if profiles are switched back to back
+    with _CURVE_LOCK:
+        mouse_guard.check()
+        if MOUSE_RESTORE.exists():
+            mouse_off()  # finish any pending recovery before a second change
+        before = ra("read")
+        _curve_value(before)
+        requested = Path(file).read_text()
+        _curve_value(requested)
         MOUSE.mkdir(parents=True, exist_ok=True)
-        MOUSE_RESTORE.write_text(ra("read"))
-    ra("apply", file)
+        # Apply the exact data recorded here even if the user edits the source.
+        expected = MOUSE_RESTORE.with_name("_applied.json")
+        _replace_json(expected, requested)
+        _replace_json(MOUSE_RESTORE, before)
+        ra("apply", expected)
 
 
 def mouse_off():
-    if MOUSE_RESTORE.exists():
-        ra("apply", MOUSE_RESTORE)
+    with _CURVE_LOCK:
+        if not MOUSE_RESTORE.exists():
+            _CURVE_WAITING.clear()
+            return
+        expected = MOUSE_RESTORE.with_name("_applied.json")
+        _CURVE_WAITING.set()
+        mouse_guard.check()
+        # Don't write on a later attempt if the user took control meanwhile.
+        # There is no proof that a legacy snapshot still belongs to the live
+        # curve. Preserve it for inspection without applying it over a user edit.
+        if not expected.exists():
+            backup = MOUSE_RESTORE.with_name(f"_legacy-{uuid.uuid4().hex}.json")
+            MOUSE_RESTORE.rename(backup)
+            _CURVE_WAITING.clear()
+            log(f"Could not verify the previous mouse curve. Original retained in {backup.name}.")
+            return
+        before = _curve_value(MOUSE_RESTORE.read_text())
+        current = _curve_value(ra("read"))
+        if current != before:
+            if current != _curve_value(expected.read_text()):
+                log("Leaving the manually changed mouse curve in place.")
+            else:
+                ra("apply", MOUSE_RESTORE)
+                if _curve_value(ra("read")) != before:
+                    raise RuntimeError("The mouse curve restore was not confirmed.")
         MOUSE_RESTORE.unlink()
+        expected.unlink(missing_ok=True)
+        _CURVE_WAITING.clear()
+
+
+def _startup_curve():
+    # A pending undo takes precedence over the everyday default, including
+    # when protected detection temporarily prevents the undo.
+    if MOUSE_RESTORE.exists():
+        mouse(mouse_off)
+    elif (MOUSE / "everyday.json").exists():
+        mouse(ra, "apply", MOUSE / "everyday.json")
+
+
+def _retry_mouse():
+    import mode_devices
+    pending_devices = mode_devices.waiting.is_set()
+    if not (_CURVE_WAITING.is_set() or pending_devices) or mouse_guard.blocked():
+        return
+    if _CURVE_WAITING.is_set():
+        mouse(mouse_off)
+    if pending_devices:
+        try:
+            mode_devices.retry_pending()
+        except Exception as exc:
+            log(f"Pending mouse recovery: {exc!r}")
 
 
 VIBRANCE = HOME / "vibrance.json"
@@ -640,7 +712,7 @@ def vibrance_loop():
 def mouse(fn, *a):
     try:
         fn(*a)
-    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:  # a mouse hiccup must not stop Lanes
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:  # a mouse hiccup must not stop Lanes
         print(f"mouse: {e}")
 
 
@@ -2383,11 +2455,8 @@ def watch(pid):
             log(f"watch GPU fan: {e!r}")
         pending = recover(old)
         sess = old.get("session") if isinstance(old.get("session"), dict) else {}
-        if sess.get("mouse"):  # the mode's mouse curve: back to the everyday one, or off
-            if (MOUSE / "everyday.json").exists():
-                mouse(ra, "apply", MOUSE / "everyday.json")
-            else:
-                mouse(mouse_off)
+        if (sess.get("mouse") or MOUSE_RESTORE.exists()) and load(STATE, {}).get("daemon_pid") == pid:
+            mouse(mouse_off)
         if old.get("vibrance"):  # a game's vibrance level was on the screen
             try:
                 import vibrance
@@ -2443,12 +2512,7 @@ def daemon():
         if not (MOUSE / f"{name}.json").exists():
             MOUSE.mkdir(parents=True, exist_ok=True)
             (MOUSE / f"{name}.json").write_text(store.get(f"mouse:{name}"))
-    # the driver forgets settings at reboot: apply the everyday mouse, else undo a profile a crash left on
-    if (MOUSE / "everyday.json").exists():
-        MOUSE_RESTORE.unlink(missing_ok=True)
-        mouse(ra, "apply", MOUSE / "everyday.json")
-    else:
-        mouse(mouse_off)
+    _startup_curve()
     paused = set(pending["paused"])
     boosted = {int(k): v for k, v in {**pending["calmed"], **pending["boosted"]}.items()}
     focus = {}
@@ -2528,10 +2592,14 @@ def loop(running, paused, boosted, focus):
         return done
 
     fails = 0
+    next_mouse_retry = time.monotonic() + 5
 
     while not STOP.is_set():
         try:
             keep_watched()
+            if time.monotonic() >= next_mouse_retry:
+                next_mouse_retry = time.monotonic() + 5
+                _retry_mouse()
             stats = load(STATS, {}) if running else None
             active = ACTIVE
             profs = profiles() if active else {}

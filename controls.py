@@ -227,6 +227,9 @@ ConvertTo-Json -InputObject $d -Compress
 
     def device_lights(self,key=None,color=None):
         import device_sessions as d
+        if color is not None:
+            import mouse_guard
+            mouse_guard.check()
         return d.request(d.lighting,key,color)
 
     def bluetooth_keep(self,key,enable):

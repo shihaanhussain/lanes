@@ -3,10 +3,12 @@ import re, threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 import quick
+import mouse_guard
 
 _pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix="LanesDevices")
 _links={}
 _lights={}
+_pending_lights=set()
 _guard=threading.Lock()
 
 def worker(fn,args):
@@ -67,11 +69,38 @@ async def reconnect(key,enable):
             raise
     raise ValueError("Device no longer paired. Refresh Bluetooth.")
 
+def _defer_release(key):
+    import mode_devices
+    _pending_lights.add(key)
+    mode_devices.waiting.set()
+
+
+def pending_lights():
+    return bool(_pending_lights)
+
+
+async def _retry_lights():
+    for key in list(_pending_lights):
+        release(key)
+
+
+def retry_lights():
+    if pending_lights():
+        request(_retry_lights)
+
+
 def release(key):
-    lamp=_lights.pop(key,None)
+    lamp=_lights.get(key)
     if lamp is not None:
-        with suppress(Exception):
-            lamp.is_enabled=False
+        try:
+            mouse_guard.check()
+        except mouse_guard.Blocked:
+            _defer_release(key)
+            raise
+        lamp.is_enabled=False
+        _lights.pop(key,None)
+    _pending_lights.discard(key)
+
 
 async def lighting(key=None,color=None):
     from winrt.windows.devices.lights import LampArray
@@ -90,22 +119,28 @@ async def lighting(key=None,color=None):
         lamp=_lights.get(key) or await LampArray.from_id_async(visible[key].id)
         if lamp is None:
             raise RuntimeError("Check Dynamic Lighting permissions in Windows.")
+        mouse_guard.check()
         try:
             lamp.is_enabled=True
+            _lights[key]=lamp
             if not lamp.is_available or not lamp.is_connected:
                 raise RuntimeError("Check device access and app priority in Windows Dynamic Lighting.")
+            mouse_guard.check()
             lamp.set_color(Color(255,*bytes.fromhex(color[1:])))
-            _lights[key]=lamp
+            _pending_lights.discard(key)
+        except mouse_guard.Blocked:
+            _defer_release(key)
+            raise
         except Exception:
             with suppress(Exception):
-                lamp.is_enabled=False
-            _lights.pop(key,None)
+                release(key)
             raise
     return [dict(id=k,name=d.name or "RGB device",held=k in _lights) for k,d in visible.items()]
 
 async def cleanup():
     for k in list(_lights):
-        release(k)
+        with suppress(Exception):
+            release(k)
     for k in list(_links):
         drop(k)
 

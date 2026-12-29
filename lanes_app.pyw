@@ -31,7 +31,7 @@ import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies,
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy, native_tray
 from tray_page import TrayPage
-VERSION = "1.72.0"
+VERSION = "1.72.1"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -456,6 +456,18 @@ class Api(controls.Controls):
         stopping.join(timeout=8)
         return self.running()
 
+    @staticmethod
+    def _startup_mouse():
+        import mode_devices
+        mode_devices.arm_pending()
+        if store.get("mouse_dpi") and not store.get("desktop_mouse_restore") and not store.get("slot_restore"):
+            # Finish the baseline write before an activity can capture it.
+            try:
+                lanes.mouse_guard.check()
+                mousedpi.set_dpi(store.get("mouse_dpi"))
+            except Exception as exc:
+                lanes.log(f"Everyday DPI: {exc!r}")
+
     def _daemon(self):
         finder.busy[0] = fetch.busy[0] = speed.busy[0] = shots.busy[0] = convert.busy[0] = in_game
         recorder.done[0] = recorded
@@ -472,13 +484,8 @@ class Api(controls.Controls):
         threading.Thread(target=AI.switch, daemon=True, name="ai apps").start()
         phone.start(*self._phone)
         temps.start()  # a temperature reading every minute while Lanes runs, for the PC tab's history
-        if store.get("mouse_dpi") and not store.get("desktop_mouse_restore"):
-            # Finish the baseline write before an activity can capture it.
-            try:
-                mousedpi.set_dpi(store.get("mouse_dpi"))
-            except Exception as exc:
-                lanes.log(f"Everyday DPI: {exc!r}")
         import mode_devices
+        self._startup_mouse()
         import mode_eq
         import mouse_prog
         if mode_eq.switch not in lanes.MODE_HOOKS:
@@ -1967,7 +1974,8 @@ class Api(controls.Controls):
             lanes.MOUSE.mkdir(parents=True, exist_ok=True)
             f.write_text(json.dumps(mousecurve.to_cfg(base, mousecurve.clean(spec)), indent=2))
             lanes.ra("check", f)  # Raw Accel's own checks first; the driver is touched only if they pass
-            lanes.ra("apply", f)
+            with lanes._CURVE_LOCK:
+                lanes.ra("apply", f)
             self._RA_BASE[0] = 0.0
             self._MOUSE_NOW[:] = [time.monotonic(), self._spec_label(mousecurve.clean(spec)), False]
             return None
@@ -2014,6 +2022,10 @@ class Api(controls.Controls):
         d = lanes.ra_bundle()
         if not d:
             return {"ok": False, "msg": "This Lanes doesn't carry the mouse driver's installer."}
+        try:
+            lanes.mouse_guard.check()
+        except RuntimeError as exc:
+            return {"ok": False, "msg": str(exc)}
         r = ctypes.windll.shell32.ShellExecuteW(None, "runas", str(d / "installer.exe"), None, str(d), 1)
         if r <= 32:
             return {"ok": False, "msg": "Windows didn't start the installer (the prompt was declined)." if r == 5
@@ -2046,7 +2058,11 @@ class Api(controls.Controls):
 
     def dpi_set(self, value, everyday=False):
         """Set the mouse's DPI now; with everyday, Lanes also puts it back whenever it starts. None or the problem."""
-        err = mousedpi.set_dpi(value)
+        try:
+            lanes.mouse_guard.check()
+            err = mousedpi.set_dpi(value)
+        except RuntimeError as exc:
+            return str(exc)
         if not err and everyday:
             store.put("mouse_dpi", int(value))
         return err

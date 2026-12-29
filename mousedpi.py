@@ -15,6 +15,7 @@ is switched off.
 """
 import ctypes, struct, sys, threading, time
 from ctypes import wintypes as W
+import mouse_guard
 
 LOGITECH = 0x046D
 SHORT, LONG = 0x10, 0x11
@@ -220,9 +221,11 @@ class Mouse:
             if not cur or len(cur) < 10:
                 return False
             lod = cur[9]
+            mouse_guard.check()
             return self.ch.request(self.dev, i, 6, struct.pack(">BHHB", 0, x, y, lod)) is not None
         i = self.index(F_DPI)
         if i:
+            mouse_guard.check()
             return self.ch.request(self.dev, i, 3, struct.pack(">BH", 0, x)) is not None
         return False
 
@@ -291,13 +294,15 @@ def set_dpi(dpi):
         return f"DPI must be {DPI_MIN} to {DPI_MAX}."
     with _LOCK:
         try:
+            mouse_guard.check()
             m = _mouse()
             if not m or not m.set_dpi(dpi):
                 m = _mouse(fresh=True)
+                mouse_guard.check()
                 if not m or not m.set_dpi(dpi):
                     return "The mouse didn't answer. Is it switched on and its receiver plugged in?"
             return None
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, mouse_guard.Blocked) as e:
             return str(e)
 
 

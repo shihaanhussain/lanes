@@ -1,10 +1,47 @@
 """Optional mouse slot per activity. Never erase or rewrite profile flash."""
 import threading
+import mouse_guard
 from pathlib import Path
 import input_panel as panel, mousedpi as hid, store, lanes
 from contextlib import suppress
 
 lock=threading.RLock()
+waiting=threading.Event()
+
+
+def _pending():
+    return bool(store.get("slot_restore") or (store.get("desktop_mouse_restore") or {}).get("activity"))
+
+
+def arm_pending():
+    # Called once at engine startup. Do not schedule ordinary manual slot changes.
+    if _pending():
+        waiting.set()
+
+
+def retry_pending():
+    """Only return settings that Lanes owns. Never replay a blocked mode entry."""
+    if not waiting.is_set() or mouse_guard.blocked():
+        return
+    import device_sessions
+    with lock:
+        if lanes.ON_MODE[0] is not None:
+            return
+        waiting.clear()
+        try:
+            if device_sessions.pending_lights():
+                device_sessions.retry_lights()
+        except Exception as exc:
+            lanes.log(f"Pending lighting recovery: {exc!r}")
+        try:
+            if _pending():
+                switch(None,None)
+        except Exception as exc:
+            lanes.log(f"Pending mouse recovery: {exc!r}")
+        finally:
+            if _pending() or device_sessions.pending_lights():
+                waiting.set()
+
 
 def rules(mode=None,slot=None,expected=None):
     with lock:
@@ -68,23 +105,37 @@ def apply_desktop(mouse,current,rule):
         if target["dpi"]!=before["dpi"]:
             record["inherited"]["dpi"]=target["dpi"]
             store.put("desktop_mouse_restore",record)
-            if not mouse.set_dpi(dpi) or list(mouse.get_dpi() or ())!=target["dpi"]:
+            try:
+                mouse_guard.check()
+                changed=mouse.set_dpi(dpi)
+            except mouse_guard.Blocked:
+                # Both guards run before sending. There is nothing to undo.
+                store.delete("desktop_mouse_restore")
+                raise
+            if not changed or list(mouse.get_dpi() or ())!=target["dpi"]:
                 raise RuntimeError("Mouse did not confirm the requested DPI.")
         if hz!=before["hz"]:
             if panel.inspect(mouse)!=current or panel.runtime_values(mouse)!=record["inherited"]:
                 raise RuntimeError("Mouse settings changed while applying the rule.")
             record["inherited"]["hz"]=hz
             store.put("desktop_mouse_restore",record)
+            try:
+                mouse_guard.check()
+            except mouse_guard.Blocked:
+                record["inherited"]["hz"]=before["hz"]
+                store.put("desktop_mouse_restore",record)
+                raise
             panel.packet(mouse,rates["idx"],rates["fn"],bytes([rates["choices"][hz]]))
         if panel.runtime_values(mouse)!=target:
             raise RuntimeError("Mouse settings failed verification. Check G HUB.")
     except Exception:
         with suppress(Exception):
-            if panel.inspect(mouse)==current:
+            if not mouse_guard.blocked() and panel.inspect(mouse)==current:
                 panel.restore_desktop(mouse,current)
         raise
 
 def restore(mouse,current,record):
+    mouse_guard.check()
     if not current or current["device"]!=record["before"]["device"]:
         raise ValueError("Reconnect the original mouse and retry restoring its profile.")
     old=record["before"]
@@ -107,6 +158,7 @@ def switch(old,new):
             return
         with hid._LOCK:
             try:
+                mouse_guard.check()
                 store.put("slot_notice","")
                 mouse=hid._mouse(fresh=True)
                 current=panel.inspect(mouse)
@@ -127,6 +179,7 @@ def switch(old,new):
                 target=dict(current,mode=1,slot=rule["slot"])
                 if current==target:
                     return
+                mouse_guard.check()
                 store.put("slot_restore",dict(before=current,after=target))
                 try:
                     panel.select_profile(mouse,current,1,rule["slot"])
@@ -134,9 +187,13 @@ def switch(old,new):
                     with suppress(Exception):
                         actual=panel.inspect(mouse)
                         if actual and actual["device"]==current["device"]:
-                            restore(mouse,actual,dict(before=current,after=target))
+                            interrupted=store.get("slot_restore")
+                            if interrupted:
+                                restore(mouse,actual,interrupted)
                     raise
             except Exception as e:
+                if _pending() and (isinstance(e,mouse_guard.Blocked) or mouse_guard.blocked()):
+                    waiting.set()
                 store.put("slot_notice","Check the mouse profile. "+str(e))
                 raise
 
@@ -144,6 +201,7 @@ def retry():
     with lock:
         if lanes.ON_MODE[0] is not None:
             raise ValueError("End the current activity first.")
+        mouse_guard.check()
         switch(None,None)
         if store.get("desktop_mouse_restore"):
             with hid._LOCK:

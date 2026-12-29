@@ -113,7 +113,7 @@ ra_dir.mkdir()
 lanes.ra_dir = lambda: ra_dir
 lanes.driver_state = lambda: "same"  # a stand-in too: this PC may have no mouse driver
 lanes.subprocess.run = fake_run
-procs = [{}]
+procs = [{1: ("explorer.exe", 1, 1)}]
 lanes._snapshot = lambda family=False: procs[0]
 
 spec = importlib.util.spec_from_loader("lanes_app", importlib.machinery.SourceFileLoader("lanes_app", str(SRC / "lanes_app.pyw")))

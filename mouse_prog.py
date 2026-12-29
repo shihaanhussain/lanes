@@ -6,6 +6,7 @@ Safety guarantees:
 - Macro execution never injects into protected / anti-cheat games.
 """
 import struct, threading, time, uuid
+import mouse_guard
 from pathlib import Path
 import input_panel as panel, mousedpi as hid, lanes, store, device_sessions
 
@@ -65,6 +66,9 @@ def _write_slot_sector(mouse, idx, slot, payload):
     if len(payload) != 255 or not verify_profile_crc(payload):
         raise ValueError("Onboard profile payload failed checksum validation.")
     # fn6: memoryAddrWrite(sector, offset, length), fn7: memoryWrite(16 bytes), fn8: memoryWriteEnd
+    # Never start a sector transaction while protected. Once begun it must
+    # finish uninterrupted, otherwise the mouse may have a torn profile.
+    mouse_guard.check()
     panel.packet(mouse, idx, 6, struct.pack(">HHH", slot, 0, 255))
     padded = payload + b"\x00"
     for offset in range(0, 256, 16):
@@ -118,12 +122,28 @@ def _keep_live(mouse, live):
         return
     import polling
     if list(mouse.get_dpi() or ()) != live["dpi"]:
+        mouse_guard.check()
         mouse.set_dpi(*live["dpi"])
     q = polling.query(mouse)
     if live["hz"] and q and q["current"] != live["hz"] and live["hz"] in q["choices"]:
+        mouse_guard.check()
         panel.packet(mouse, q["idx"], q["fn"], bytes([q["choices"][live["hz"]]]))
     if panel.runtime_values(mouse) != live:
         raise RuntimeError("Saved to the mouse, but its live DPI could not be put back. Set DPI again in Lanes.")
+
+
+def _restore_live(mouse, profile, live):
+    try:
+        _keep_live(mouse, live)
+    except mouse_guard.Blocked:
+        # Flash completion may have reloaded the first slot DPI. Retry only
+        # for this device and only if the user has not since changed it.
+        inherited = panel.runtime_values(mouse)
+        store.put("desktop_mouse_restore", dict(device=profile["device"], before=live,
+                                                inherited=inherited, activity=True))
+        import mode_devices
+        mode_devices.waiting.set()
+        raise
 
 
 def write_onboard_slot(slot, expected_profile, *, dpi_steps=None, active_dpi=None, hz=None):
@@ -139,6 +159,9 @@ def write_onboard_slot(slot, expected_profile, *, dpi_steps=None, active_dpi=Non
         before = read_slot_sector(mouse, idx, slot)
         if not verify_profile_crc(before):
             raise ValueError("Refusing to overwrite an onboard slot whose checksum cannot be verified.")
+        mouse_guard.check()
+        if store.get("desktop_mouse_restore"):
+            raise ValueError("Restore desktop settings before programming the mouse.")
         backup_dir = lanes.HOME / "mouse_backups"
         backup_dir.mkdir(parents=True, exist_ok=True)
         updated = patch_onboard_profile(before, dpi_steps=dpi_steps, active_dpi=active_dpi, hz=hz)
@@ -152,7 +175,7 @@ def write_onboard_slot(slot, expected_profile, *, dpi_steps=None, active_dpi=Non
         try:
             _write_slot_sector(mouse, idx, slot, updated)
         finally:
-            _keep_live(mouse, live)
+            _restore_live(mouse, current, live)
         return dict(slot=slot, backup=str(backup), verified=True)
 
 
@@ -166,12 +189,15 @@ def restore_onboard_backup(expected_profile):
         current = panel.inspect(mouse)
         if not current or current != expected_profile or current["device"] != rec["device"]:
             raise ValueError("Reconnect the original mouse and refresh profiles before restoring.")
+        mouse_guard.check()
+        if store.get("desktop_mouse_restore"):
+            raise ValueError("Restore desktop settings before programming the mouse.")
         raw = Path(rec["path"]).read_bytes()
         live = panel.runtime_values(mouse) if current["mode"] == 2 else None
         try:
             _write_slot_sector(mouse, current["index"], rec["slot"], raw)
         finally:
-            _keep_live(mouse, live)
+            _restore_live(mouse, current, live)
         return dict(slot=rec["slot"], restored=True)
 
 
@@ -225,6 +251,7 @@ def remap_button(cid, target_cid=None, undo=False):
         # fn3: setCtrlIdReporting(cid, flags, remap). Flags 0 leaves diversion alone. A remap of 0 means "keep the
         # current mapping", so a button goes back to normal by being mapped to itself.
         payload = struct.pack(">HBH", cid, 0, target_cid)
+        mouse_guard.check()
         panel.packet(mouse, idx, 3, payload)
         rep_after = panel.packet(mouse, idx, 2, struct.pack(">H", cid))
         actual = int.from_bytes(rep_after[3:5], "big") or cid
@@ -288,6 +315,7 @@ def run_macro(name, runner, *, protected_active=None, sleep_fn=time.sleep):
         protected_active = bool(lanes.ON_MODE[0] in ("Gaming", "Baseline"))
     if protected_active:
         raise RuntimeError("Macros are paused during Gaming/protected sessions for anti-cheat safety.")
+    mouse_guard.check()
     saved = store.get("lanes_macros", {})
     steps = saved.get(name)
     if not steps:
@@ -297,6 +325,9 @@ def run_macro(name, runner, *, protected_active=None, sleep_fn=time.sleep):
         if step["kind"] == "delay":
             sleep_fn(step["ms"] / 1000.0)
         else:
+            mouse_guard.check()
+            if lanes.ON_MODE[0] in ("Gaming", "Baseline"):
+                raise RuntimeError("Macros are paused during Gaming/protected sessions for anti-cheat safety.")
             runner(step["action"])
             executed.append(step["action"])
     return executed
@@ -332,4 +363,5 @@ def apply_mode_rgb(old_mode, new_mode):
         if prev and (not nxt or nxt["key"] != prev["key"]):
             device_sessions.request(device_sessions.lighting, prev["key"], None)
         if nxt:
+            mouse_guard.check()
             device_sessions.request(device_sessions.lighting, nxt["key"], nxt["color"])

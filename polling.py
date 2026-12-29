@@ -1,6 +1,7 @@
 """HID++ report interval negotiated with the active mouse. No onboard memory writes."""
 import mousedpi as hid
 import store
+import mouse_guard
 
 
 def query(m):
@@ -44,8 +45,10 @@ def rate(hz=None,undo=False):
         if hz is not None and hz != r["current"]:
             if type(hz) is not int or hz not in r["choices"]:
                 raise ValueError("Unsupported polling rate.")
+            mouse_guard.check()
             if not undo:
                 store.put("rate_undo",dict(device=identity,before=r["current"],target=hz))
+            mouse_guard.check()
             m.ch.request(m.dev,r["idx"],r["fn"],bytes([r["choices"][hz]]))
             r = query(m)
             if not r or r["current"] != hz:

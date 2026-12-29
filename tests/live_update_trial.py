@@ -1,4 +1,4 @@
-"""Test the released 1.71 updater against a candidate ZIP via a private loopback feed.
+"""Test the previous installed updater against a candidate ZIP via a private loopback feed.
 Run with the old extracted bundle root and the full path to the signed candidate ZIP.
 Uses a real installed copy under a disposable account directory and registry entry.
 """
@@ -27,7 +27,7 @@ def setup(base, wizard, mode):
     rt.refresh_helper = lambda *a: "skipped"
     assert all(p.resolve().is_relative_to(base) for p in (rt.APP_DIR,rt.START_MENU_LNK,rt.STARTUP_LNK))
     if mode == "install":
-        assert rt.install()["version"] == "1.71.0"
+        assert rt.install()["version"] == os.environ["TRIAL_PREVIOUS"]
         return
     import tkinter as tk
     import setup_window as sw
@@ -54,12 +54,12 @@ def setup(base, wizard, mode):
 def old_app(base, path):
     sys.path[:0] = [str(path.parent),str(path.parent/"audio_vendor")]
     app = runpy.run_path(str(path))
-    assert app["VERSION"] == "1.71.0" and app["HERE"] == app["INSTALL_DIR"] / "app"
+    assert app["VERSION"] == os.environ["TRIAL_PREVIOUS"] and app["HERE"] == app["INSTALL_DIR"] / "app"
     api = app["API"]
     app["store"].put("trial-marker", 712)
     selected = api.check_update(True)
     assert selected and selected["version"] == os.environ["TRIAL_VERSION"], selected
-    print("Installed 1.71.0 found",selected["version"],flush=True)
+    print("Installed", os.environ["TRIAL_PREVIOUS"], "found",selected["version"],flush=True)
     import setup_files
     quit_requested = threading.Event()
     threading.Thread(target=setup_files.listen_for_upgrade,
@@ -81,10 +81,12 @@ def old_app(base, path):
     result = api.install_update()
     assert result.startswith("Setup is open"), result
     assert quit_requested.wait(45), "the new installer did not request a clean exit"
-    print("1.71.0 received the upgrade quit request",flush=True)
+    print(os.environ["TRIAL_PREVIOUS"],"received the upgrade quit request",flush=True)
 
 
 def run(old, archive):
+    import re
+    previous = re.search(r'^VERSION = "([0-9.]+)"', (old/"app/lanes_app.pyw").read_text(encoding="utf8"),re.M)[1]
     version = archive.name.removeprefix("Lanes-").removesuffix("-win64.zip")
     files = {"/"+archive.name+suffix: Path(str(archive)+suffix) for suffix in ("",".sha256",".sig")}
     class Feed(http.server.BaseHTTPRequestHandler):
@@ -108,7 +110,7 @@ def run(old, archive):
         base = Path(tmp).resolve()
         app = base/"local/Programs/Lanes/app"
         env = dict(os.environ,LOCALAPPDATA=str(base/"local"),APPDATA=str(base/"roaming"),
-                   LANES_HOME=str(base/"home"),LANES_DB=str(base/"home/lanes.db"),TRIAL_KEY=key,TRIAL_VERSION=version)
+                   LANES_HOME=str(base/"home"),LANES_DB=str(base/"home/lanes.db"),TRIAL_KEY=key,TRIAL_VERSION=version,TRIAL_PREVIOUS=previous)
         def call(py,*args):
             subprocess.run([str(py),"-B","-s",*map(str,args)],cwd=base,env=env,check=True,timeout=210)
         try:
@@ -124,7 +126,7 @@ def run(old, archive):
                 assert winreg.QueryValueEx(k,"DisplayVersion")[0]==version
             env.pop("LANES_UPDATE_API")
             call(app/"py/python.exe","-c","import runpy,sys;sys.path.insert(0,sys.argv[1]);a=runpy.run_path(sys.argv[1]+'/lanes_app.pyw');assert a['VERSION']==sys.argv[2] and a['store'].get('trial-marker')==712",app,version)
-            print("PASS 1.71.0 installed updater to",version,"including setup, clean close, registration and retained data")
+            print("PASS",previous,"installed updater to",version,"including setup, clean close, registration and retained data")
         finally:
             server.shutdown()
             try:winreg.DeleteKey(winreg.HKEY_CURRENT_USER,key)
