@@ -77,11 +77,13 @@ def picker(mode, *steps):
         if what == "move":
             seen.append(p.words.cget("text"))
             seen.append(tuple(round(v) for v in p.cv.coords(p.edge)))
-    if not p.answer:
+    if not p.answer and not hasattr(p, "words_image"):
         p.end({})
     return p.answer, seen, (Image.open(out).convert("RGB") if os.path.exists(out) else None)
 
 
+a, seen, im = picker("words", ("down", 100, 60), ("move", 180, 130), ("up", 220, 160))
+check("OCR selection does not save a screenshot", not a and im is None)
 a, seen, im = picker("area", ("down", 100, 60), ("move", 180, 130), ("up", 220, 160))
 check("a dragged area is exactly those pixels", im and im.size == (121, 101) and im.tobytes() == screen.crop((100, 60, 221, 161)).tobytes(), im and im.size)
 check("its size shows while dragging", "81 × 71" in seen, seen)

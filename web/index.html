@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="matrix.css">
 <link rel="stylesheet" href="archives.css">
 <link rel="stylesheet" href="clips.css">
+<link rel="stylesheet" href="productivity.css">
 <link rel="stylesheet" href="window_layouts.css">
 <link rel="stylesheet" href="image_viewer.css">
 <script>/* theme before first paint: no flash */
@@ -444,7 +445,7 @@
     </div></div>
 
     <div class="view" id="v-files"><div class="stack">
-      <div class="fx-bar"><button id="fx-archives" class="btn">Archives</button><div class="fx-tabs" id="fx-tabs" role="tablist" aria-label="Open folders"></div>
+      <div class="fx-bar"><button id="fx-archives" class="btn">Archives</button><button id="fx-peek" class="btn" data-tip="Select one file and press Space" aria-keyshortcuts="Space">Preview</button><div class="fx-tabs" id="fx-tabs" role="tablist" aria-label="Open folders"></div>
         <label class="fx-find"><svg class="i"><use href="#search"/></svg><input id="fx-q" placeholder="Search in here" spellcheck="false" autocomplete="off" aria-label="Search in this folder"></label></div>
       <div class="fx-body"><div class="fx-side" id="fx-places" role="group" aria-label="Places"></div>
         <div class="fx-cols" id="fx-cols"></div><div class="fx-hits" id="fx-hits" role="listbox" tabindex="0" aria-label="Results" aria-multiselectable="true" hidden></div>
@@ -522,6 +523,7 @@
     <div class="view" id="v-shots"><div class="stack">
       <div class="sh-top"><div class="toolrow" id="sh-go">
           <button class="btn primary" data-take="area" data-tip="Drag an area, or click a window">Area or window</button><button class="btn" data-take="screen">Whole screen</button>
+          <button class="btn" data-take="words" data-tip="Select text to read on this PC without saving a screenshot">Read screen text</button>
           <button class="btn" data-take="long" data-tip="Lanes scrolls the page and joins it into one picture">Long page</button><button class="btn ghost" data-take="color">Pick a colour</button><button class="btn ghost" data-take="ruler">Ruler</button></div>
         <p class="small muted">Ctrl+Alt+S takes one from anywhere. Everything stays on this PC.</p>
         <p class="small" id="sh-off" hidden>Off while a game's mode is on, so nothing touches the game.</p></div>
@@ -1159,6 +1161,7 @@
 <script src="commands.js"></script>
 <script src="appreport.js"></script>
 <script src="speed.js"></script>
+<script src="productivity.js"></script>
 <script src="files.js"></script>
 <script src="convert.js"></script>
 <script src="apps.js"></script>

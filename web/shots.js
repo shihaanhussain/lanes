@@ -54,6 +54,7 @@ $("#sh-go").addEventListener("click", async e => {
     loadShots();
     if (!r) return;
     if (r.error) return toast(r.error, 6000);
+    if (r.words) return Productivity.words(r.words);
     if (r.color) return toast(`${r.color} copied`);
     if (r.name) { toast(r.copied ? "Saved and copied" : "Saved"); if (r.open) shMark(r.name); }
   } finally { SH.taking = false; }

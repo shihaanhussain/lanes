@@ -1,0 +1,18 @@
+.pd-daily {display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.pd-daily label {display:flex;align-items:center;gap:6px}
+.pd-daily input[type=time] {width:auto}
+.pd-daily small {flex:1 0 100%;color:var(--muted)}
+dialog.pd-box {width:min(580px,94vw);color:var(--ink);border:1px solid var(--line)}
+.pd-box::backdrop {background:#080c1480}
+.pd-box .pd-content {display:grid;gap:12px;margin-top:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.pd-content label {display:grid;gap:6px}
+.pd-content .field {width:100%;min-width:0}
+.pd-content textarea.field {height:142px;resize:vertical;padding:10px}
+.pd-content .acts,.pd-content p {margin:0;align-items:center}
+.pd-list {max-height:170px;overflow:auto;color:var(--muted)}
+.pd-list>div {display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px solid var(--line)}
+.pd-list .ghost {white-space:normal;overflow-wrap:anywhere;text-align:left}
+dialog.pd-preview {width:min(820px,94vw)}
+.pd-preview img {justify-self:center;max-width:100%;max-height:68vh}
+.pd-preview pre {white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;margin:0}
+.pd-box .card-head h3 {min-width:0;overflow-wrap:anywhere}

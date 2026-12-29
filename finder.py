@@ -210,7 +210,7 @@ def _mail(path):
     return "\n".join([str(m.get(h) or "") for h in ("subject", "from", "to")] + [t])
 
 
-OCR_PS = r"""
+OCR_INIT = r"""
 $ErrorActionPreference='Stop';$u=[Text.UTF8Encoding]::new($false);[Console]::OutputEncoding=$u;[Console]::InputEncoding=$u
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null=[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
@@ -223,6 +223,8 @@ $m=([System.WindowsRuntimeSystemExtensions].GetMethods()|?{$_.Name -eq 'AsTask' 
 function Await($o,$t){$k=$m.MakeGenericMethod($t).Invoke($null,@($o));if(-not $k.Wait(20000)){throw 'slow'};$k.Result}
 $e=[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
 if(-not $e){'none';exit}
+"""
+OCR_PS = OCR_INIT + r"""
 'ready'
 while($null -ne ($p=[Console]::In.ReadLine())){try{
 $p,$q=$p.Split("`t")

@@ -10,7 +10,7 @@ from ctypes import wintypes as w
 from pathlib import Path
 
 NOWIN = 0x08000000
-MODES = ("area", "screen", "long", "color", "ruler", "record")
+MODES = ("area", "screen", "long", "color", "ruler", "record", "words")
 KEPT = 60  # captures listed in Lanes
 KINDS = (".png", ".mp4", ".gif")
 NAME = re.compile(r"^(Screenshot|Recording|Still) [\w .,()'-]{1,120}\.(png|mp4|gif)$")
@@ -210,6 +210,44 @@ def read_text(path):
         return (text, "") if text else ("", "Windows can't read text from pictures on this PC. Add a language with text recognition in Windows' settings." if o.off else "Lanes found no text in that picture.")
     finally:
         o.close()
+
+
+def screen_words(image):
+    """Send a selected rectangle through a private pipe to Windows OCR. No temp file."""
+    import finder
+    import system_tools
+    image.thumbnail((3900, 3900))
+    encoded = io.BytesIO()
+    image.save(encoded, format="PNG", compress_level=1)
+    script = finder.OCR_INIT + r"""
+$bytes=[Convert]::FromBase64String([Console]::In.ReadLine())
+$s=[Windows.Storage.Streams.InMemoryRandomAccessStream]::new()
+try {
+    $stream=[System.IO.WindowsRuntimeStreamExtensions]::AsStreamForWrite($s)
+    $stream.Write($bytes,0,$bytes.Length)
+    $stream.Flush()
+    $s.Seek(0)
+    $d=Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $b=Await ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $r=Await ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult])
+    ConvertTo-Json -Compress ([string](($r.Lines | ForEach-Object {$_.Text}) -join "`n"))
+} finally { $s.Dispose() }
+"""
+    ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    try:
+        result = subprocess.run([str(ps), "-NoProfile", "-NonInteractive", "-Command", script],
+                                input=base64.b64encode(encoded.getvalue()) + b"\n", stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=25, check=True, env=system_tools.ps_env(),
+                                creationflags=NOWIN)
+        data = result.stdout.decode("utf-8-sig").strip()
+        if data == "none":
+            return {"error": "Windows needs a language with text recognition installed."}
+        text = json.loads(data)
+        if isinstance(text, str) and text.strip():
+            return {"words": text.strip()}
+        return {"error": "No words found. Try selecting a larger area."}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {"error": "Windows could not read this selection. Check the installed OCR language."}
 
 
 def _spawn(first):
@@ -442,7 +480,8 @@ def front(win):
     win.focus_force()
 
 
-HINTS = {"area": "Drag an area, or click a window.  Enter: the whole screen  ·  Esc: cancel",
+HINTS = {"words": "Drag over text, or click a window. Esc to cancel.",
+         "area": "Drag an area, or click a window.  Enter: the whole screen  ·  Esc: cancel",
          "record": "Drag an area to record, or click a window.  Enter: the whole screen  ·  Esc: cancel",
          "long": "Click the page to capture from here to its end.  Esc: cancel",
          "color": "Click a colour to copy it.  Esc: close", "ruler": "Drag to measure.  Esc: close"}
@@ -476,7 +515,7 @@ class Picker:
         self.line = cv.create_line(-9, -9, -9, -9, fill=self.c["fill2"], width=max(2, round(2 * self.k)), arrow="both")
         self.key = "#010203"
         self.dim = None
-        if mode in ("area", "record", "long"):
+        if mode in ("area", "record", "long", "words"):
             d = self.dim = tk.Toplevel(root, bg="black", cursor="crosshair")
             d.withdraw()
             d.overrideredirect(True)
@@ -602,6 +641,10 @@ class Picker:
 
     def take(self, l, t, r, b, h):
         real = (l + self.x0, t + self.y0, r + self.x0, b + self.y0)
+        if self.mode == "words":
+            # Finish the overlay before starting recognition. Never save this capture.
+            self.words_image = self.shot.crop((l, t, r, b))
+            return self.end({})
         if self.mode == "record":
             return self.end({"box": real})
         if self.mode == "long":
@@ -678,6 +721,8 @@ def worker_main():
         return
     p = Picker(ask["do"], ask["out"])
     p.root.mainloop()
+    if getattr(p, "words_image", None) is not None:
+        p.answer = screen_words(p.words_image)
     print(json.dumps(p.answer), flush=True)
 
 

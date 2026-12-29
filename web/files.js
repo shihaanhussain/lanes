@@ -417,6 +417,11 @@ document.addEventListener("keydown", e => {
   if (ctrl && k === "v") return FX_DO.paste();
   if (ctrl && k === "a") { e.preventDefault(); ++FX.seq; FX.sel = list.map(r => r.path); fxMark(); return fxPreview(); }
   if (ctrl || e.altKey || e.metaKey) return;
+  if (k === " " && !e.shiftKey && focus && FX.sel.length === 1) {
+    e.preventDefault();
+    if (!e.repeat) Productivity.preview(FX.sel[0]);
+    return;
+  }
   if (k === "F2") return fxRename(FX.sel[0]);
   if (k === "F5") { e.preventDefault(); return fxAll(); }
   if (k === "Delete") return FX_DO.bin();
@@ -431,6 +436,11 @@ document.addEventListener("keydown", e => {
   if (/^[^\s]$/u.test(k)) { const l = k.toLowerCase(); go([...list.slice(at + 1), ...list.slice(0, at + 1)].find(r => r.name.toLowerCase().startsWith(l))); }
 });
 addEventListener("focus", () => { if (tab === "files" && FX.p && !FX.hits && !$(".fx-ren, .pop, .modal-bg, #fx-view input") && !FX.drag) fxAll(); });  // something may have changed in File Explorer
+
+$("#fx-peek")?.addEventListener("click", () => {
+  if (FX.sel.length === 1) Productivity.preview(FX.sel[0]);
+  else toast("Select a single file first.");
+});
 
 let archiveLoader;
 async function fxArchives(path=null){
