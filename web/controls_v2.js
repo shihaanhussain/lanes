@@ -331,7 +331,9 @@ const ControlsV2 = (() => {
       const mix = byId("eq-mix")?.value || "stereo";
       const spatial = byId("dsp-spatial")?.value || "off";
       const r = await call("audio_dsp_playback", gains, mix, spatial);
-      msg("dsp-status", `Applied playback DSP (${r.spatial}, ${r.mix}) to ${r.path}`);
+      msg("dsp-status", r.override
+        ? "Default saved. " + r.override + " keeps its own EQ until the mode ends."
+        : "Default playback EQ saved to " + r.path);
     } catch (e) {
       msg("dsp-status", errText(e));
     }

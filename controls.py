@@ -480,10 +480,10 @@ ConvertTo-Json -InputObject $d -Compress
         import mouse_prog
         def step(act):
             if act in ("show","quick"):
-                w=getattr(self,"_window",None)
+                w=getattr(self,"_page",None)
                 if w:
                     w.show()
-                    if act=="quick": w.evaluate_js("window.openQuick()")
+                    if act=="quick": w.send("window.openQuick()")
             elif act in ("media","next","previous"):
                 player=self.playback()
                 if not player.get("available"):

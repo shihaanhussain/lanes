@@ -864,7 +864,14 @@
         <div id="dr-body" class="muted small">Checking…</div>
         <div id="ck-body"></div></div>
       <div class="card"><div class="card-head"><h2>Backup</h2><span class="sub">Modes, mouse curves, vibrance, settings and history in one file</span><div class="spacer"></div>
-          <button class="btn sm ghost" id="bk-in">Restore…</button><button class="btn sm" id="bk-out"><svg class="i"><use href="#download"/></svg>Save backup…</button></div></div>
+          <button class="btn sm ghost" id="bk-in">Restore…</button><button class="btn sm" id="bk-out"><svg class="i"><use href="#download"/></svg>Save backup…</button></div>
+        <div class="toolrow">
+          <button class="btn sm ghost" id="bk-folder">Open backups</button>
+          <label for="bk-limit">Session history</label>
+          <select id="bk-limit" disabled><option value="0">Keep all</option><option value="100">Last 100</option><option value="500">Last 500</option><option value="1000">Last 1,000</option></select>
+          <button class="btn sm" id="bk-apply" disabled>Apply</button>
+        </div>
+        <p class="small muted" role="status" id="bk-status"></p></div>
       <div class="card">
         <div class="card-head"><h2>Updates</h2><span class="sub" id="s-ver"></span><div class="spacer"></div>
           <button class="btn sm ghost" id="s-releases"><svg class="i"><use href="#ext"/></svg>Releases</button>

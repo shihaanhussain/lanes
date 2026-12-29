@@ -1190,7 +1190,7 @@ async function runAll() {
       $: (s, e = docH) => e.querySelector(s), $$: (s, e = docH) => e.querySelectorAll(s),
       esc: s => String(s ?? ""), icon: () => "", setVal: (e, v) => { e.innerHTML = v; },
       fmtB: b => `${b}`, rate: b => `${b}`, call: async () => null, busy: async (b, fn) => fn(),
-      Dashboard: { order: x => x }, Look: { L: { top: true, ctl: true, size: "Normal" }, play() {}, apply() {}, arrive() {}, mood: () => "Off" },
+      Dashboard: { order: x => x }, Look: { L: { top: true, ctl: true, size: "Normal" }, play() {}, restartRoad() {}, apply() {}, arrive() {}, mood: () => "Off" },
       api: { playback: async () => ({}), playback_art: async () => "", home_controls: async () => ({}), mode_uses: async () => ({}) },
       matchMedia: () => ({ matches: false }), performance: { now: () => 0 }, devicePixelRatio: 1,
       addEventListener() {}, runTool() {}, shellGo() {}, renderTiles() {}, renderNow() {}, ...makeTimers(),

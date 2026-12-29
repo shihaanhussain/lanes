@@ -107,7 +107,11 @@ def trial():
         desk.unlink()
         startup.touch()
         version(src, "2.0.0")
-        rt.install("update")
+        with patch("db_safety.before_upgrade",side_effect=OSError("disk full")):
+            check("failed backup prevents upgrade",failed(lambda:rt.install("update")) and rt.read_version(main)=="1.0.0")
+        with patch("db_safety.before_upgrade") as snapshot:
+            rt.install("update")
+            snapshot.assert_called_once_with()
         check("update respects desktop and startup", not desk.exists() and startup.read_text() == "Lanes 2.0.0")
         main.unlink()
         check("missing entry point still offers repair", "repair" in rt.choices(rt.installed(), "2.0.0"))
@@ -276,6 +280,7 @@ check("Lanes.exe ignores a release with only the zip", latest(names[2:]) is None
 del sys.frozen
 
 
+@patch.object(updater, "_authenticate", lambda *args: None)  # signatures have a separate end-to-end suite
 def update_trial():
     url = base + names[2]
     rel = dict(version="9.0.0", url=url, sha_url=url + ".sha256")

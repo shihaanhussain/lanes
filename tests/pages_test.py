@@ -91,6 +91,7 @@ def go(n):
 
 check("an address that isn't Lanes' own is refused", "address" in go("good") and not ran)
 updater._TEST = True  # the stand-in site
+updater._authenticate = lambda *args: None  # synthetic zip layout test; signatures tested separately
 os.environ["PYTHONHOME"] = "x"
 check("Setup opens through the Python inside the download", go("good") == "" and ran[0][0][0].endswith("pythonw.exe") and ran[0][0][-1].endswith("setup_window.py") and "PYTHONHOME" not in ran[0][1]["env"], ran)
 check("the zip isn't left behind", not list((WORK / "up").glob("*.zip")))

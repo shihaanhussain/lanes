@@ -162,7 +162,7 @@ function shellTab(v) {
   shellDraw();
   $(".scroll").scrollTop = 0;
   if (v === "overview") { Home.layout(); Home.readControls(); }
-  Look.play();
+  if (v === "overview") Look.restartRoad(); else Look.play();
 }
 function openSection(name) {
   shellSec = name;
@@ -182,7 +182,7 @@ $(".scroll").append(Object.assign(document.createElement("div"), { className: "v
 $("#place-back").onclick = shellBack;
 $(".scroll").addEventListener("click", e => {
   const b = e.target.closest(".sec-row");
-  if (!b) return;
+  if (!b || b.closest(".view")?.id !== "v-" + shellAt) return;
   if (b.dataset.area) { shellGo(b.dataset.area); if (b.dataset.to) openSection(b.dataset.to); }
   else if (b.dataset.first) FIRST[shellAt][+b.dataset.first][2]();
   else { openSection(b.dataset.sec); $("#place-back").focus({ focusVisible: false }); }

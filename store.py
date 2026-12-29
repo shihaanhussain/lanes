@@ -8,6 +8,7 @@ live frame times) stay as small files in ~/.lanes: they change every second and 
 SQLite in WAL mode, a fresh connection per call, so the window, the engine thread and the watcher can share it.
 """
 import json, os, re, sqlite3, sys, threading, time
+import db_safety
 from pathlib import Path
 
 HOME = Path(os.environ.get("LANES_HOME") or Path.home() / ".lanes")
@@ -94,9 +95,12 @@ def _db():
         if not _ready:
             with _init_lock:
                 if not _ready:
+                    version = db_safety.check_version(con)
                     con.execute("PRAGMA journal_mode=WAL")
                     con.executescript(SCHEMA)
                     _import_old_files(con)
+                    if version == 0:
+                        con.execute(f"PRAGMA user_version={db_safety.SCHEMA_VERSION}")
                     _ready = True
         yield con
 
@@ -135,12 +139,49 @@ def delete(key):
     WRITES[0] += 1
 
 
+HISTORY_LIMITS = (0, 100, 500, 1000)
+
+
+def _limit(con):
+    row = con.execute("SELECT value FROM settings WHERE key='history_limit'").fetchone()
+    return int(row[0]) if row and row[0] in ("100", "500", "1000") else 0
+
+
+def _trim(con, limit):
+    if limit:
+        con.execute("DELETE FROM sessions WHERE id NOT IN "
+                    "(SELECT id FROM sessions ORDER BY start DESC, id DESC LIMIT ?)", (limit,))
+
+
+def backup_status():
+    with _db() as con:
+        count = con.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+        limit = _limit(con)
+    files = list((DB.parent / "backups").glob("lanes-*.db"))
+    return dict(count=count, limit=limit, backups=len(files))
+
+
+def set_history_limit(limit):
+    if type(limit) is not int or limit not in HISTORY_LIMITS:
+        raise ValueError("Choose a listed history limit.")
+    with _db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        if limit and con.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] > limit:
+            if not db_safety.before_upgrade(DB):
+                raise RuntimeError("Could not back up history. Nothing changed.")
+            _trim(con, limit)
+        con.execute("INSERT OR REPLACE INTO settings VALUES ('history_limit',?,?)", (str(limit), time.time()))
+    WRITES[0] += 1
+    return backup_status()
+
+
 def add_session(rec):
     fps = rec.get("fps") or {}
     with _db() as con:
         con.execute("INSERT INTO sessions (start, end, profile, game, data) VALUES (?,?,?,?,?)",
                     (rec.get("start"), rec.get("end"), rec.get("profile"), fps.get("game") or rec.get("game"),
                      json.dumps(rec)))
+        _trim(con, _limit(con))
 
 
 def sessions(limit=None):
@@ -221,6 +262,7 @@ def restore(src):
     """Replace settings and history with a backup made by backup(). Refuses a file that isn't a Lanes backup."""
     other = sqlite3.connect(Path(src).resolve().as_uri()+"?mode=ro", uri=True)
     try:
+        db_safety.check_version(other)
         tables = {r[0] for r in other.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not {"settings", "sessions"} <= tables:
             raise ValueError("not a Lanes backup")
@@ -230,7 +272,7 @@ def restore(src):
         for key, value, when in other.execute("SELECT key, value, updated FROM settings"):
             if not isinstance(key, str) or not isinstance(value, str):
                 raise ValueError("not a Lanes backup")  # damaged: nothing here is replaced
-            if _stays(key):
+            if _stays(key) or key == "history_limit":  # require fresh consent after restoring history
                 continue
             json.loads(value)
             settings.append((key, value, float(when or 0)))

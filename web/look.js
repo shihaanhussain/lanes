@@ -228,7 +228,9 @@ const Look = (() => {
   const gaming = () => S?.live && /^(Gaming|Baseline)$/.test(S.armed || "");
   const still = () => reduced.matches || !L.move || document.hidden || !document.hasFocus() || app.dataset.view !== "overview" || app.classList.contains("tools-on")
     || !!(typeof NOW !== "undefined" && NOW?.game) || (gaming() && performance.now() > arrived);
-  const moves = () => COUNT[mood()] > 0 || mood() === "Road lights";
+  let roadUntil = performance.now() + 10000;
+  const restartRoad = () => { roadUntil = performance.now() + 10000; play(); };
+  const moves = () => mood() === "Road lights" ? performance.now() < roadUntil : COUNT[mood()] > 0;
   const next = () => { raf = 1; setTimeout(requestAnimationFrame, 28, frame); };  // about 30 pictures a second is plenty for light and snow, also on a 240 Hz screen
   function frame(ms) {
     raf = 0;
@@ -239,7 +241,7 @@ const Look = (() => {
   }
   const draw = () => { if (app.dataset.view !== "overview") { $("#mood").width = 1; return; } window.Home?.paint(0); moods(0); };
   const play = () => { if (raf || document.hidden) return; if (still() || !moves()) return draw(); last = performance.now(); next(); };
-  const arrive = () => { arrived = performance.now() + 5000; play(); };  // turning Gaming on may move for five seconds, then it stands still
+  const arrive = () => { arrived = performance.now() + 5000; restartRoad(); };  // turning Gaming on may move for five seconds, then it stands still
 
   // ---------- the clock and the weather ----------
   function clock() {
@@ -305,7 +307,7 @@ const Look = (() => {
     if (b.dataset.k === "layout") window.Home.picking = false;
     if (b.dataset.s) { L[b.dataset.s] = !L[b.dataset.s]; if (b.dataset.s === "clock" && L.clock) readWeather(); }
     else if (b.dataset.k) { L[b.dataset.k] = b.dataset.v; if (b.dataset.k === "theme") L.own = ""; } else return;
-    apply(); save();
+    apply(); if (b.dataset.k === "mood") restartRoad(); save();
   });
   const readPlace = async () => { const mine = ++wthRev; try { const w = await api.weather(); if (mine === wthRev && w?.place) weather = w; } catch { /* asked for instead */ } };
   $("#own-colour").oninput = e => { L.own = e.target.value; apply(); save(); };
@@ -330,10 +332,10 @@ const Look = (() => {
     if (wthAt && Date.now() - wthAt >= 30 * 60e3) readWeather();
   }
   addEventListener("focus", play); addEventListener("resize", () => { clearTimeout(apply.t); apply.t = setTimeout(apply, 120); });
-  document.addEventListener("visibilitychange", () => { clock(); play(); syncTimers(); }); reduced.addEventListener("change", apply);
+  document.addEventListener("visibilitychange", () => { clock(); if (!document.hidden) restartRoad(); syncTimers(); }); reduced.addEventListener("change", apply);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", apply);
   syncTimers();
   addEventListener("pywebviewready", readWeather);
-  return { L, apply, save, open, play, arrive, mood, still, colour, rgb, darkInk };
+  return { L, apply, save, open, play, arrive, restartRoad, mood, still, colour, rgb, darkInk };
 })();
 window.Look = Look;

@@ -72,6 +72,31 @@ class AudioDSPTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     dsp.apply_playback_dsp(gains, spatial="bogus")
 
+    def test_default_survives_mode_and_respects_edits(self):
+        import mode_eq, lanes
+        with tempfile.TemporaryDirectory() as d, patch.object(dsp,"apo_config_dir",return_value=Path(d)), patch.object(lanes,"ON_MODE",[None]):
+            (Path(d)/"config.txt").touch()
+            file=Path(d)/"Lanes-playback.txt"
+            store.delete(mode_eq.KEY)
+            dsp.apply_playback_dsp([1]*10,spatial="studio")
+            original=file.read_bytes()
+            mode_eq.configure("Focus","save",[3]*10)
+            self.assertEqual(file.read_bytes(),original)
+            lanes.ON_MODE[0]="Focus"
+            mode_eq.switch(None,"Focus")
+            focus=file.read_bytes()
+            self.assertNotEqual(focus,original)
+            self.assertEqual(dsp.apply_playback_dsp([2]*10,spatial="wide")["override"],"Focus")
+            self.assertEqual(file.read_bytes(),focus)
+            lanes.ON_MODE[0]=None
+            mode_eq.switch("Focus",None)
+            self.assertEqual(file.read_bytes(),dsp.build_playback_dsp([2]*10,spatial="wide").encode())
+            file.write_bytes(b"manual edit")
+            with self.assertRaises(ValueError):
+                dsp.apply_playback_dsp([0]*10)
+            self.assertEqual(file.read_bytes(),b"manual edit")
+            store.delete(mode_eq.KEY)
+
     def test_capture_mic_dsp(self):
         with tempfile.TemporaryDirectory() as d:
             cfg_dir = Path(d)

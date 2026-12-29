@@ -204,8 +204,12 @@ def _install(action, stage, setup_files):
         shutil.copy2(Path(__file__).resolve().with_name(name), stage / name)
 
     version = read_version(stage / "lanes_app.pyw")
-    if choices(installed(), version) == ["uninstall"]:
+    prior = installed()
+    if choices(prior, version) == ["uninstall"]:
         raise RuntimeError("A newer Lanes is already installed. Use its download to repair it.")
+    if prior and _number(prior["version"]) < _number(version):
+        import db_safety
+        db_safety.before_upgrade()
     probe = subprocess.run(
         [str(stage / "py" / "python.exe" if bundled else py), "-B", str(stage / "lanes_app.pyw"), "--verify-install"],
         cwd=stage, creationflags=NOWIN, timeout=45,
@@ -235,6 +239,12 @@ def _install(action, stage, setup_files):
         APP_DIR.rename(old)
     try:
         stage.rename(APP_DIR)
+        # Probe the final location while the previous app can still be restored.
+        if bundled:
+            final = subprocess.run([str(py), "-B", str(APP_DIR / "lanes_app.pyw"), "--verify-install"],
+                                   cwd=APP_DIR, creationflags=NOWIN, timeout=45)
+            if final.returncode != 42:
+                raise RuntimeError("Startup failed at the installed location. Setup will roll back.")
         # Use the same shortcut and registration rollback as the single-file installer.
         with tempfile.TemporaryDirectory(dir=INSTALL_ROOT, ignore_cleanup_errors=True) as tmp:
             payload = {}

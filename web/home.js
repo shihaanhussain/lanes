@@ -69,8 +69,10 @@ const Home = (() => {
     if (!modes.some(m => m.name === cur)) cur = S.armed || modes[0]?.name || "";
     if (render.armed !== undefined && render.armed !== S.armed && S.armed) cur = S.armed;  // a hotkey or a game turned one on
     if (render.live === false && S.live) window.Look?.arrive();
+    else if (render.armed !== S.armed) window.Look?.restartRoad();
     render.armed = S.armed; render.live = S.live;
     if (stage.dataset.sig !== sig) {
+      draw.key = null;
       stage.dataset.sig = sig;
       stage.innerHTML = modes.map(m => `<div class="ht" data-name="${esc(m.name)}"><div class="fill"></div><canvas></canvas><div class="tx">${icon(m.icon)}<h2${m.name.length > 15 ? ' class="long"' : ""}>${esc(m.name)}</h2><p></p><button class="go"></button></div></div>`).join("");
       alt.innerHTML = `<canvas id="h-road" aria-hidden="true"></canvas><div class="tx2"><h2></h2><p></p><button class="go"></button><button class="more">Browse modes</button></div><div class="li">${modes.map(m => `<button class="row-tile" data-name="${esc(m.name)}">${icon(m.icon)}<span>${esc(m.name)}</span></button>`).join("")}</div>`;
@@ -81,6 +83,11 @@ const Home = (() => {
   function draw() {
     const modes = list(), n = modes.length, at = modes.findIndex(m => m.name === cur), m0 = modes[at];
     if (!m0) return;
+    // The one-second resource poll rarely changes the mode cards.
+    const key = JSON.stringify([cur, half, !!turning, app.className, S.armed, S.live,
+      modes.map(m => [m.name, line(m), isOn(m)])]);
+    if (draw.key === key) return;
+    draw.key = key;
     const onCard = stage.contains(document.activeElement), onRow = alt.lastChild?.contains(document.activeElement);
     modes.forEach((m, i) => {
       const t = stage.children[i]; let d = ((i - at) % n + n) % n; if (d > n / 2) d -= n;
@@ -116,7 +123,7 @@ const Home = (() => {
     if (tab === "overview" && !$("dialog[open], .modal-bg, .pop")) (on ? $(".ht.c .go", stage) : $(".more", alt))?.focus({ preventScroll: true, focusVisible: false });
   }
   const more = () => { const b = alt.lastChild; if (!b) return; b.classList.toggle("more-l", b.scrollLeft > 4); b.classList.toggle("more-r", b.scrollLeft + b.clientWidth < b.scrollWidth - 4); };
-  const go = d => { const m = list(), n = m.length; if (n) { cur = m[((m.findIndex(x => x.name === cur) + d) % n + n) % n].name; draw(); window.Look.play(); } };
+  const go = d => { const m = list(), n = m.length; if (n) { cur = m[((m.findIndex(x => x.name === cur) + d) % n + n) % n].name; draw(); window.Look.restartRoad(); } };
   async function turn() {
     if (turning) return;
     turning = 1; const want = S.armed === cur ? null : cur;
@@ -150,7 +157,7 @@ const Home = (() => {
   $("#h-dnd").onclick = e => busy(e.currentTarget, async () => { const on = e.currentTarget?.getAttribute("aria-pressed") !== "true"; try { await call("native_dnd", on); } catch { /* said */ } busyUntil = 0; readControls(); });
 
   // ---------- moving between modes ----------
-  stage.addEventListener("click", e => { const t = e.target.closest(".ht"); if (!t || dragged) return; if (e.target.closest(".go") && t.dataset.name === cur) turn(); else if (t.dataset.name !== cur) { cur = t.dataset.name; draw(); window.Look.play(); } });
+  stage.addEventListener("click", e => { const t = e.target.closest(".ht"); if (!t || dragged) return; if (e.target.closest(".go") && t.dataset.name === cur) turn(); else if (t.dataset.name !== cur) { cur = t.dataset.name; draw(); window.Look.restartRoad(); } });
   alt.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.name) { cur = b.dataset.name; draw(); } else if (b.classList.contains("more")) pick(true); else turn(); });
   $("#h-done").onclick = () => pick(false);
   stage.addEventListener("pointerdown", e => { downX = e.clientX; dragged = false; });

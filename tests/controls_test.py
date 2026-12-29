@@ -35,10 +35,10 @@ class Tests(unittest.TestCase):
 
     def test_macro_quick(self):
         import mouse_prog
-        api=controls.Controls(); api._window=Mock()
+        api=controls.Controls(); api._page=Mock()
         mouse_prog.macros("quick",[dict(kind="action",action="quick")])
         api.run_lanes_macro("quick")
-        api._window.evaluate_js.assert_called_once_with("window.openQuick()")
+        api._page.send.assert_called_once_with("window.openQuick()")
 
     def test_polling(self):
         mouse=Mouse()

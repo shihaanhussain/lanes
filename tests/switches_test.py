@@ -89,6 +89,24 @@ class Switch(unittest.TestCase):
             t._admin_do(dict(t=time.time(),cmd="updates_on"))
             run.assert_called_with("sc","start",t.UPDATE_SERVICES[0])
 
+    def test_interrupted_queue(self):
+        with patch.object(t,"ADMIN_Q",l.HOME/"queue"),patch.object(t,"ADMIN_STATE",l.HOME/"queue.json"),patch.object(t,"ADMIN_LOG",l.HOME/"queue.log"),patch.object(t,"_run") as run:
+            t.ADMIN_Q.mkdir()
+            ids=[f"q{n:020}-abcdef123456" for n in range(4)]
+            (t.ADMIN_Q/(ids[0]+".working")).write_text('{"cmd":"purge"}')
+            (t.ADMIN_Q/(ids[1]+".working")).touch()
+            t._save_admin({"results":{ids[1]:{"ok":True}}})
+            (t.ADMIN_Q/(ids[2]+".json")).write_text("{")
+            (t.ADMIN_Q/(ids[3]+".json")).write_text(json.dumps(dict(request=ids[3],cmd="unknown",t=time.time())))
+            t._admin_queue()
+            run.assert_not_called()
+            replies=json.loads(t.ADMIN_STATE.read_text())["results"]
+            self.assertIn("Interrupted",replies[ids[0]]["why"])
+            self.assertTrue(replies[ids[1]]["ok"])
+            self.assertEqual(replies[ids[2]]["why"],"Invalid request.")
+            self.assertEqual(replies[ids[3]]["why"],"unknown command")
+            self.assertFalse(list(t.ADMIN_Q.iterdir()))
+
     def test_queue_clock(self):
         order=[]
         with (patch.object(t,"HOME",l.HOME/".lanes"), patch.object(Path,"home",return_value=l.HOME),

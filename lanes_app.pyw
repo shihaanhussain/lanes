@@ -30,7 +30,8 @@ import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies,
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy
-VERSION = "1.69.0"
+from tray_page import TrayPage
+VERSION = "1.71.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -1293,7 +1294,7 @@ class Api(controls.Controls):
             r = self.shots_take("area", ours=False)
             if r.get("name") and r["open"]:
                 show_window()
-                self._window.evaluate_js(f"shellGo('shots');shMark({json.dumps(r['name'])})")
+                self._page.send(f"shellGo('shots');shMark({json.dumps(r['name'])})")
             elif r.get("name") or r.get("error"):
                 tell(r.get("error") or ("Screenshot saved and copied" if r["copied"] else "Screenshot saved"))
         threading.Thread(target=go, daemon=True, name="screenshot").start()
@@ -1351,7 +1352,7 @@ class Api(controls.Controls):
         why = recorder.start(what)
         if not why:
             REC_OURS[0] = True
-            self._window.hide()
+            self._page.hide()
         return why
 
     def rec_stop(self):
@@ -2422,6 +2423,17 @@ class Api(controls.Controls):
                        checked=time.strftime("%d %b %H:%M", time.localtime(cached["t"])))
         return out
 
+    def backup_status(self):
+        return store.backup_status()
+
+    def history_limit(self, limit):
+        return store.set_history_limit(limit)
+
+    def open_backups(self):
+        folder = store.DB.parent / "backups"
+        folder.mkdir(exist_ok=True)
+        os.startfile(str(folder))
+
     def backup_export(self):
         import webview
         name = f"lanes-backup-{time.strftime('%Y-%m-%d')}.db"
@@ -2640,10 +2652,20 @@ def tray_refresh():
         TRAY[0].update_menu()
 
 
+def page_busy():
+    server = phone._server
+    return bool(COMMANDS.waits or AI.waits or recorder._S["state"] or
+                (server and (server.pending or server.receiving or server.clients)) or
+                convert._S["running"] or filer._JOB["running"] or speed._S["running"] or
+                dltools.STATE["busy"] or any(j.get("state") in ("waiting", "running") for j in fetch.JOBS) or
+                any(j.get("state") in ("running", "metadata", "sharing", "waiting")
+                    for j in list((torrents._jobs or {}).values())))
+
+
 def show_window():
     w = API._window
     if w:
-        w.show(); w.restore()
+        API._page.show()
         try:
             ctypes.windll.user32.SetForegroundWindow(w.native.Handle.ToInt32())
         except Exception:  # bringing it forward is a nicety; showing it is what matters
@@ -2653,7 +2675,7 @@ def show_window():
 def hide_window():
     if not TRAY:
         return API._window.minimize()
-    API._window.hide()
+    API._page.hide()
     if not TOLD[0]:
         TOLD[0] = True
         notify("Still running by the clock. Ctrl+Alt+L opens it, Ctrl+Alt+G toggles Gaming.")
@@ -2688,7 +2710,7 @@ def downloads_ended():
     """Every download has ended and the PC will sleep or shut down: show the countdown and its Cancel button."""
     if API._window:
         show_window()
-        API._window.evaluate_js("goTab('downloads')")
+        API._page.send("goTab('downloads')")
 
 
 def power_down(what):
@@ -2714,19 +2736,19 @@ def keep_index():
 def cli_ask(q):
     """A command wants something that needs the user's yes: bring Lanes forward and ask."""
     show_window()
-    API._window.evaluate_js(f"window.cliAsk({json.dumps(q)})")
+    API._page.send(f"window.cliAsk({json.dumps(q)})")
 
 
 def ai_asks(q):
     """An AI app wants something that needs the user's yes."""
     show_window()
-    API._window.evaluate_js(f"window.aiAsk({json.dumps(q)})")
+    API._page.send(f"window.aiAsk({json.dumps(q)})")
 
 
 def phone_asks():
     """A phone wants to join or send something: bring Lanes forward, where the question is."""
     show_window()
-    API._window.evaluate_js("goTab('phone')")
+    API._page.send("goTab('phone')")
 
 
 def add_link(link, page=""):
@@ -2826,6 +2848,8 @@ def quit_all():
         except Exception as exc:
             log_crash("quit " + label, repr(exc))
     try:
+        if getattr(API, "_page", None):
+            attempt("tray timer", API._page.stop)
         attempt("reconnect", endpoint_tools.cancel_all)
         attempt("search", finder.stop)
         attempt("downloads", fetch.stop)
@@ -2951,7 +2975,7 @@ def action_thread():
                 notify(ramkeep.free())
             elif kind == "quick":
                 show_window()
-                API._window.evaluate_js("window.openQuick()")
+                API._page.send("window.openQuick()")
             elif kind == "quit":
                 quit_all()
                 return
@@ -3051,6 +3075,7 @@ def main():
                               min_size=(940, 600), background_color="#0e1015" if dark else "#f3f4f8",
                               hidden="--min" in sys.argv)
     API._window = w
+    API._page = TrayPage(w, page_busy, log_crash)
     siteview.opener[0] = siteview.window(lambda address: webview.create_window(
         "Play the video for a few seconds, then close this window", address, width=1100, height=_fit_height(850)))
     reddit.opener[0] = reddit.window(lambda address: webview.create_window("Reddit: pass its check here if it asks, and Lanes takes it from there", address, width=1000, height=_fit_height(800)))
@@ -3086,6 +3111,8 @@ def main():
             return
         if not home:
             home.append(url)
+            if "--min" in sys.argv:
+                API._page.hide()
         elif url.split("/", 3)[:3] != home[0].split("/", 3)[:3]:
             w.load_url(home[0])
         try:  # files dropped on Files or Convert: the page can't see where they are, Windows tells Lanes
@@ -3096,7 +3123,7 @@ def main():
     def dropped(e):
         paths = [f["pywebviewFullPath"] for f in (e.get("dataTransfer") or {}).get("files", []) if f.get("pywebviewFullPath")]
         if paths:
-            w.evaluate_js(f"filesDropped({json.dumps(paths)})")
+            API._page.send(f"filesDropped({json.dumps(paths)})")
     w.events.loaded += loaded
     API.start_stop()  # Lanes starts with the window
     if (getattr(sys,"frozen",False) and "--selftest" not in sys.argv and

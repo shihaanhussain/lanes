@@ -8,14 +8,36 @@ KEY="playback_include_v1"
 NEUTRAL="# Lanes playback EQ inactive\n"
 
 def target():
-    return Path(os.environ["ProgramFiles"])/"EqualizerAPO"/"config"/"Lanes-playback.txt"
+    import audio_dsp
+    folder = audio_dsp.apo_config_dir() or Path(os.environ["ProgramFiles"])/"EqualizerAPO"/"config"
+    return folder/"Lanes-playback.txt"
+
+
+def effective(data, active):
+    gains = data["profiles"].get(active)
+    if gains is not None:
+        return mode_devices.eq_text(gains, data.get("mix", {}).get(active, "stereo"))
+    base = data.get("default")
+    if base is None:
+        return NEUTRAL
+    from audio_dsp import build_playback_dsp
+    return build_playback_dsp(base["gains"], base["mix"], base["spatial"])
+
+
+def save_default(gains, mix, spatial):
+    with LOCK:
+        data = store.get(KEY, {"profiles": {}})
+        data["default"] = dict(gains=gains, mix=mix, spatial=spatial)
+        active = lanes.ON_MODE[0]
+        update(data, active)
+        return active if active in data["profiles"] else None
+
 
 def update(data,active):
     path=target()
     if not path.with_name("config.txt").is_file():
         raise ValueError("Equalizer APO config.txt was not found in the default installation.")
-    gains=data["profiles"].get(active)
-    text=NEUTRAL if gains is None else mode_devices.eq_text(gains,data.get("mix",{}).get(active,"stereo"))
+    text=effective(data, active)
     existing=path.read_bytes() if path.exists() else None
     allowed=[item.encode("ascii") for item in data.get("owned",[])]
     if existing is not None and existing not in allowed:
@@ -75,6 +97,6 @@ def configure(mode,action,gains=None,mix="stereo"):
             except OSError as exc:
                 raise ValueError("Cannot write the Equalizer APO config folder. Use Export instead.") from exc
         current=data["profiles"].get(lanes.ON_MODE[0])
-        expected=NEUTRAL if current is None else mode_devices.eq_text(current,data.get("mix",{}).get(lanes.ON_MODE[0],"stereo"))
+        expected=effective(data, lanes.ON_MODE[0])
         return dict(mix=data.get("mix",{}).get(mode,"stereo"),saved=data["profiles"].get(mode),matches=bool(data.get("owned")) and path.is_file()
                     and path.read_bytes()==expected.encode("ascii"),active=current is not None)

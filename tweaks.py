@@ -3,7 +3,7 @@ updates, standby memory. apply(profile) returns an undo record; undo(record) put
 
 Admin-only parts (pausing Windows Update / Delivery Optimization / BITS, clearing standby memory) run through a
 scheduled task, "Lanes Admin", that the user allows once with a UAC prompt (setup_admin). Lanes asks it to act by
-writing admin_cmd.json; the task can only do the fixed actions in admin_run(), nothing else.
+writing a file per request in admin_q; the task can only do the fixed actions in admin_run(), nothing else.
 """
 import ctypes, json, os, re, subprocess, sys, time
 from ctypes import wintypes
@@ -441,23 +441,43 @@ def admin_run():
 
 
 def _admin_queue():
+    # Caller holds the scheduler mutex. A previous worker could have stopped
+    # after changing Windows but before recording the result. Never replay it.
+    if not ADMIN_Q.exists():
+        return
+    for claimed in ADMIN_Q.glob("q*.working"):
+        if not re.fullmatch(r"q[0-9]{20}-[a-f0-9]{12}", claimed.stem):
+            continue
+        _admin_do({"request": claimed.stem, "t": 0}, failure="Interrupted. Check the current setting before retrying.")
+        claimed.unlink(missing_ok=True)
     for _ in range(100):
-        reqs = sorted(ADMIN_Q.glob("*.json")) if ADMIN_Q.exists() else []
+        reqs = sorted(ADMIN_Q.glob("*.json"))
         if not reqs:
             return
         for f in reqs:
-            mine = f.with_suffix(f".{os.getpid()}")
-            try:
-                os.replace(f, mine)  # claim it: with two runs at once, only one does each request
-            except OSError:
+            if not re.fullmatch(r"q[0-9]{20}-[a-f0-9]{12}", f.stem):
                 continue
+            mine = f.with_suffix(".working")
+            try:
+                f.rename(mine)
+            except FileNotFoundError:
+                continue  # caller cancelled
+            except OSError:
+                return  # preserve ordering if another program locked the oldest request
             try:
                 req = json.loads(mine.read_text())
-            except (OSError, ValueError):
+            except OSError:
+                mine.rename(f)  # unread, so it is safe to try again
+                return
+            except (ValueError, RecursionError):
                 req = None
-            mine.unlink(missing_ok=True)
-            if isinstance(req, dict):
+            if (not isinstance(req, dict) or req.get("request") != f.stem or
+                    not isinstance(req.get("cmd"), str) or type(req.get("t")) not in (float, int) or
+                    not 0 < req["t"] < 1e12):
+                _admin_do({"request": f.stem, "t": 0}, failure="Invalid request.")
+            else:
                 _admin_do(req)
+            mine.unlink(missing_ok=True)
 
 
 def _save_admin(state):
@@ -476,7 +496,7 @@ def _save_admin(state):
                 time.sleep(0.05)
 
 
-def _admin_do(req):
+def _admin_do(req, *, failure=None):
     """One request. A change asked for over 5 minutes ago is dropped (the mode it was for has moved on);
     putting things back always runs."""
     state = {}
@@ -488,10 +508,14 @@ def _admin_do(req):
                 break
         except (ValueError,RecursionError,FileNotFoundError):
             pass
+    if failure and req["request"] in state.get("results", {}):
+        return  # the note was saved before interruption
     cmd, res = req.get("cmd"), {"t": req.get("t"), "ok": True}
     stale = cmd not in UNDO_CMDS and time.time() - float(req.get("t") or 0) > 300
     try:
-        if stale:
+        if failure:
+            res.update(ok=False, why=failure)
+        elif stale:
             res.update(ok=False, why="request too old")
         elif cmd == "updates_off":
             if _svc_running("TrustedInstaller"):  # an update is installing right now: never interrupt that

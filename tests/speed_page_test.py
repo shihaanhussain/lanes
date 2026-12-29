@@ -1,5 +1,5 @@
 """Exercise the real speed fragment, style, pagePoll and keys in a disposable Edge profile."""
-import base64, json, msvcrt, os, subprocess, sys, threading
+import base64, json, os, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 src, scratch = map(Path, sys.argv[1:3])
@@ -14,7 +14,7 @@ helpers = app[:app.index("function toast(")]
 view = index[index.index('    <div class="view" id="v-speed"'):index.index('    <div class="view" id="v-search"')]
 shell = index[:index.index('    <!-- home -->')].replace('data-view="overview"', 'data-view="speed"')
 shell = shell.replace('id="place-title">Home', 'id="place-title">Internet speed')
-shell = shell.replace('class="app frost row"', 'class="app frost row dock-shown"').replace('>—</div>', '>5%</div>',1).replace('>—</div>', '>4%</div>',1).replace('>—</div>', '>20 GB free</div>',1)
+shell = shell.replace('class="app frost row"', 'class="app frost row dock-shown"').replace('>â€”</div>', '>5%</div>',1).replace('>â€”</div>', '>4%</div>',1).replace('>â€”</div>', '>20 GB free</div>',1)
 shell += view.replace('class="view"', 'class="view on"') + '</div></div><nav id="dock" style="--n:14">'
 for name, icon in zip("Home Files Apps Convert Downloads Torrents Phone AI Proxies Search Screenshot Speed Disk Tools".split(),
                       "layers folder apps swap download magnet phone ai route search image net server plus".split()):
@@ -85,44 +85,22 @@ async function run() {
 window.ready=run().then(()=>errors).catch(e=>[e.stack]);
 """
 
-# Chrome DevTools Protocol over inherited pipes. No debugging port.
-read, child_write = os.pipe()
-child_read, write = os.pipe()
-handles = [msvcrt.get_osfhandle(fd) for fd in (child_read,child_write)]
-for handle in handles:
-    os.set_handle_inheritable(handle, True)
-startup = subprocess.STARTUPINFO()
-startup.lpAttributeList = {"handle_list": handles}
 cmd = [str(edge), "--headless=new","--no-first-run","--disable-sync","--disable-extensions",
        "--disable-background-networking","--disable-component-update","--disable-default-apps",
        "--disable-breakpad","--disable-gpu","--no-default-browser-check","--disable-crash-reporter",
        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1","--no-proxy-server",
-       f"--user-data-dir={scratch/'edge'}","--remote-debugging-pipe",
-       f"--remote-debugging-io-pipes={handles[0]},{handles[1]}","about:blank"]
-seq = 0
-pending = bytearray()
-
-
-def rpc(method, params=None, sid=None):
+       f"--user-data-dir={scratch/'edge'}", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "about:blank"]
+seq=0
+def rpc(method,params=None,sid=None):
     global seq
-    seq += 1
-    req = dict(id=seq, method=method, params=params or {})
-    if sid:
-        req["sessionId"] = sid
-    os.write(write, json.dumps(req).encode()+b"\0")
-    while True:
-        while b"\0" not in pending:
-            chunk = os.read(read,65536)
-            if not chunk:
-                raise RuntimeError("Edge closed its pipe")
-            pending.extend(chunk)
-        end = pending.index(0)
-        msg = json.loads(pending[:end])
-        del pending[:end+1]
-        if msg.get("id")==seq:
-            assert "error" not in msg, msg
-            return msg["result"]
-
+    seq+=1
+    req=dict(id=seq,method=method,params=params or {})
+    if sid: req["sessionId"]=sid
+    transport.stdin.write(json.dumps(req).encode()+b"\n")
+    transport.stdin.flush()
+    msg=json.loads(transport.stdout.readline())
+    assert msg["id"]==seq and "error" not in msg, str(msg)[:300]
+    return msg["result"]
 
 def capture():
     target = rpc("Target.createTarget",{"url":"about:blank"})["targetId"]
@@ -158,21 +136,44 @@ def capture():
 
 for name,data in assets.items():
     (scratch/name[1:]).write_bytes(data)
-with subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                      startupinfo=startup,creationflags=subprocess.CREATE_NO_WINDOW) as browser:
-    os.close(child_read)
-    os.close(child_write)
-    guard = threading.Timer(80, browser.terminate)
+
+# Edge can relaunch without inheriting the pipe handles. Use the disposable
+# profile's loopback socket, as in page_walk.mjs. CI provides Node 24.
+node = shutil.which("node")
+if not node:
+    raise RuntimeError("The speed page test needs Node 22 or newer.")
+js_bridge = """
+const sock=new WebSocket(process.argv[1])
+sock.onopen=()=>require('readline').createInterface({input:process.stdin}).on('line',l=>sock.send(l))
+sock.onmessage=e=>{if(JSON.parse(e.data).id)console.log(e.data)}
+sock.onclose=()=>process.exit()
+"""
+browser=subprocess.Popen(cmd,creationflags=subprocess.CREATE_NO_WINDOW,stderr=subprocess.DEVNULL)
+portfile=scratch/"edge"/"DevToolsActivePort"
+for _ in range(200):
+    time.sleep(.1)
+    if portfile.exists() and len(portfile.read_text().splitlines()) >= 2:
+        break
+else:
+    if browser.poll() is None:
+        browser.terminate()
+    raise TimeoutError("Edge did not start the speed test browser.")
+port,path=portfile.read_text().splitlines()[:2]
+assert port.isdigit() and path.startswith("/devtools/browser/")
+with subprocess.Popen([node,"-e",js_bridge,"ws://127.0.0.1:"+port+path],stdin=subprocess.PIPE,stdout=subprocess.PIPE,creationflags=subprocess.CREATE_NO_WINDOW) as transport:
+    guard=threading.Timer(80,transport.terminate)
     guard.start()
     try:
         capture()
     finally:
-        if browser.poll() is None:
-            rpc("Browser.close")
-        guard.cancel()
-        os.close(write)
-        os.close(read)
         try:
-            browser.wait(5)
-        except subprocess.TimeoutExpired:
-            browser.terminate()
+            if transport.poll() is None:
+                rpc("Browser.close")
+        finally:
+            guard.cancel()
+            if transport.poll() is None:
+                transport.terminate()
+            try:
+                browser.wait(5)
+            except subprocess.TimeoutExpired:
+                browser.terminate()

@@ -1,9 +1,9 @@
-"""Publish dist/Lanes.exe as GitHub release v<VERSION> on shihaanhussain/lanes, with its SHA-256 for the updater.
+"""Publish dist/Lanes.exe as GitHub release v<VERSION> on shihaanhussain/lanes, with its .sig and SHA-256 for the updater.
 Usage: py release.py "One line of release notes"
 
 Refuses unless the exe is newer than every source file, reports the same version as the source, and passes
 its own self-test."""
-import hashlib, json, os, re, subprocess, sys, tempfile
+import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).parent  # dist\ is made here by the build
@@ -39,11 +39,17 @@ if data.get("version") != version:
     sys.exit(f"The exe says it is {data.get('version')}, the source says {version}. Build again, then release.")
 
 sha = HERE / "dist" / "Lanes.exe.sha256"
-sha.write_text(f"{hashlib.sha256(exe.read_bytes()).hexdigest()}  Lanes.exe\n")
+sys.path.insert(0, str(ROOT))
+import update_signature
+try:
+    digest = update_signature.verify_artifact(version, exe)
+except (OSError, ValueError) as exc:
+    sys.exit(f"Update signature check failed. Nothing was released. {exc}")
+sha.write_text(f"{digest}  Lanes.exe\n")
 notes = sys.argv[1] if len(sys.argv) > 1 else f"Lanes {version}"
 import shutil
 setup=exe.with_name(f"Lanes-Setup-{version}.exe")
 shutil.copyfile(exe,setup)
-subprocess.run(["gh", "release", "create", f"v{version}", str(exe), str(sha), str(setup), "--repo", "shihaanhussain/lanes",
+subprocess.run(["gh", "release", "create", f"v{version}", str(exe), str(sha), str(exe) + ".sig", str(setup), "--repo", "shihaanhussain/lanes",
                 "--title", f"Lanes {version}", "--notes", notes], check=True)
 print("released", version)

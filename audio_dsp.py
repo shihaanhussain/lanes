@@ -169,9 +169,10 @@ def apply_playback_dsp(gains, mix="stereo", spatial="off"):
         if not cfg_dir or not (cfg_dir / "config.txt").is_file():
             raise ValueError("Equalizer APO config folder not found.")
         out = cfg_dir / "Lanes-playback.txt"
-        _atomic_write(out, text)
+        import mode_eq
+        override = mode_eq.save_default(gains, mix, spatial)
         store.put("dsp_spatial", spatial)
-        return dict(path=str(out), spatial=spatial, mix=mix, bytes=len(text))
+        return dict(path=str(out), spatial=spatial, mix=mix, bytes=len(text), override=override)
 
 
 def build_capture_dsp(mode="off", preamp_db=0):

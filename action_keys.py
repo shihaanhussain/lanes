@@ -141,7 +141,7 @@ def execute(slot,api,show):
         elif step in ("quick","show"):
             show()
             if step=="quick":
-                api._window.evaluate_js("window.openQuick()")
+                api._page.send("window.openQuick()")
         else:
             player=api.playback()
             if not player.get("available"):

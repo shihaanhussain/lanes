@@ -12,6 +12,22 @@ const HIST = { cpu: [], gpu: [], ram: [], fps: [] }, HMAX = 60;
 // ---------- small UI helpers ----------
 // Only the latest read can paint or schedule a follow-up. Resume unfinished work on return.
 const pagePolls = new Set();
+const userDrafts = new Set();
+let busyActions = 0;
+document.addEventListener("input", e => {
+  const el = e.target;
+  if (!e.isTrusted || !el.matches('textarea,input:not([type]),input:is([type=text],[type=url],[type=search],[type=number],[type=email],[type=password]),[contenteditable]')) return;
+  userDrafts.add(el);
+}, true);
+window.lanesCanRest = () => {
+  for (const el of userDrafts) {
+    if (el.isConnected && (el.value ?? el.textContent)) return false;
+    userDrafts.delete(el);
+  }
+  if (busyActions || document.querySelector("dialog[open],.modal-bg,[aria-modal=true]:not([hidden])")) return false;
+  const pending = window.pywebview?._returnValuesCallbacks;
+  return !!api && !!pending && !Object.values(pending).some(group => Object.keys(group).length);
+};
 function pagePoll(view, delay, read, paint, retry = false) {
   let timer, revision = 0, pending = false;
   const active = () => tab === view && !document.hidden;
@@ -137,7 +153,9 @@ const busy = async (btn, work) => {
   if (btn.disabled) return;
   const focused = document.activeElement === btn;
   btn.disabled = true;
+  busyActions++;
   try { return await work(); } finally {
+    busyActions--;
     btn.disabled = false;
     if (focused && document.activeElement === document.body) btn.focus({ preventScroll: true });
   }
@@ -148,7 +166,8 @@ const push = (k, v) => { HIST[k].push(v ?? 0); if (HIST[k].length > HMAX) HIST[k
 
 // ---------- render ----------
 function renderHeader() {
-  $("#header-version").textContent=S.version?"v"+S.version:"";
+  const version = S.version ? "v"+S.version : "";
+  if ($("#header-version").textContent !== version) $("#header-version").textContent = version;
   const p = $("#pill"), txt = { on: "On now", waiting: "Waiting for a game", stopped: "Lanes is stopped", off: S.running ? "Lanes is running" : "Lanes is stopped" }[S.status] + (S.running && S.heat?.gpu_hot ? " · graphics card is hot" : "");
   p.className = "pill " + (S.status === "on" ? "accent" : S.running ? "on" : "");
   setVal($("#engine-status"), esc(txt));
@@ -284,6 +303,14 @@ function renderJobs() {
   $("#jobs").hidden = !S.jobs.length;
 }
 
+async function loadBackupStatus() {
+  const rev = loadBackupStatus.rev = (loadBackupStatus.rev || 0) + 1;
+  const info = await call("backup_status");
+  if (!info || rev !== loadBackupStatus.rev) return;
+  $("#bk-limit").value = String(info.limit);
+  $("#bk-limit").disabled = $("#bk-apply").disabled = false;
+  $("#bk-status").textContent = info.count + " sessions saved · " + info.backups + " automatic backups. Restoring a backup resets the limit to Keep all.";
+}
 function renderSettings() {
   $("#s-boot").checked = S.boot;
   $("#s-focus").checked = S.focus;
@@ -315,7 +342,9 @@ async function tick() {
   tick.failed = false;
   S = state;
   if (document.hidden) return;
-  tick.t = setTimeout(tick, 1000);
+  // Idle Home has no live session clock or queue to follow.
+  const idleHome = tab === "overview" && S.status !== "on" && !S.jobs?.length && !S.update_msg;
+  tick.t = setTimeout(tick, idleHome ? 2000 : 1000);
   if (!tick.shiftSaid && S.shift_keys?.length) {
     tick.shiftSaid=true;
     for (const cell of $$("#shortcut-keys td:first-child")) {
@@ -332,7 +361,10 @@ async function tick() {
       "Modes still switch from the window and the tray."].filter(Boolean).join(" "), 9000);
   }
   if (NOW && !renderNow.ready) { renderNow.ready = true; renderNow(); }
-  renderHeader(); renderKpis(); Dashboard.chart(); renderVram(); renderTiles(); renderOptimized(); renderJobs(); renderSettings();
+  renderHeader(); renderKpis(); Dashboard.chart(); renderVram();
+  if (tab === "modes" || !tick.ready) { renderTiles(); renderOptimized(); renderJobs(); }
+  if (tab === "settings" || !tick.ready) renderSettings();
+  tick.ready = true;
   if (tab === "focus") renderPomo();
 
 }
@@ -3067,6 +3099,8 @@ function showTab(v) {
   $$(".view:not(.on) dialog[open]").forEach(d => d.close());  // a page that is left must not keep the window blocked
   pagePolls.forEach(update => { if (update.view !== v) update(); });
   if (v !== "memory") closeHogs?.();
+  if (S && v === "modes") { renderTiles(); renderOptimized(); renderJobs(); }
+  if (S && v === "settings") renderSettings();
   window.shellTab?.(v);
   if (v === "mouse") {
     loadMouse(); loadDpi();
@@ -3075,7 +3109,7 @@ function showTab(v) {
   }
   if (v === "vibrance") loadVib();
   if (v === "smooth") { loadSmooth(); loadHistory(); }
-  if (v === "settings") { loadCli(); loadBrowser(); loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver(); }
+  if (v === "settings") { loadBackupStatus(); loadCli(); loadBrowser(); loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver(); }
   if (v === "focus") renderPomo();
   if (v === "clean" && !CL.scan) loadClean();
   if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); loadBattery(); loadJunk(); }
@@ -4004,9 +4038,17 @@ wirePC();
   });
   $("#dr-check").onclick = e => busy(e.currentTarget, () => loadDriver(true));
   $("#bk-out").onclick = e => busy(e.currentTarget, async () => { const r = await call("backup_export"); if (r) toast(r, 5000); });
+  $("#bk-folder").onclick = e => busy(e.currentTarget, () => call("open_backups"));
+  $("#bk-apply").onclick = e => busy(e.currentTarget, async () => {
+    const n = Number($("#bk-limit").value);
+    if (n && !await modal({ title: "Keep the last " + n + " sessions?", danger: true,
+        body: "Lanes will back up your history before removing any older sessions now. Future sessions will replace the oldest entries automatically.", ok: "Apply limit" })) return;
+    await call("history_limit", n);
+    await loadBackupStatus();
+  });
   $("#bk-in").onclick = e => busy(e.currentTarget, async () => {
     if (!await modal({ title: "Restore a backup?", danger: true, body: "Your current modes, mouse curves, vibrance, settings and history are replaced by the backup's.", ok: "Choose file…" })) return;
-    const r = await call("backup_import"); if (r) toast(r, 5000);
+    const r = await call("backup_import"); if (r) { toast(r, 5000); await loadBackupStatus(); }
   });
   // settings
   for (const name of ["boot", "focus"]) {

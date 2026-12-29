@@ -61,7 +61,7 @@ async function launch() {
     {windowsHide:true,stdio:"ignore"});
   let target;
   const portFile = join(profile,"DevToolsActivePort");
-  for (let t = 0; t < 150 && !target && edge.exitCode === null; ++t) {
+  for (let t = 0; t < 150 && !target; ++t) {
     await wait(100);
     if (!existsSync(portFile)) continue;
     const port = Number(readFileSync(portFile,"utf8").split("\n")[0]);
@@ -516,7 +516,30 @@ async function sweep(v,sec,root,keyboard,count,setup="") {
   }
   await dismiss();
 }
+async function roadTest(){
+  await js("document.hasFocus=()=>true; Look.L.move=true; Look.L.mood='Road lights'; shellTab('overview'); window.framesSeen=0; const paintRoad=Home.paint; Home.paint=dt=>{if(dt>0)framesSeen++;paintRoad(dt)}; Look.arrive()");
+  await wait(1200);
+  await check("Road lights did not move at first","framesSeen>0");
+  await wait(9600);
+  const atRest=await js("framesSeen");
+  await wait(1250);
+  await check("Home kept animating beyond ten seconds","framesSeen==="+atRest);
+  await js("shellTab('settings');shellTab('overview')");
+  await wait(700);
+  await check("Road lights did not restart","framesSeen>"+atRest);
+  await js("pywebview._returnValuesCallbacks={}; window.draft=document.createElement('textarea');document.body.append(draft);draft.value='generated';draft.focus()");
+  await check("Generated text kept Home awake","lanesCanRest()");
+  await send("Input.insertText",{text:"user draft"});
+  await check("Typed draft could be discarded","!lanesCanRest()");
+  await js("draft.remove();pywebview._returnValuesCallbacks.save={id:()=>{}}");
+  await check("Pending callback could be discarded","!lanesCanRest()");
+  await js("pywebview._returnValuesCallbacks={};window.ask=document.createElement('dialog');document.body.append(ask);ask.showModal()");
+  await check("Question could be discarded","!lanesCanRest()");
+  await js("ask.close();ask.remove()");
+  await check("Idle page never released","lanesCanRest()");
+}
 async function run(){
+  if (process.argv.includes("--road")) return roadTest();
   await pagesOf169(); await regression();
   if (process.argv.includes("--quick")) return;
   await endurance();

@@ -1,12 +1,13 @@
 """Auto-update from GitHub releases (github.com/shihaanhussain/lanes).
 
 check() asks GitHub for the latest release; if it is newer, download() fetches Lanes.exe and checks it against the
-release's Lanes.exe.sha256; install() waits for this Lanes to quit, swaps the exe and starts the new one.
+release checksum and a detached signature; install() waits for this Lanes to quit, swaps the exe and starts the new one.
 Lanes never updates on its own mid-game: the user presses Update, and Lanes quits cleanly first (everything a mode
 changed is put back before the swap).
 """
 import hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request, zipfile
 from pathlib import Path
+import update_signature
 
 REPO = "shihaanhussain/lanes"
 # Tests point Lanes at a stand-in server by setting both variables; one alone is ignored.
@@ -117,6 +118,19 @@ def check(current, force=False):
     return rel if rel and ver(rel["version"]) > ver(current) else None
 
 
+def _authenticate(rel, length, digest):
+    data = update_signature.message(rel["version"], rel["url"].rsplit("/", 1)[1], length, digest)
+    if not update_signature.PUBLIC_MODULUS:
+        raise ValueError("This development build has no update verification key. No update was installed.")
+    req = urllib.request.Request(rel["url"] + ".sig", headers={"User-Agent": "Lanes-updater"})
+    try:
+        with _open(req, 15) as response:
+            signature = response.read(385)
+    except OSError as exc:
+        raise ValueError("Could not get the Lanes update signature. No update was installed.") from exc
+    update_signature.verify(data, signature)
+
+
 def download(rel, dest, progress=None):
     """Download the new exe to dest and verify size and SHA-256. Returns dest; raises ValueError if it doesn't match."""
     if not _valid(rel):
@@ -135,6 +149,7 @@ def download(rel, dest, progress=None):
                     progress(got / rel["size"])
         if h.hexdigest() != want or (rel.get("size") and got != rel["size"]):
             raise ValueError("download didn't match its checksum; nothing was changed")
+        _authenticate(rel, got, want)
         os.replace(tmp, dest)
         _verified[Path(dest).resolve()] = want
     finally:
