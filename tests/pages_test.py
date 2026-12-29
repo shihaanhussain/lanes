@@ -20,6 +20,12 @@ def check(name, ok, info=""):
 
 
 store = WORK / "store"
+check("new install starts with sidebar", not pagecache.classic_home(store))
+check("existing user without marker", pagecache.classic_home(store, True))
+pagecache.fresh(store, "1.72.1")
+check("legacy user keeps classic Home", pagecache.classic_home(store))
+pagecache.fresh(store, "1.76.0")
+check("new workspace stays on restart", not pagecache.classic_home(store, True))
 old = store / "EBWebView" / "Default"
 for d in ("Cache/Cache_Data", "Code Cache/js", "Local Storage"):
     (old / d).mkdir(parents=True)

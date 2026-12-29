@@ -7,6 +7,16 @@ import shutil
 from pathlib import Path
 
 
+def classic_home(storage, known_user=False):
+    """Read the previous version before fresh() writes this build's marker."""
+    folder = Path(storage)
+    try:
+        major, minor, *_ = (folder / "lanes-pages.txt").read_text(encoding="utf-8").strip().split(".")
+        return (int(major), int(minor)) < (1, 75)
+    except (OSError, ValueError):
+        return folder.is_dir() or bool(known_user)
+
+
 def fresh(storage, version):
     """Call before the window starts. storage: the window's data folder; its saved theme and settings stay."""
     import webview.http as web

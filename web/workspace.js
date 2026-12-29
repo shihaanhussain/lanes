@@ -132,6 +132,7 @@ window.Workspace = (() => {
     paint();
   }
   function paint(dt=0){
+    if(frame.classList.contains("classic-home"))return;
     const alt=$("#h-alt");
     if(!alt.firstChild)return;
     let art=$(".ws-road",alt);
@@ -200,7 +201,7 @@ window.Workspace = (() => {
     ctx.beginPath();ctx.arc(990,y,5,0,Math.PI*2);ctx.fill();
   }
   function readings(){
-    if(document.hidden||tab!=="overview"||!S?.kpi||!frame.matches(".row:not(.look-on)"))return;
+    if(document.hidden||tab!=="overview"||!S?.kpi||!frame.matches(".row:not(.look-on):not(.classic-home)"))return;
     say($("#ws-engine"),$("#engine-status").textContent);
     const battery=NOW?.battery;
     say($("#ws-power"),battery&&Look.L.top?`${battery.pct}% · ${battery.plugged?"Plugged in":"On battery"}`:"");
@@ -217,11 +218,32 @@ window.Workspace = (() => {
     memoryRows();
   }
   function place(){
-    const target=frame.matches(".row:not(.look-on)")?$("#ws-links"):$(".head-r");
+    const target=frame.matches(".row:not(.look-on):not(.classic-home)")?$("#ws-links"):$(".head-r");
     if($("#top-r").parentNode!==target)target.prepend($("#top-r"));
   }
+  const classic=$("#classic-home"), classicKey="lanes-ui-classic-home";
+  let started=false, savedClassic, legacyLook;
+  function start(prior){
+    if(started)return;
+    started=true;
+    // Migrate once. An automatic choice must never re-enable a hidden dock.
+    const upgrade=initial===null && (prior ?? legacyLook);
+    classic.checked=savedClassic==="1" || (savedClassic===null && !!upgrade);
+    frame.classList.toggle("classic-home",classic.checked);
+    if(upgrade)apply("dock");
+    try{
+      if(initial===null)localStorage.setItem(key,frame.dataset.workspace);
+      if(savedClassic===null)localStorage.setItem(classicKey,classic.checked?"1":"0");
+    }catch{}
+  }
+  classic.onchange=()=>{
+    frame.classList.toggle("classic-home",classic.checked);
+    try{localStorage.setItem(classicKey,classic.checked?"1":"0");}catch{toast("This choice will last until Lanes closes.");}
+    Home.layout();
+    Look.restartRoad();
+  };
   let initial;
-  try{initial=localStorage.getItem(key);}catch{}
+  try{initial=localStorage.getItem(key);savedClassic=localStorage.getItem(classicKey);legacyLook=localStorage.getItem("lanes-ui-look")!==null;}catch{}
   apply(initial);
   place();
   mark("Home");
@@ -229,5 +251,5 @@ window.Workspace = (() => {
     const current=S.modes.find(m=>m.name===Home.current);
     if(current)mode(current,S.modes);
   }
-  return {launcher,mark,readings,mode,panel,paint,place};
+  return {start,launcher,mark,readings,mode,panel,paint,place};
 })();

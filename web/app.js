@@ -362,6 +362,7 @@ async function tick() {
       "Modes still switch from the window and the tray."].filter(Boolean).join(" "), 9000);
   }
   if (NOW && !renderNow.ready) { renderNow.ready = true; renderNow(); }
+  window.Workspace?.start(S.prior_home);
   renderHeader(); renderKpis(); window.Workspace?.readings(); Dashboard.chart(); renderVram();
   if (tab === "modes" || !tick.ready) { renderTiles(); renderOptimized(); renderJobs(); }
   if (tab === "settings" || !tick.ready) renderSettings();

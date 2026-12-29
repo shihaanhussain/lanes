@@ -60,6 +60,15 @@ p, w = page(); p.hide(); w.said["keep"] = True; p.tick(p.since + 4); p.tick(p.si
 p, w = page(busy=lambda: True); p.hide(); p.tick(p.since + 4); p.tick(p.since + 9999); check("a recording or transfer keeps the page", p.phase == "asleep")
 p, w = page(broken=("_visible", "_sleep", "_wake")); p.hide(); p.tick(p.since + 4); p.show(); p.hide(); p.tick(p.since + 4)
 check("without the handle Lanes works as before, and says so once each", p.phase == "hidden" and w.did.count("log") == 3 and "show" in w.did, w.did)
+broken = {"_sleep"}
+p, w = page(broken=broken); p.hide(); t = p.since
+p.tick(t + 4)
+check("failed sleep stays hidden", p.phase == "hidden")
+broken.clear(); p.tick(t + 9)
+check("transient sleep failure retries without reopening", p.phase == "asleep" and w.did.count("log") == 1, w.did)
+p, w = page(broken=("_sleep",)); p.hide(); t = p.since
+p.tick(t + 4); p.tick(t + 9); p.tick(t + 601)
+check("repeated failures log once and still allow release", p.phase == "closed" and w.did.count("log") == 1, w.did)
 p, w = page(); p.hide(); slow = w.evaluate_js
 def late(js): p.show(); return slow(js)
 w.evaluate_js = late; p.tick(p.since + 4); check("shown while it was asking: it stays shown", p.phase == "shown" and "_sleep" not in w.did, w.did)

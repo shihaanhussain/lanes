@@ -130,7 +130,7 @@ function setup(instrument,examiner) {
   Object.defineProperty(navigator,"clipboard",{value:{writeText:async()=>{},readText:async()=>""}});
   window.open=()=>null;
   const w = window.walk = {calls:[], faults:{}, missing:new Set(), bugs:new Set()};
-  const state = {version:"demo", running:true, status:"off", armed:null, kpi:{cpu:5,ram:34,ram_free:8,ram_total:12}, jobs:[],
+  const state = {prior_home:sessionStorage.getItem("upgrade")==="1",version:"demo", running:true, status:"off", armed:null, kpi:{cpu:5,ram:34,ram_free:8,ram_total:12}, jobs:[],
     modes:["Gaming","Work","Quiet"].map(name=>({name,icon:"gamepad",desc:name,auto:false})),
     optimized:{rows:[]}, pomo:{week:[]}, boot:false, focus:false};
   const fixtures = w.data = {
@@ -576,6 +576,13 @@ async function vpnTest(){
   await js('$("#vpn-current [data-do=connect]").click();$("#q-confirm").close("cancel")');
   await wait(100);
   await check("Cancel dialed VPN",'!walk.calls.includes("vpn_action")');
+  await js('Object.assign(walk.data.vpn_snapshot.profiles[0],{connected:true,status:"connected"});$("#vpn-panel [data-do=refresh]").click()')
+  await wait(100);
+  await js('$("#vpn-current [data-do=retry]").click()');
+  await check("Reconnect omits normal routing warning",'$("#q-confirm").innerText.includes("traffic may use your normal internet connection")');
+  await js('$("#q-confirm").close("cancel")');
+  await wait(100);
+  await check("Cancel enabled retries",'!walk.calls.includes("vpn_action")');
   await js('$("#vpn-panel").close();$("#quick").close()');
 }
 
@@ -619,7 +626,24 @@ async function workspaceTest(){
       await sweep("overview","",root,width===960,1,`document.querySelector("[data-workspace-choice=${layout}]").click()`);
     }
   }
-  await js('localStorage.removeItem("lanes-ui-look");localStorage.removeItem("lanes-ui-workspace")');
+  const reset='localStorage.removeItem("lanes-ui-look");localStorage.removeItem("lanes-ui-workspace");localStorage.removeItem("lanes-ui-classic-home")';
+  await js(reset+';sessionStorage.setItem("upgrade","1")');
+  await visit("index.html");
+  await size(960,"dark");
+  await check("Legacy Home or dock lost",'frame.dataset.workspace==="dock" && frame.classList.contains("classic-home") && !$("#ws-stats").offsetWidth && $("#h-alt .li").offsetWidth && $("#dock").offsetWidth');
+  await check("Default dock truncated or reordered",'pins().join(",")==="Files,Apps,Convert,Downloads,Torrents,Phone,AI,Proxies,Search,Screenshots,Internet speed,Disk space"');
+  await js(reset+';localStorage.setItem("lanes-ui-look",JSON.stringify({pins:["AI","Files"],dock:false}))');
+  await visit("index.html");
+  await check("Hidden dock or pins reset",'!Look.L.dock && !$("#dock").offsetWidth && pins().join(",")==="AI,Files"');
+  await js('$("#classic-home").click();$("[data-workspace-choice=compact]").click()');
+  await visit("index.html");
+  await check("Explicit choices lost",'!frame.classList.contains("classic-home") && frame.dataset.workspace==="compact"');
+  await js(reset+';sessionStorage.removeItem("upgrade")');
+  await visit("index.html");
+  await js('sessionStorage.setItem("upgrade","1")');
+  await visit("index.html");
+  await check("New user changed on second launch",'frame.dataset.workspace==="sidebar" && !frame.classList.contains("classic-home")');
+  await js(reset+';sessionStorage.removeItem("upgrade")');
   await visit("index.html");
 }
 

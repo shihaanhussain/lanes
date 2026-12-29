@@ -1227,40 +1227,40 @@ main > header { flex: none; min-height: 68px; height: auto; padding: 0 28px; dis
 [data-workspace] #sheet { border-radius:16px; }
 [data-workspace] #h .row-tile { border-radius:13px; }
 #ws-links,#ws-stats { display:none; }
-.app.row:not(.look-on) #v-overview.on { overflow:auto; scrollbar-width:thin; }
-.app.row:not(.look-on) #h { position:relative; inset:auto; transform:none!important; width:min(100%,1360px)!important; height:auto!important; padding:18px 28px 26px; margin:auto; display:grid; grid-template-columns:minmax(0,1.13fr) minmax(340px,1fr); gap:16px; font-size:14px; }
-.app.row:not(.look-on) #h-alt { position:relative; inset:auto; height:auto; min-width:0; isolation:isolate; overflow:hidden; background:var(--tl); border:1px solid var(--line); border-radius:14px; padding:20px; }
-.app.row:not(.look-on) #h .tx2 h2 { font:600 34px/1.2 var(--display); letter-spacing:-.9px; overflow-wrap:anywhere; }
-.app.row:not(.look-on) .tx2 p { margin:7px 0 16px; font-size:14px; }
-.app.row:not(.look-on) #h .tx2 :is(.go,.more) { min-height:38px; height:auto; border-radius:8px; padding:9px 14px; font-size:14px; }
-.app.row:not(.look-on) #h-alt .li { position:relative; inset:auto; gap:8px; padding:10px 3px 6px; margin-top:12px; scrollbar-width:thin; }
-.app.row:not(.look-on) #h .row-tile { height:58px; flex:1 0 106px; gap:3px; border-radius:8px; background:var(--soft); font-size:13px; }
-.app.row:not(.look-on) #h .row-tile .i { width:19px; height:19px; }
-.app.row:not(.look-on) #h .row-tile.s { transform:none; box-shadow:0 0 0 1.5px var(--accent); }
-.app.row:not(.look-on) #h .row-tile.o { background:var(--fill); color:white; }
-.app.row:not(.look-on):not(.no-ctl) #h-ctl { position:static; display:grid; min-width:0; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:14px; background:var(--tl); border-radius:14px; border:1px solid var(--line); }
-.app.row:not(.look-on) #h-ctl>* { height:auto; min-width:0; padding:8px; border-radius:8px; gap:8px; justify-content:center; background:none; box-shadow:none; }
-.app.row:not(.look-on) #h-ctl>button { flex-direction:row; justify-content:flex-start; align-items:center; }
-.app.row:not(.look-on) #h-ctl>button:hover { background:var(--soft); }
-.app.row:not(.look-on) #h-ctl>button .i { width:19px; height:19px; flex:none; }
-.app.row:not(.look-on) #h-ctl :is(small,b) { font-size:13px; white-space:normal; overflow-wrap:anywhere; }
-.app.row:not(.look-on) #h-ctl .hs { grid-column:auto; }
-.app.row:not(.look-on) #h-ctl .hs input { height:16px; }
-.app.row:not(.look-on) #h-ctl .hs input::-webkit-slider-runnable-track { height:16px; }
-.app.row:not(.look-on) #h-ctl .hs input::-webkit-slider-thumb { height:16px; width:16px; }
-.app.row:not(.look-on).no-ctl #h-alt { grid-column:1/-1; }
-.app.row:not(.look-on):not(.no-read) #ws-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-column:1/-1; gap:16px; }
+.app.row:where(:not(.classic-home)):not(.look-on) #v-overview.on { overflow:auto; scrollbar-width:thin; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h { position:relative; inset:auto; transform:none!important; width:min(100%,1360px)!important; height:auto!important; padding:18px 28px 26px; margin:auto; display:grid; grid-template-columns:minmax(0,1.13fr) minmax(340px,1fr); gap:16px; font-size:14px; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-alt { position:relative; inset:auto; height:auto; min-width:0; isolation:isolate; overflow:hidden; background:var(--tl); border:1px solid var(--line); border-radius:14px; padding:20px; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h .tx2 h2 { font:600 34px/1.2 var(--display); letter-spacing:-.9px; overflow-wrap:anywhere; }
+.app.row:where(:not(.classic-home)):not(.look-on) .tx2 p { margin:7px 0 16px; font-size:14px; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h .tx2 :is(.go,.more) { min-height:38px; height:auto; border-radius:8px; padding:9px 14px; font-size:14px; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-alt .li { position:relative; inset:auto; gap:8px; padding:10px 3px 6px; margin-top:12px; scrollbar-width:thin; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h .row-tile { height:58px; flex:1 0 106px; gap:3px; border-radius:8px; background:var(--soft); font-size:13px; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h .row-tile .i { width:19px; height:19px; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h .row-tile.s { transform:none; box-shadow:0 0 0 1.5px var(--accent); }
+.app.row:where(:not(.classic-home)):not(.look-on) #h .row-tile.o { background:var(--fill); color:white; }
+.app.row:where(:not(.classic-home)):not(.look-on):not(.no-ctl) #h-ctl { position:static; display:grid; min-width:0; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:14px; background:var(--tl); border-radius:14px; border:1px solid var(--line); }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-ctl>* { height:auto; min-width:0; padding:8px; border-radius:8px; gap:8px; justify-content:center; background:none; box-shadow:none; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-ctl>button { flex-direction:row; justify-content:flex-start; align-items:center; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-ctl>button:hover { background:var(--soft); }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-ctl>button .i { width:19px; height:19px; flex:none; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-ctl :is(small,b) { font-size:13px; white-space:normal; overflow-wrap:anywhere; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-ctl .hs { grid-column:auto; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-ctl .hs input { height:16px; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-ctl .hs input::-webkit-slider-runnable-track { height:16px; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-ctl .hs input::-webkit-slider-thumb { height:16px; width:16px; }
+.app.row:where(:not(.classic-home)):not(.look-on).no-ctl #h-alt { grid-column:1/-1; }
+.app.row:where(:not(.classic-home)):not(.look-on):not(.no-read) #ws-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-column:1/-1; gap:16px; }
 #ws-stats>div { display:grid; gap:5px; min-width:0; padding:16px 18px; border-radius:14px; border:1px solid var(--line); background:var(--tl); }
 #ws-stats span { display:flex; align-items:center; gap:8px; font-weight:600; }
 #ws-stats b { font:600 27px/1.3 var(--display); letter-spacing:-.6px; }
 #ws-stats canvas { width:100%; height:34px; color:var(--accent); }
 #ws-stats [data-reading=gpu] canvas { color:#c77a29; }
 #ws-stats [data-reading=ram] canvas { color:var(--up); }
-.app.row:not(.look-on) #ws-links { grid-column:1/-1; display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.app.row:where(:not(.classic-home)):not(.look-on) #ws-links { grid-column:1/-1; display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 #ws-links [data-ws] { width:auto; background:var(--tl); border:1px solid var(--line); }
-.app.row:not(.look-on) #v-overview>#h-note { position:static; }
-.app.row:not(.look-on)[data-workspace=compact] #h { gap:12px; grid-template-columns:minmax(0,1fr) minmax(350px,.86fr); padding-top:6px; }
-.app.row:not(.look-on)[data-workspace=compact]:not(.no-read) #ws-stats { grid-row:2; gap:10px; }
+.app.row:where(:not(.classic-home)):not(.look-on) #v-overview>#h-note { position:static; }
+.app.row:where(:not(.classic-home)):not(.look-on)[data-workspace=compact] #h { gap:12px; grid-template-columns:minmax(0,1fr) minmax(350px,.86fr); padding-top:6px; }
+.app.row:where(:not(.classic-home)):not(.look-on)[data-workspace=compact]:not(.no-read) #ws-stats { grid-row:2; gap:10px; }
 [data-workspace=compact] #ws-stats>div { display:flex; align-items:center; gap:12px; padding:12px; border-radius:9px; }
 [data-workspace=compact] #ws-stats b { font-size:20px; }
 [data-workspace=compact] #ws-stats canvas { flex:1; min-width:0; }
@@ -1274,21 +1274,21 @@ main > header { flex: none; min-height: 68px; height: auto; padding: 0 28px; dis
  #workspace-nav details { display:block; border-top:1px solid var(--line); margin-top:6px; padding-top:6px; }
 }
 @media(max-width:875px){
- .app.row:not(.look-on) #h,.app.row:not(.look-on)[data-workspace=compact] #h { grid-template-columns:minmax(0,1fr); padding-inline:16px; }
+ .app.row:where(:not(.classic-home)):not(.look-on) #h,.app.row:where(:not(.classic-home)):not(.look-on)[data-workspace=compact] #h { grid-template-columns:minmax(0,1fr); padding-inline:16px; }
  [data-workspace=compact] #workspace-nav { padding-inline:6px; }
  [data-workspace=compact] #workspace-nav [data-ws] { padding-inline:7px; }
 }
 #ws-title,#ws-vpn { display:none; }
-.app.row:not(.look-on) #ws-title { display:flex; grid-column:1/-1; gap:10px; align-items:center; justify-content:space-between; }
+.app.row:where(:not(.classic-home)):not(.look-on) #ws-title { display:flex; grid-column:1/-1; gap:10px; align-items:center; justify-content:space-between; }
 #ws-title h1 { font:600 25px/1.3 var(--display); letter-spacing:-.7px; }
-.app.row:not(.look-on) #h-ctl #ws-vpn { display:flex; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-ctl #ws-vpn { display:flex; }
 .app:not(.row) #h-ctl #ws-vpn,.app.look-on #h-ctl #ws-vpn { display:none; }
 #ws-stats h2 { grid-column:1/-1; margin:2px 0 -5px; font:600 17px/1.3 var(--display); letter-spacing:-.3px; }
-.app.row[data-view=overview] .kpi:not(#k-fps) { display:none; }
-.app.row[data-view=overview] .kpis:not(:has(#k-fps .val:not(.off))) { display:none; }
+.app.row:where(:not(.classic-home))[data-view=overview] .kpi:not(#k-fps) { display:none; }
+.app.row:where(:not(.classic-home))[data-view=overview] .kpis:not(:has(#k-fps .val:not(.off))) { display:none; }
 #workspace-nav [data-ws]:focus-visible,#workspace-choices button:focus-visible,#ws-links button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.app.row:not(.look-on) #h-ctl.one .hs:not([hidden]) { grid-column:1/-1; }
-.app.row:not(.look-on) #h-ctl .hs[hidden] { display:none; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-ctl.one .hs:not([hidden]) { grid-column:1/-1; }
+.app.row:where(:not(.classic-home)):not(.look-on) #h-ctl .hs[hidden] { display:none; }
 [data-workspace=compact] #ws-title h1 { font-size:21px; }
 [data-workspace=compact] #ws-stats h2 { margin:0; font-size:15px; }
 [data-workspace=dock] #dock { padding-block:8px; }

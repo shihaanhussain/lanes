@@ -126,7 +126,9 @@ class TrayPage:
             if self.stopped or (self.phase, self.since) != (phase, since):
                 return
             away = (time.monotonic() if now is None else now) - since
-            step = next_step(phase, away, waiting, keep or busy, "sleep" not in self._told,
+            # Retry failed suspends until the page can safely be released.
+            can_sleep = away < self.seconds or keep or busy
+            step = next_step(phase, away, waiting, keep or busy, can_sleep,
                              self.delay, self.seconds)
             if step == "sleep" and self._try("sleep", self._sleep):
                 self.phase, self.keep = "asleep", keep

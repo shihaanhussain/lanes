@@ -182,7 +182,7 @@ const Home = (() => {
   let speed = .35, glow = 0;
   function paint(dt) {
     const wide = !app.classList.contains("names") && app.classList.contains("row"), t = wide ? alt : $(".ht.c", stage), cv = wide ? $("#h-road") : t && $("canvas", t);
-    if (wide && !app.classList.contains("look-on") && window.Workspace) return Workspace.paint(dt);
+    if (wide && !app.classList.contains("look-on") && !app.classList.contains("classic-home") && window.Workspace) return Workspace.paint(dt);
     if (wide && cv) cv.style.width = 2 * half + "px";
     const W = cv?.offsetWidth, H = cv?.offsetHeight;
     if (!W) return;

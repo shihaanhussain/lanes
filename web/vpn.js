@@ -140,7 +140,7 @@
         return refresh();
       }
       if(cmd==="stop"||p){
-        const warning=cmd==="retry"?"Retries up to three times per drop, six per session. Turn this off before disconnecting outside Lanes.":cmd==="disconnect"?"Traffic may return to your regular internet connection.": "Windows will use this profile for network traffic. Only connect to a server you trust.";
+        const warning=cmd==="retry"?"While the VPN is down, traffic may use your normal internet connection. Retries up to three times per drop, six per session. Turn this off before disconnecting outside Lanes.":cmd==="disconnect"?"Traffic may return to your regular internet connection.": "Windows will use this profile for network traffic. Only connect to a server you trust.";
         if(cmd!=="stop"&&!await ask((cmd==="retry"?"Retry automatically for ":cmd==="connect"?"Connect to ":"Disconnect from ")+p.name+"?",warning,"Continue"))return;
         let result;
         try{result=await bridge.vpn_action(id,cmd);}finally{await refresh();}

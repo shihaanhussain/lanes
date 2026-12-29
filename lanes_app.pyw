@@ -523,6 +523,7 @@ class Api(controls.Controls):
         jobs += [{"id": j["id"], "kind": j["kind"], "cmd": " ".join(j["cmd"]), "heavy": j["heavy"], "running": False,
                   "ram": "—", "state": ("Waiting · "+str(j["video_gb"])+" GB VRAM minimum"+(" · "+j["adapter"] if j.get("adapter") else "") if j.get("video_gb") else "Waiting")} for j in queued]
         return {
+            "prior_home": getattr(self, "_prior_home", False),
             "version": VERSION, "running": on, "armed": armed, "live": live,
             "since": (st.get("session") or {}).get("start") if live else None,
             "status": "on" if live else "waiting" if armed and on else "stopped" if armed else "off",
@@ -3092,6 +3093,7 @@ def main():
         msgbox("Lanes shows its window with Microsoft's WebView2 Runtime, and this PC doesn't seem to have it.\n\n"
                "It is free from Microsoft: search for \"WebView2 Runtime\" and install the Evergreen version, "
                "then open Lanes again.\n\nLanes will try to open anyway; the window may stay blank.")
+    API._prior_home = pagecache.classic_home(lanes.HOME / "webview", store.get("guide_done"))
     w = webview.create_window("Lanes", str(WEB / "index.html"), js_api=API, width=1120, height=_fit_height(900),
                               min_size=(940, 600), background_color="#0e1015" if dark else "#f3f4f8",
                               hidden="--min" in sys.argv)

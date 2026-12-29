@@ -50,7 +50,9 @@ const TOOLS = [
   ]]
 ];
 // The dock runs from edge to edge: as many of these as the window has room for, the everyday ones first.
-const DOCK = ["Modes","Toolbox","Downloads","This PC","Settings"];
+const DOCK = ["Files", "Apps", "Downloads", "Torrents", "Phone", "AI", "Proxies", "Search", "Screenshots", "Convert", "Internet speed", "Disk space", "Memory", "Clean up", "Mouse", "Display", "Look and feel", "Installed apps", "Screen recorder", "Optimizer", "Vibrance", "Temperatures", "Startup apps", "Focus timer", "Smoothness", "This PC", "Modes", "Settings"];
+// Preserve the original dock ordering independently of the All tools groups.
+const dockOrder = ["Files", "Apps", "Convert", "Downloads", "Torrents", "Phone", "AI", "Proxies", "Search", "Screenshots", "Screen recorder", "Internet speed", "Focus timer", "Quick controls", "This PC", "Disk space", "Memory", "Clean up", "Optimizer", "Installed apps", "Temperatures", "Startup apps", "Mouse", "Vibrance", "Display", "Smoothness", "Add a game", "Modes", "Queue", "Look and feel", "Hotkeys", "Settings"];
 const dockMost = () => Math.max(12, Math.floor((innerWidth - 56) / 84) - 2);
 // Optimizer gathers what makes the PC faster, wherever it lives: [name, what for, page, section]
 const OPTIMIZE = [["Performance check", "What holds your frame rate back, and the fix.", "pc", "Performance check"],
@@ -124,7 +126,7 @@ function shellList(v) {  // one row for each section, in the page's order; two p
 // ---------- the dock and All tools ----------
 const frame = $(".app"), dock = $("#dock"), tools = $("#tools"), ALL = TOOLS.flatMap(g => g[1]);
 const order = ALL.map(t => t[0]);
-const dockPicked = () => Array.isArray(Look.L.pins) ? Look.L.pins.filter(n => order.includes(n)) : DOCK.slice();
+const dockPicked = () => Array.isArray(Look.L.pins) ? Look.L.pins.filter(n => order.includes(n)) : DOCK.slice(0, dockMost()).sort((a,b) => dockOrder.indexOf(a) - dockOrder.indexOf(b));
 const pins = () => dockPicked().slice(0, dockMost());
 $("#tools-list").innerHTML = TOOLS.map(([name, list]) => `<div role="group" aria-label="${name}"><h3>${name}</h3>${list.map(t => `<div class="tl"><button data-tool="${esc(t[0])}"${t[0] === "Quick controls" ? ' id="quick-button"' : ""}>${icon(t[1])}${esc(t[0])}</button><button class="pin" data-pin="${esc(t[0])}"></button></div>`).join("")}</div>`).join("");
 function dockDraw() {
