@@ -5,7 +5,7 @@ to the Recycle Bin. Lanes never deletes these for good: what the Recycle Bin can
 
 Always left alone: whole drives, Windows, program folders, installed apps (uninstall those), the profile and its
 standard folders, Lanes itself, links, Riot and other anti-cheat, and the user's keep list."""
-import ctypes, os, time, winreg
+import ctypes, os, stat, threading, time, winreg
 from ctypes import wintypes
 from pathlib import Path
 
@@ -34,6 +34,9 @@ def inside(p, root):
 
 
 # ---------- keep list ----------
+_KEEP_LOCK = threading.Lock()
+
+
 def keep_list():
     return [p for p in (store.get("keep_list") or []) if isinstance(p, str)]
 
@@ -46,15 +49,55 @@ def keep_add(path):
     p = os.path.abspath(raw)
     if len(norm(p)) < 3:
         return "Pick a folder, not a whole drive."
-    have = keep_list()
-    if any(norm(x) == norm(p) for x in have):
-        return "It's already on the list."
-    store.put("keep_list", have + [p])
+    return _keep_add(p)
+
+
+def _keep_add(path, limit=None):
+    with _KEEP_LOCK:
+        have = keep_list()
+        if any(norm(p) == norm(path) for p in have):
+            return "It's already on the list."
+        if limit is not None and len(have) >= limit:
+            return "The keep list is full. Remove an entry first."
+        store.put("keep_list", have + [path])
     return ""
 
 
+def keep_file(path):
+    """Protect a file chosen in the native picker. Check each component before going deeper."""
+    error = "Pick an existing file on a local drive."
+    if not isinstance(path, str) or not 3 < len(path) < 32767:
+        return error
+    drive, tail = os.path.splitdrive(path)
+    if len(drive) != 2 or drive[0] not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" or drive[1] != ":":
+        return error
+    parts = tail[1:].split("\\")
+    if (not tail.startswith("\\") or "/" in tail or ":" in tail or len(parts) > 128
+            or any(part in ("", ".", "..") or os.path.isreserved(part) for part in parts)):
+        return error
+    current = drive + "\\"
+    if ctypes.windll.kernel32.GetDriveTypeW(current) != 3:
+        return error
+    try:
+        for part in parts:
+            current = os.path.join(current, part)
+            info = os.lstat(current)
+            if info.st_file_attributes & REPARSE:
+                return error
+        if not stat.S_ISREG(info.st_mode):
+            return error
+        # Expand Windows short names so a normal cleanup scan sees the same entry.
+        current = os.path.realpath(current, strict=True)
+    except (OSError, ValueError):
+        return error
+    if os.path.splitdrive(current)[0].lower() != drive.lower():
+        return error
+    return _keep_add(current, limit=1000)
+
+
 def keep_remove(path):
-    store.put("keep_list", [x for x in keep_list() if norm(x) != norm(path)])
+    with _KEEP_LOCK:
+        store.put("keep_list", [x for x in keep_list() if norm(x) != norm(path)])
 
 
 def kept(path):

@@ -632,6 +632,47 @@ async function runAll() {
     assert.equal(doc.activeElement.dataset.jn, "C:\\code\\a\\node_modules", "focus must stay on project junk checkbox after toggling");
   });
 
+  await test("F42", "Clean > Add file handles native picker success, cancellation, and refusal", async () => {
+    const doc = new FakeDoc();
+    doc.body.innerHTML = `<div id="pj-body"></div><button id="pj-go"></button><div id="pj-roots"></div><button id="pj-add"></button>
+      <div id="oi-body"></div><button id="oi-go"></button><button id="kl-add"></button><div id="kl-body"></div>`
+      + indexHtml.match(/<button[^>]*id="kl-add-file"[^>]*>[^<]*<\/button>/)[0];
+    const slice = appJs.slice(appJs.indexOf("const $ ="), appJs.indexOf("// ---------- small UI"))
+      + "\nlet busyActions = 0; const pagePoll = () => () => {}; const toast = report; const loadClean = refresh;"
+      + appJs.slice(appJs.indexOf("const call ="), appJs.indexOf("// ---------- sparklines"))
+      + appJs.slice(appJs.indexOf("// ---------- project junk"), appJs.indexOf("// ---------- drive optimize"))
+      + "\nfunction useBridge(value) { api = value; wireJunk(); }";
+    let answer = null, reads = 0, refreshes = 0;
+    const messages = [];
+    const ctx = { document: doc, report: msg => messages.push(msg), refresh: () => refreshes++ };
+    runExpose(slice, ctx, []);
+    const button = doc.getElementById("kl-add-file");
+    assert.equal(button.tagName, "BUTTON");
+    assert.equal(button.textContent, "Add file…");
+    ctx.useBridge({});
+    assert.equal(button.hidden, true);
+    ctx.useBridge({
+      keep_pick_file: async () => answer,
+      keep_list: async () => { reads++; return ["C:\\cache\\keep & save.txt"]; },
+    });
+    assert.equal(button.hidden, false);
+    button.focus();
+    await button.onclick({ currentTarget: button });
+    assert.equal(reads, 0);
+    answer = "It's already on the list.";
+    await button.onclick({ currentTarget: button });
+    assert.equal(messages.at(-1), answer);
+    assert.equal(reads, 0);
+    answer = "";
+    await button.onclick({ currentTarget: button });
+    assert.equal(reads, 1);
+    assert.equal(refreshes, 1);
+    assert.match(doc.getElementById("kl-body").innerHTML, /keep &amp; save\.txt/);
+    assert.match(doc.querySelector("[data-kl-rm]").getAttribute("aria-label"), /^Remove .*keep &amp; save\.txt/);
+    assert.equal(doc.activeElement, button);
+    assert.equal(button.disabled, false);
+  });
+
   await test("F09", "Performance check (tune.js) preserves focus when toggling Show how", async () => {
     const doc = new FakeDoc();
     doc.body.innerHTML = `<span id="tn-sub"></span><button id="tn-again"></button><button id="tn-measure"></button><div id="tn-body"></div>`;
