@@ -1039,6 +1039,33 @@ async function loadBattery(fresh = false) {
 
 // ---------- drive health ----------
 const DH = { r: null, busy: false };
+async function wireDriveAlerts() {
+  const setting = $("#dh-alert-setting"), input = $("#dh-alert");
+  if (input.disabled) return;
+  input.disabled = true;
+  try {
+    const enabled = await api.disk_alerts();
+    if (typeof enabled !== "boolean") return;
+    input.checked = enabled;
+    const status = $("#dh-alert-status");
+    status.textContent = "";
+    input.onchange = () => busy(input, async () => {
+      const requested = input.checked;
+      status.textContent = "";
+      try {
+        input.checked = await api.disk_alerts(requested);
+      } catch {
+        input.checked = !requested;
+        status.textContent = "Could not save the drive health alert setting. Try again.";
+      }
+    });
+    setting.hidden = false;
+  } catch {
+    // Retry on returning to Clean if the saved value could not be loaded.
+  } finally {
+    input.disabled = false;
+  }
+}
 const ago = t => { const s = Date.now() / 1000 - t; return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; };
 const hoursTxt = h => h == null ? "—" : h < 48 ? `${h} h` : h < 24 * 400 ? `${Math.round(h / 24)} days` : `${(h / 24 / 365).toFixed(1)} years`;
 function renderDisks() {
@@ -3197,7 +3224,7 @@ function showTab(v) {
   if (v === "settings") { loadBackupStatus(); loadCli(); loadBrowser(); loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver(); }
   if (v === "focus") renderPomo();
   if (v === "clean" && !CL.scan) loadClean();
-  if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); loadBattery(); loadJunk(); }
+  if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); wireDriveAlerts(); loadBattery(); loadJunk(); }
   if (v === "monitors") { loadMonitors(); loadBoxes(); }
   if (v === "search") loadFind();
   if (v === "speed") loadSpeed();
@@ -4066,6 +4093,7 @@ wireQuick();
 
 wirePC();
   $("#dh-read").onclick = e => busy(e.currentTarget, () => loadDisks(true));
+  $("#dh-read").hidden = false;
   $("#bat-read").onclick = e => busy(e.currentTarget, () => loadBattery(true));
   $("#dh-body").addEventListener("click", e => { const o = e.target.closest("[data-opt]"); if (o) return optimizeDrive(o.dataset.opt); });
   document.addEventListener("keydown", e => { if (!$("dialog[open], .modal-bg, .pop") && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); showSearch(); } });

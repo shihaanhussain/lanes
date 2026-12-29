@@ -435,7 +435,13 @@
         <button class="btn sm" id="bat-read"><svg class="i"><use href="#activity"/></svg>Read again</button></div>
         <div id="bat-body"></div></div>
       <div class="card" id="dh-card"><div class="card-head"><h2>Drive health</h2><span class="sub" id="dh-sub"></span><div class="spacer"></div>
-        <button class="btn sm" id="dh-read"><svg class="i"><use href="#activity"/></svg>Read again</button></div>
+        <button class="btn sm" id="dh-read" hidden><svg class="i"><use href="#activity"/></svg>Read again</button></div>
+        <div class="setting" id="dh-alert-setting" hidden>
+          <div class="txt"><div><label for="dh-alert">Drive health alerts</label></div>
+            <div id="dh-alert-help">Show a tray alert when Windows reports a drive warning or failure.</div>
+            <div id="dh-alert-status" role="status"></div></div>
+          <span class="switch"><input type="checkbox" id="dh-alert" aria-describedby="dh-alert-help"><span></span></span>
+        </div>
         <div id="dh-body"><div class="muted small">Asking Windows about your drives…</div></div></div>
       <div class="card" id="st-card"><div class="card-head"><h2>Disk space</h2><span class="sub" id="st-sub">What fills each drive</span><div class="spacer"></div>
         <div class="seg" id="st-drives"></div><button class="btn sm" id="st-scan"><svg class="i"><use href="#activity"/></svg>Scan</button></div>
