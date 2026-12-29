@@ -31,7 +31,7 @@ import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies,
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy, native_tray
 from tray_page import TrayPage
-VERSION = "1.77.0"
+VERSION = "1.78.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -492,6 +492,9 @@ class Api(controls.Controls):
             lanes.MODE_HOOKS.append(mode_eq.switch)
         if mode_devices.switch not in lanes.MODE_HOOKS:
             lanes.MODE_HOOKS.append(mode_devices.switch)
+        import window_layouts
+        if window_layouts.switch not in lanes.MODE_HOOKS:
+            lanes.MODE_HOOKS.append(window_layouts.switch)
         if sound_modes.switch not in lanes.MODE_HOOKS:
             lanes.MODE_HOOKS.append(sound_modes.switch)
         if mouse_prog.apply_mode_rgb not in lanes.MODE_HOOKS:
@@ -1025,6 +1028,97 @@ class Api(controls.Controls):
     def files_zip(self, paths):
         import filekit
         return filekit.zip_up(paths)
+
+    def clips_state(self, revision=None):
+        import clipboard_history
+        return clipboard_history.state(revision)
+
+    def clips_enable(self, enabled):
+        import clipboard_history
+        return clipboard_history.enable(enabled)
+
+    def clips_pin(self, item_id):
+        import clipboard_history
+        return clipboard_history.pin(item_id)
+
+    def clips_copy(self, item_id):
+        import clipboard_history
+        return clipboard_history.copy(item_id)
+
+    def clips_delete(self, item_id):
+        import clipboard_history
+        return clipboard_history.delete(item_id)
+
+    def clips_clear(self):
+        import clipboard_history
+        return clipboard_history.clear()
+
+    def layouts_state(self):
+        import window_layouts
+        return window_layouts.state()
+
+    def layouts_save(self, data):
+        import window_layouts
+        return window_layouts.save(data)
+
+    def layouts_apply(self, ident):
+        import window_layouts
+        return window_layouts.apply(ident)
+
+    def layouts_undo(self):
+        import window_layouts
+        return window_layouts.undo()
+
+    def layouts_remove(self, ident):
+        import window_layouts
+        return window_layouts.remove(ident)
+
+    def viewer_list(self, path):
+        import image_viewer
+        return image_viewer.list_images(path)
+
+    def viewer_read(self, path, thumbnail=False):
+        import image_viewer
+        return image_viewer.read_image(path, thumbnail)
+
+    def viewer_pick(self):
+        import webview
+        selected = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=(
+            "Images (*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tif;*.tiff;*.webp)",))
+        return selected[0] if selected else ""
+
+    def archive_pick(self):
+        import webview
+        selected = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=(
+            "7z and RAR archives (*.7z;*.rar;*.001;*.r00)", "All files (*.*)"))
+        return selected[0] if selected else ""
+
+    def archive_folder(self):
+        return self.pick_folder() or ""
+
+    def archive_scan(self, path):
+        import archive_jobs
+        return archive_jobs.scan(path)
+
+    def archive_discard(self, ref):
+        import archive_jobs
+        archive_jobs.discard(ref)
+
+    def archive_free(self, folder):
+        import archive_jobs
+        return archive_jobs.free(folder)
+
+    def archive_add(self, ref, destination, indices):
+        import archive_jobs
+        return archive_jobs.add(ref, destination, indices)
+
+    def archive_jobs(self):
+        import archive_jobs
+        return archive_jobs.jobs()
+
+    def archive_cancel(self, job):
+        import archive_jobs
+        return archive_jobs.cancel(job)
 
     def files_unzip(self, path):
         import filekit
@@ -2692,6 +2786,7 @@ def page_busy():
     server = phone._server
     return bool(COMMANDS.waits or AI.waits or recorder._S["state"] or
                 (server and (server.pending or server.receiving or phone.moving())) or
+                ("archive_jobs" in sys.modules and sys.modules["archive_jobs"].busy()) or
                 convert._S["running"] or filer._JOB["running"] or speed._S["running"] or
                 dltools.STATE["busy"] or fetch._busy_jobs() or
                 any(j.get("state") in ("running", "metadata", "sharing", "waiting")
@@ -2895,6 +2990,10 @@ def quit_all():
         attempt("downloads", fetch.stop)
         attempt("tidy", tidy.stop)
         attempt("screenshots", shots.stop)
+        if "clipboard_history" in sys.modules:
+            attempt("clipboard", sys.modules["clipboard_history"].shutdown)
+        if "archive_jobs" in sys.modules:
+            attempt("archives", sys.modules["archive_jobs"].shutdown)
         attempt("files", filer.stop)
         attempt("convert", convert.stop)
         if "apphub" in sys.modules:
@@ -3160,6 +3259,8 @@ def main():
     home = []
 
     def loaded():  # the window only ever shows Lanes' own page: a dropped file or a link can't take it over
+        if "archive_jobs" in sys.modules:
+            sys.modules["archive_jobs"].discard()
         try:
             url = w.get_current_url() or ""
         except Exception:

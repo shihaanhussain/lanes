@@ -275,6 +275,18 @@ window.Workspace = (() => {
     catch{box.checked=!enabled;}
     finally{box.disabled=false;}
   };
+  const archiveKey="lanes-archive-layout", archiveButtons=$$("[data-archive-layout]");
+  function archiveLayout(name){
+    const selected=archiveButtons.some(b=>b.dataset.archiveLayout===name)?name:"review";
+    for(const b of archiveButtons)b.setAttribute("aria-pressed",String(b.dataset.archiveLayout===selected));
+  }
+  let savedArchive;
+  try{savedArchive=localStorage.getItem(archiveKey);}catch{}
+  archiveLayout(savedArchive);
+  for(const b of archiveButtons)b.onclick=()=>{
+    try{localStorage.setItem(archiveKey,b.dataset.archiveLayout);archiveLayout(b.dataset.archiveLayout);}
+    catch{toast("Could not save this layout.");}
+  };
   let initial;
   try{initial=localStorage.getItem(key);savedClassic=localStorage.getItem(classicKey);legacyLook=localStorage.getItem("lanes-ui-look")!==null;}catch{}
   apply(initial);
@@ -286,3 +298,51 @@ window.Workspace = (() => {
   }
   return {start,launcher,mark,readings,mode,panel,paint,place};
 })();
+
+const utilities={
+  clips:["Clipboard history","clips","openClips","list",[["list","Quick list"],["gallery","Card gallery"],["reading","Reading pane"]]],
+  windows:["Window layouts","window_layouts","openLayouts","editor",[["saved","Saved layouts"],["editor","Visual editor"],["rules","Mode rules"]]],
+  viewer:["Image viewer","image_viewer","openImageViewer","filmstrip",[["focus","Focus"],["filmstrip","Filmstrip"],["inspect","Inspect"]]]
+};
+const utilityLoads=new Map();
+async function openUtility(id, path){
+  const [,file,entry]=utilities[id];
+  try{
+    if(id==="viewer"&&!path){
+      path=await call("viewer_pick");
+      if(!path)return;
+    }
+    if(!window[entry]){
+      if(!utilityLoads.has(id))utilityLoads.set(id,new Promise((resolve,reject)=>{
+        const script=document.createElement("script");
+        script.src=file+".js";
+        script.onload=()=>window[entry]?resolve():reject(new Error("Tool unavailable."));
+        script.onerror=()=>{script.remove();reject(new Error("Could not open "+utilities[id][0]+"."));};
+        document.head.append(script);
+      }));
+      await utilityLoads.get(id);
+    }
+    await window[entry](path);
+  }catch(error){
+    utilityLoads.delete(id);
+    toast(error.message||"Unable to open this tool.");
+  }
+}
+for(const [id,[title,,,fallback,choices]] of Object.entries(utilities)){
+  const key="lanes-"+id+"-layout";
+  let value;
+  try{value=localStorage.getItem(key);}catch{}
+  if(!choices.some(([k])=>k===value))value=fallback;
+  const field=document.createElement("fieldset");
+  field.className="utility-choices";
+  field.innerHTML=`<legend>${title}</legend>`+choices.map(([k,label],i)=>
+    `<button type="button" data-choice="${k}" aria-pressed="${value===k}"><b>${"ABC"[i]} · ${label}</b>${k===fallback?"<small>Default</small>":""}</button>`).join("");
+  field.onclick=e=>{
+    const button=e.target.closest("button");
+    if(!button)return;
+    try{localStorage.setItem(key,button.dataset.choice);}
+    catch{toast("Could not save the layout.");return;}
+    for(const b of field.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b===button));
+  };
+  $("#utility-layouts").append(field);
+}

@@ -176,3 +176,4 @@
 /* Archivo is wide, so Poster's sizes come down */
 [data-style=Poster] :is(.app,.bp){font-size:14px!important;line-height:1.45}[data-style=Poster] .app:not([data-view=overview]) #place-title{font-size:42px!important;letter-spacing:-.03em!important;line-height:1.05!important}[data-style=Poster] #h .tx2 h2{font-size:72px;letter-spacing:-.04em;line-height:1}[data-style=Poster] #h .tx2 p{font-size:16px}
 [data-style=Poster] :is(.btn,.field,#h-ctl b,.kpi,.kpi .val,#h .row-tile){font-size:13px!important}[data-style=Poster] #h .tx2 .go{font-size:14px!important}[data-term][data-style=Poster] :is(.small,.nt,small,.sub,.d){font-size:12.5px}[data-style=Poster] #dock button{font-size:11px;letter-spacing:-.02em}
+#lk-sample{flex:1 0 100%;padding:12px 14px;border:1px solid var(--line);border-radius:8px;font-size:16px;line-height:1.55;overflow-wrap:anywhere}

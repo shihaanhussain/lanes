@@ -1,0 +1,57 @@
+.ar-bg .ar-panel {
+  --ar-line:1px solid var(--line);
+  width:min(1030px,calc(100vw - 44px));max-height:calc(100vh - 56px);
+  overflow:auto;scrollbar-width:thin;
+  background:var(--card);color:var(--ink);border:var(--ar-line);border-radius:17px;
+  box-shadow:var(--shadow-pop);padding:22px 26px 26px;font:500 14px/1.5 var(--display);
+}
+.ar-bg.ar-quick .ar-panel {width:min(560px,calc(100vw - 44px))}
+.ar-bg .ar-panel [hidden],.ar-bg .ar-feedback:empty,.ar-bg .ar-issue:empty {display:none}
+.ar-bg :is(.ar-head,.ar-line,.ar-title,.ar-dest,.ar-row,.ar-note) {display:flex;align-items:center;gap:12px;min-width:0}
+.ar-bg .ar-head {padding-bottom:16px;margin-bottom:20px;border-bottom:var(--ar-line)}
+.ar-bg .ar-head div,.ar-bg .ar-dest b,.ar-bg bdi,.ar-bg .ar-title {flex:1}
+.ar-bg .ar-head span,.ar-bg small,.ar-bg p {color:var(--muted);font-size:13px}
+.ar-bg :is(h2,h3,h4,p) {margin:0;overflow-wrap:anywhere}
+.ar-bg h2 {font:640 23px/1.3 var(--display);letter-spacing:-.5px}
+.ar-bg h3 {font:600 17px/1.4 var(--display)}
+.ar-bg h4 {font:570 14px var(--display);margin:22px 0 8px}
+.ar-bg .ar-line {justify-content:space-between}
+.ar-bg .ar-icon {flex:none;display:grid;place-items:center;width:46px;height:46px;border-radius:12px;background:color-mix(in srgb,var(--accent) 16%,var(--card));color:var(--accent)}
+.ar-bg .ar-icon svg {width:24px;height:24px}
+.ar-bg .ar-title div,.ar-bg .ar-dest b,.ar-bg bdi {min-width:0;overflow-wrap:anywhere}
+.ar-bg .ar-dest b {font-weight:500;unicode-bidi:plaintext}
+.ar-bg .ar-grid {margin-top:22px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);gap:24px;align-items:start}
+.ar-bg .ar-grid aside,.ar-bg .ar-job {border:var(--ar-line);border-radius:13px;padding:18px;background:var(--soft)}
+.ar-bg.ar-quick .ar-grid {display:block}
+.ar-bg.ar-quick aside {padding:0;background:none;border:none}
+.ar-bg .ar-dest {border:var(--ar-line);border-radius:9px;padding:8px 9px 8px 12px;background:var(--card);margin-bottom:12px}
+.ar-bg .ar-required {color:var(--ink)}
+.ar-bg .ar-note {margin:18px 0;padding-top:14px;border-top:var(--ar-line)}
+.ar-bg .ar-note svg,.ar-bg .ar-row svg,.ar-bg .ar-dest svg {flex:none;color:var(--accent)}
+.ar-bg aside .btn {flex:none}
+.ar-bg aside>.btn {width:100%;margin-top:8px}
+.ar-bg :is(.ar-issue,.ar-job p) {margin-top:10px}
+.ar-bg .ar-row {min-height:45px;border-bottom:var(--ar-line);padding:8px 2px;cursor:pointer}
+.ar-bg .ar-row:has(:disabled) {color:var(--muted);cursor:default}
+.ar-bg .ar-row input {width:16px;height:16px;accent-color:var(--accent);flex:none}
+.ar-bg .ar-row small {flex:none}
+.ar-bg .ar-rows {overflow:auto;max-height:44vh;scrollbar-width:thin}
+.ar-bg .ar-query {max-width:60%}
+.ar-bg .ar-pages {margin-top:14px}
+.ar-bg .ar-empty {padding:28px 0;color:var(--muted)}
+.ar-bg .ar-good {color:var(--up)}
+.ar-bg .ar-error {color:var(--down)}
+.ar-bg .ar-feedback {padding:10px 14px;border-radius:10px;margin-bottom:14px;overflow-wrap:anywhere;background:var(--soft)}
+.ar-bg .ar-job {margin-top:14px}
+.ar-bg .ar-job h2 {font-size:16px;letter-spacing:normal}
+.ar-bg progress {display:block;width:100%;height:8px;margin:16px 0 7px;accent-color:var(--accent)}
+.ar-bg [data-ar]:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.ar-bg[aria-busy=true] .ar-head button {opacity:.6;cursor:wait}
+@media(max-width:800px){
+  .ar-bg .ar-grid {grid-template-columns:1fr}
+  .ar-bg .ar-rows {max-height:28vh}
+  .ar-bg .ar-head {flex-wrap:wrap}
+  .ar-bg .ar-job .ar-line {flex-wrap:wrap}
+}
+
+.ar-bg .btn:disabled {opacity:.5;cursor:not-allowed}

@@ -3326,6 +3326,10 @@ function searchItems() {
     $$(`#v-${v} .card-head h2`).forEach(h => out.push({ label: h.textContent.trim(), kind: name, run: () => goTab(v, h.closest(".card")) }));
   }
   const acts = [
+    ["Clipboard history", "Tools", () => openUtility("clips")],
+    ["Window layouts", "Tools", () => openUtility("windows")],
+    ["Image viewer", "Tools", () => openUtility("viewer")],
+    ["Extract 7z and RAR archives", "Files", () => {shellGo("files");fxArchives();}],
     ["Quick Search layout and global shortcut", "Settings", () => {shellGo("settings");openSection("Page layouts");$("#qs-global").focus();}],
     ["Free RAM on its own when it runs low", "Settings", () => goTab("settings", "#rk-on")],
     ["Free RAM now", "Action", () => $("#free-ram").click()],

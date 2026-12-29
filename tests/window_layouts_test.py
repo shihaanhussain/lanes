@@ -1,0 +1,156 @@
+"""Synthetic desktop only. No Windows inspection or movement is permitted in this suite."""
+import copy
+from pathlib import Path
+import sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import window_layouts as mod
+
+screens = [dict(id="A", primary=True, area=[0,0,1600,860]),
+           dict(id="B", primary=False, area=[-1920,20,0,1080])]
+initial = [dict(id="w1", app="Editor", key="editor", device="A", box=[20,20,580,600]),
+           dict(id="w2", app="Terminal", key="terminal", device="B", box=[-1200,40,-100,800])]
+windows = copy.deepcopy(initial)
+data, moves = {}, []
+
+
+def put(k, v):
+    data[k] = copy.deepcopy(v)
+
+
+def snapshot():
+    return copy.deepcopy(screens), copy.deepcopy(windows)
+
+
+def move(win, target, screen):
+    assert data.get(mod.UNDO), "No recovery record"
+    item = next(w for w in windows if w["id"] == win["id"])
+    assert win["box"] == item["box"]
+    item.update(device=screen["id"], box=list(target))
+    moves.append(item["id"])
+    return list(target)
+
+
+def rule(key, dev, zone):
+    return {"window": key, "device": dev, "zone": zone}
+
+
+def invalid(cfg):
+    try:
+        mod.save(cfg)
+    except ValueError:
+        return
+    raise AssertionError("Invalid layout accepted")
+
+
+with patch.object(mod, "_snapshot", snapshot), patch.object(mod, "_move", move), \
+     patch.object(mod, "_modes", lambda: ["Code","Work"]), \
+     patch.object(mod.store, "get", lambda k,d=None: copy.deepcopy(data.get(k,d))), \
+     patch.object(mod.store, "put", put):
+    mod.switch(None, "Code")
+    assert not moves
+    cfg = dict(name="Editor", mode="Code", enabled=False,
+               rules=[rule("w1","B","wide"),rule("w2","A","right")])
+    invalid(dict(cfg, rules=[rule("w1","C","wide")]))
+    invalid(dict(cfg, rules=[rule("w1","A","invalid")]))
+    invalid(dict(cfg, rules=[cfg["rules"][0]]*2))
+    ident = mod.save(cfg)
+    assert not mod.state()["undo"]
+    mod.switch(None, "Code")
+    assert not moves
+    mod.apply(ident)
+    assert windows[0]["box"] == [-1920,20,-768,1080]
+    assert windows[1]["box"] == [800,0,1600,860]
+    assert mod.state()["undo"]
+    mod.undo()
+    assert windows == initial
+    cfg.update(id=ident,enabled=True)
+    mod.save(cfg)
+    invalid(dict(cfg, id="", name="Other"))
+    mod.switch(None, "Code")
+    assert windows != initial
+    n=len(moves)
+    mod.switch("Code","Code")
+    assert len(moves)==n
+    mod.switch("Code", None)
+    assert windows==initial
+    mod.switch(None, "Code")
+    windows[0]["box"]=[-800,100,-300,500]
+    mod.switch(None,None)  # watcher recovery
+    assert windows[0]["box"]==[-800,100,-300,500] and windows[1]==initial[1]
+    windows=copy.deepcopy(initial)
+    # A minimized window disappears from eligible enumeration. Its undo must
+    # outlive another mode applying to a different window and then stopping.
+    work = mod.save(dict(name="Work", mode="Work", enabled=True,
+                         rules=[rule("w1","A","right"),rule("w2","A","left")]))
+    mod.switch(None, "Code")
+    hidden = windows.pop(0)
+    with patch.object(mod, "_still_open", return_value=True):
+        mod.switch("Code", "Work")
+        assert set(r["window"] for r in data[mod.UNDO]["rows"]) == {"w1","w2"}
+        mod.switch("Work", None)
+        assert mod.state()["undo"] and windows == [initial[1]]
+    windows.insert(0, hidden)
+    mod.undo()
+    assert windows == initial and not mod.state()["undo"]
+
+    # A disconnected original screen must never redirect Undo to the other one.
+    mod.apply(ident)
+    removed = screens.pop()
+    mod.undo()
+    assert data[mod.UNDO]["rows"][0]["window"] == "w2"
+    assert windows[1]["device"] == "A"
+    screens.append(removed)
+    mod.undo()
+    assert windows == initial and not mod.state()["undo"]
+
+    mod.apply(ident)
+    with patch.object(mod, "_move", side_effect=[None, OSError("denied")]):
+        assert "2 still pending" in mod.undo()
+        assert len(data[mod.UNDO]["rows"]) == 2
+    mod.undo()
+    assert windows == initial and not mod.state()["undo"]
+
+    # A deliberate move wins even if the next mode mentions the same window.
+    mod.switch(None, "Code")
+    windows[0]["box"] = [-850,130,-260,510]
+    mod.switch("Code", "Work")
+    assert windows[0]["box"] == [-850,130,-260,510]
+    mod.switch("Work", None)
+    assert windows[0]["box"] == [-850,130,-260,510] and not mod.state()["undo"]
+    windows = copy.deepcopy(initial)
+
+    # Expired HWNDs do not leave a permanent undo queue.
+    mod.apply(ident)
+    windows.pop(0)
+    with patch.object(mod, "_still_open", return_value=False):
+        mod.undo()
+    assert not mod.state()["undo"] and windows == [initial[1]]
+    windows = copy.deepcopy(initial)
+    mod.remove(work)
+    windows[0]["id"]="relaunched"
+    windows.append(dict(windows[0], id="duplicate"))
+    n=len(moves)
+    mod.apply(ident)
+    assert moves[n:]==["w2"], "Ambiguous relaunched process moved"
+    mod.undo()
+    windows.pop()
+    mod.apply(ident)
+    assert windows[0]["device"]=="B"
+    mod.undo()
+    windows=copy.deepcopy(initial)
+    capture = mod.save(dict(name="Current",rules=[rule("w1","A","capture")]))
+    assert mod.state()["layouts"][-1]["rules"][0]["zone"]=="saved"
+    windows[0]["box"]=[0,0,400,500]
+    mod.apply(capture)
+    assert windows[0]==initial[0]
+    mod.undo()
+    windows=copy.deepcopy(initial)
+    screens.pop()
+    windows.pop()
+    n=len(moves)
+    mod.apply(ident)
+    assert len(moves)==n
+    mod.remove(ident)
+    assert len(mod.state()["layouts"])==1
+print("PASS synthetic layout selection, capture, dual displays, automatic restore, manual override, relaunch and undo")

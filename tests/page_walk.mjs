@@ -153,6 +153,11 @@ function setup(instrument,examiner) {
     check_update:null, backup_export:"", pick_folder:"", startup_set:false, hogs:[], mode_looks:{looks:["Demo"]}, apps:{apps:[],system:[]}, procs:[], services:{list:[]}, shots_take:{error:"Unavailable"}, guide:true, weather:null, pick_program:"", add_game:"", free_ram:0
   };
   w.curve=()=>{ fixtures.mouse.spec={kind:"formula",mode:"natural",params:{},sens:1,gain:true}; fixtures.mouse_curve={pts:[[0,1],[40,1]]}; };
+  Object.assign(fixtures,{
+    archive_pick:"",archive_folder:"",archive_jobs:[],archive_discard:null,
+    viewer_pick:"",clips_state:{enabled:false,revision:0,items:[]},
+    layouts_state:{windows:[],screens:[{id:"main",primary:true,area:[0,0,1920,1040]}],modes:["Code"],layouts:[],undo:false}
+  });
   fixtures.quick_apps=[{name:"Visual Studio Code",id:"sample-code"},{name:"Notepad",id:"sample-note"}];
   fixtures.quick_files=[];
   fixtures.quick_launch="";
@@ -553,6 +558,20 @@ async function roadTest(){
   await check("Idle page never released","lanesCanRest()");
   await send("Emulation.setFocusEmulationEnabled",{enabled:false});
 }
+async function typewriterTest(){
+  await visit("index.html");
+  for (const [style, font] of [["Classic","Courier New"],["Modern","Consolas"],["Compact","Lucida Console"]]){
+    await js(`document.querySelector('[data-lk="font"][data-to="Typewriter ${style}"]').click()`);
+    await wait(450);
+    await check("Wrong typewriter "+style,`getComputedStyle(document.body).fontFamily.includes("${font}") && !$("#lk-sample").hidden && $("#lk-sample").textContent.includes("${font}") && JSON.parse(localStorage.getItem("lanes-style")).font==="Typewriter ${style}"`);
+  }
+  await visit("index.html");
+  await check("Typewriter lost on reload",'getComputedStyle(document.body).fontFamily.includes("Lucida Console")');
+  await js(`document.querySelector('[data-lk="font"][data-to="Own"]').click()`);
+  await wait(450);
+  await check("Font reset failed",'!document.documentElement.hasAttribute("data-font") && $("#lk-sample").hidden');
+  await js('localStorage.removeItem("lanes-style")');
+}
 async function quickSearchTest(){
   const query=async q=>js(`$(".srch-in input").value=${JSON.stringify(q)};$(".srch-in input").dispatchEvent(new Event("input"));void 0`);
   const open=async()=>{
@@ -753,7 +772,7 @@ async function run(){
   if (process.argv.includes("--workspace")) return workspaceTest();
   if (process.argv.includes("--vpn")) return vpnTest();
   if (process.argv.includes("--road")) return roadTest();
-  await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
+  await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
   await roadTest(); await vpnTest(); await visit("index.html");
   for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
     await visit("index.html");

@@ -2437,6 +2437,11 @@ def watch(pid):
         except Exception as e:
             log(f"watch sound: {e!r}")
         try:
+            import window_layouts
+            window_layouts.switch(None, None)
+        except Exception as e:
+            log(f"watch window layouts: {e!r}")
+        try:
             import modelook
             modelook.switch(None, None)
         except Exception as e:

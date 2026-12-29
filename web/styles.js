@@ -3,7 +3,12 @@
 window.Styles = (() => {
 const root = document.documentElement, q = (s, e = document) => e.querySelector(s), qa = (s, e = document) => [...e.querySelectorAll(s)], calm = matchMedia("(prefers-reduced-motion: reduce)");
 const P = { style: "Normal", move: "Full", frame: "Square", bar: "Solid", font: "Own" };
-const FACES = { Own: "", Terminal: '"Cascadia Mono",Consolas,monospace', Inter: '"Inter",sans-serif', Pixel: '"VT323",monospace', "Chakra Petch": '"Chakra Petch",sans-serif', "Source Serif": '"Source Serif 4",Georgia,serif', Archivo: '"Archivo",sans-serif', Manrope: '"Manrope",sans-serif' };
+const WRITERS = {
+  "Typewriter Classic": '"Courier New",Courier,monospace',
+  "Typewriter Modern": 'Consolas,"Lucida Console",monospace',
+  "Typewriter Compact": '"Lucida Console",Consolas,monospace'
+};
+const FACES = { Own: "", Terminal: '"Cascadia Mono",Consolas,monospace', Inter: '"Inter",sans-serif', Pixel: '"VT323",monospace', "Chakra Petch": '"Chakra Petch",sans-serif', "Source Serif": '"Source Serif 4",Georgia,serif', Archivo: '"Archivo",sans-serif', Manrope: '"Manrope",sans-serif', ...WRITERS };
 const on = () => P.style !== "Normal", OUT = "cubic-bezier(.16,1,.3,1)";
 const quiet = () => !Look.L.move || document.hidden || !document.hasFocus();  // still while a game or another app is in front
 const moving = () => on() && P.move !== "Off" && !calm.matches && !quiet();
@@ -22,7 +27,7 @@ SECTIONS.settings = { "lv-look": ["Look", "Styles, themes, colours and how Lanes
 q("#v-settings .card").insertAdjacentHTML("beforebegin", `<div class="card" id="lv-look"><div class="card-head"><h2>Look</h2></div><div class="lk">
 <span>Themes</span><div class="lk-th" role="group" aria-label="Themes">${Object.entries(THEMES).map(([n, t]) => `<button data-lk="theme" data-to="${n}"><span class="lk-pic ${t[0]} ${t[3].toLowerCase()}" style="--pf:${esc(FONT[t[0]])};--c:${t[8] || (t[2] === "Light" || t[2] === "Auto" ? t[1] : `color-mix(in srgb,${t[1]} 55%,#fff)`)};--pg:${t[6]};--tx:${t[7]}">Gaming<u></u><i></i></span>${n}</button>`).join("")}</div>
 <span>Style</span>${opts("style", STYLES)}
-<span>Font</span><div class="lk-o" role="group" aria-label="font">${Object.entries(FACES).map(([n, f]) => `<button data-lk="font" data-to="${n}" style="${f ? `font-family:${esc(f)}!important` : ""}">${n === "Own" ? "The style's own" : n}</button>`).join("")}</div>
+<span>Font</span><div class="lk-o" role="group" aria-label="font">${Object.entries(FACES).map(([n, f]) => `<button data-lk="font" data-to="${n}" style="${f ? `font-family:${esc(f)}!important` : ""}">${n === "Own" ? "The style's own" : n}</button>`).join("")}<div id="lk-sample" aria-live="polite"></div></div>
 <span>Colour</span><div><div class="lk-sh">${Object.entries(SHADES).map(([f, l]) => `<div role="group" aria-label="${f}"><span>${f}</span>${l.map(([n, c]) => `<button data-lk="colour" data-to="${c}" title="${n}" aria-label="${n}" style="--c:${c}"></button>`).join("")}</div>`).join("")}</div><div class="lk-line"><span id="lk-name"></span><label class="lk-own"><i style="background:conic-gradient(#e33,#ea3,#3a4,#29d,#63d,#e33)"></i>Your own<input type="color" aria-label="Your own colour"></label></div></div>
 <span>Light</span>${opts("light", ["Auto", "Light", "Dark", "Black"])}
 <span data-t>Bars</span>${opts("bar", ["Solid", "Blocks", "Thin"])}<span data-t>Frames</span>${opts("frame", ["Square", "Round", "None"])}<span data-t>Movement</span>${opts("move", ["Full", "Calm", "Off"])}
@@ -37,6 +42,11 @@ function apply() {
   if (on()) { root.setAttribute("data-term", ""); Object.assign(root.dataset, { style: P.style, frame: framed() ? P.frame.toLowerCase() : "own", bar: P.bar.toLowerCase() }); }
   else for (const a of ["data-term", "data-style", "data-frame", "data-bar"]) root.removeAttribute(a);
   root.toggleAttribute("data-font", P.font !== "Own"); root.style.setProperty("--face", FACES[P.font] || "inherit");
+  const sample = q("#lk-sample", look);
+  const face = WRITERS[P.font];
+  sample.hidden = !face;
+  const line = face ? face.split(",")[0].replaceAll('"', '') + "  /  The quick brown fox  0123456789" : "";
+  if (sample.textContent !== line) sample.textContent = line;
   const c = Look.colour().toLowerCase();
   qa("[data-lk]", look).forEach(b => { const k = b.dataset.lk, v = b.dataset.to; b.setAttribute("aria-pressed", String(k === "theme" ? isTheme(THEMES[v]) : k === "colour" ? v === c : k === "light" ? v.toLowerCase() === light() : P[k] === v)); });
   q("#lk-name").textContent = Object.keys(COLOURS).find(n => COLOURS[n] === c) || "Your own " + c; own.value = c; own.parentElement.classList.toggle("on", !Object.values(COLOURS).includes(c));

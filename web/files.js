@@ -136,9 +136,11 @@ function fxPick(p, e = {}) {
   if (chain.length < FX.cols.length) return fxGo(chain, { sel: FX.sel });
   fxMark(); fxPreview();
 }
+const fxImage=r=>r&&!r.dir&&/\.(?:jpe?g|png|gif|webp|bmp|tiff?)$/i.test(r.name);
 async function fxOpen(p) {
   const r = fxFind(p); if (!r) return;
   if (r.dir) return FX.hits ? fxGo(fxChain(r.path)) : fxPick(p);
+  if(fxImage(r))return openUtility("viewer",p);
   const why = await call("files_open", p); if (why) toast(why);
 }
 function fxNewTab(p = FX.p.home) { if (FX.tabs.length >= 10) return toast("Ten tabs is the most. Close one first."); FX.tabs.push(p.startsWith("tag:") ? [p] : fxChain(p)); FX.at = FX.tabs.length - 1; FX.sel = []; fxGo(fxTab()); }
@@ -188,7 +190,9 @@ const fxMenu = () => {
   const s = fxChosen(), one = s.length === 1, r = s[0];
   return !s.length ? [{ label: "New folder", run: FX_DO.new }, { label: "Paste", off: !FX.clip, run: FX_DO.paste }, { label: "Show in File Explorer", run: FX_DO.show }]
     : [...(one ? [{ label: r.dir ? "Open in a new tab" : "Open", run: FX_DO.open }, ...(FX.hits ? [{ label: "Go to its folder", run: () => fxGo(fxChain(fxUp(r.path)), { sel: [r.path] }) }] : [])] : []), { label: "Cut", run: () => fxClip(true) }, { label: "Copy", run: () => fxClip(false) }, { label: "Copy to…", run: FX_DO.copy }, { label: "Move to…", run: FX_DO.move }, "-",
+      ...(one && !r.dir && /\.(?:7z(?:\.\d{3,})?|rar|r\d\d)$/i.test(r.name) ? [{label:"Extract archive…",run:()=>fxArchives(r.path)}] : []),
       { label: "Rename", run: FX_DO.rename }, one && r.ext === "zip" ? { label: "Unzip", run: FX_DO.unzip } : { label: "Zip", run: FX_DO.zip },
+      ...(one && fxImage(r)?[{label:"Open with default app",run:async()=>{const why=await call("files_open",r.path);if(why)toast(why);}}]:[]),
       ...(one && r.ext === "pdf" ? [{ label: "Take pages out…", run: FX_DO.pages }] : []), ...(!one && s.every(x => x.ext === "pdf" || x.kind === "image") ? [{ label: "Join into one PDF", run: FX_DO.join }] : []),
       ...(s.length === 2 && s.every(x => !x.dir) ? [{ label: "Are they the same?", run: FX_DO.same }] : []), ...(one ? [{ label: "Details", run: FX_DO.details }, { label: "Show in File Explorer", run: FX_DO.show }] : []), { label: "Recycle", run: FX_DO.bin }];
 };
@@ -427,3 +431,24 @@ document.addEventListener("keydown", e => {
   if (/^[^\s]$/u.test(k)) { const l = k.toLowerCase(); go([...list.slice(at + 1), ...list.slice(0, at + 1)].find(r => r.name.toLowerCase().startsWith(l))); }
 });
 addEventListener("focus", () => { if (tab === "files" && FX.p && !FX.hits && !$(".fx-ren, .pop, .modal-bg, #fx-view input") && !FX.drag) fxAll(); });  // something may have changed in File Explorer
+
+let archiveLoader;
+async function fxArchives(path=null){
+  try{
+    if(!window.openArchives){
+      archiveLoader??=new Promise((resolve,reject)=>{
+        const script=document.createElement("script");
+        script.src="archives.js";
+        script.onload=resolve;
+        script.onerror=()=>{script.remove();reject(new Error("Could not load the archive tool."));};
+        document.head.append(script);
+      });
+      await archiveLoader;
+    }
+    await window.openArchives(path);
+  }catch(error){
+    archiveLoader=null;
+    toast(error.message||"Could not open the archive tool.");
+  }
+}
+$("#fx-archives")?.addEventListener("click",()=>fxArchives());
