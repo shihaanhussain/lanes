@@ -2703,7 +2703,9 @@ def ram_thread():
 def in_game():
     """A game's mode is on: indexing pauses and no new download starts."""
     st = lanes.load(lanes.STATE, {})
-    return bool(API.running() and st.get("profile") and (st["profile"] == "Gaming" or (st.get("session") or {}).get("game")))
+    name = st.get("profile")
+    return bool(API.running() and name and
+                (name in lanes.GAME_MODES or (st.get("session") or {}).get("gaming")))
 
 
 def downloads_ended():

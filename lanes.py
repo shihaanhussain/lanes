@@ -2468,6 +2468,21 @@ def daemon():
                      "boosted": {str(k): v for k, v in {**boosted, **focus}.items()}})
 
 
+GAME_MODES = ("Gaming", "Baseline")
+
+
+def game_mode(name, profile):
+    """A work trigger alone should never activate game restrictions."""
+    return name in GAME_MODES or bool(profile.get("auto_games") or profile.get("measure"))
+
+
+def current_game(triggers, names, front, previous):
+    """Follow the foreground game. Keep it through Alt+Tab until it exits."""
+    matches = [name for name in triggers if name in names]
+    return next((name for name in matches if front in names[name]),
+                previous if previous in matches else next(iter(matches), None))
+
+
 def loop(running, paused, boosted, focus):
     global ACTIVE
     applied_rule=None
@@ -2518,18 +2533,26 @@ def loop(running, paused, boosted, focus):
             prof = profs.get(active) if active else None
             names = by_name() if prof else {}
             trig = [t.lower() for t in prof.get("trigger", [])] if prof else []
-            rule=None
-            if prof and active=="Gaming":
+            gaming = bool(prof and game_mode(active, prof))
+            previous = sess.get("game") if sess and active == cur else None
+            front = front_pid() if gaming else None
+            rule = None
+            if prof and active == "Gaming":
                 import graphics_pref
-                rule=graphics_pref.match(names)
+                rule = graphics_pref.match(names, front, previous)
                 if rule:
-                    prof=graphics_pref.tune(prof,rule[1])
-                    profs=dict(profs,Gaming=prof)
-                    trig.insert(0,Path(rule[0]).name.lower())
+                    trig.insert(0, Path(rule[0]).name.lower())
             if prof and prof.get("auto_games"):
                 trig += [g for g in auto_games() if g not in trig]  # never paused or calmed either
             waits = bool(trig) or bool(prof and prof.get("auto_games"))  # off until a game runs
             want = active if prof and (not waits or any(t in names for t in trig)) else None
+
+            target = current_game(trig, names, front, previous) if gaming else None
+            if rule:
+                if Path(rule[0]).name.lower() == target:
+                    profs = dict(profs, Gaming=graphics_pref.tune(prof, rule[1]))
+                else:
+                    rule = None  # the rule belongs to a game in the background
 
             alive = []
             for job in running:
@@ -2555,7 +2578,7 @@ def loop(running, paused, boosted, focus):
                     restore_priority(boosted)
                 if calmed:
                     restore_priority(calmed)
-            if want != cur or rule!=applied_rule:
+            if want != cur or rule != applied_rule or target != previous:
                 applied_rule=rule
                 if cur:
                     print(f"{cur} OFF: resuming")
@@ -2574,7 +2597,8 @@ def loop(running, paused, boosted, focus):
                     sess = {"profile": cur, "start": time.time(), "paused": {}, "boosted": {}, "calmed": {},
                             "freed": 0.0, "ram_before": round(psutil.virtual_memory().available / GB, 1),
                             "mouse": bool(profs[cur].get("rawaccel")), "peak": {"cpu": 0, "gpu": 0, "ram_gb": 0}}
-                    sess["game"] = next((t for t in trig if t in names), None)
+                    sess["game"] = target
+                    sess["gaming"] = gaming
                     if rule:
                         sess["game_rule"]=rule[1]
                     sess["tweaks"] = {}

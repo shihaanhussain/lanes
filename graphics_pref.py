@@ -81,11 +81,12 @@ def rule(path,mode):
         store.put("game_rules",rules)
     return mode
 
-def match(names):
+def match(names, front=None, previous=None):
     import psutil,lanes
     rules=store.get("game_rules",{})
     if not isinstance(rules,dict):
         return None
+    fallback = None
     for path,mode in sorted(rules.items()):
         if mode not in PRESETS or not isinstance(path,str):
             continue
@@ -95,9 +96,13 @@ def match(names):
         for pid in names.get(name,()):
             try:
                 if psutil.Process(pid).exe().casefold()==path:
-                    return (path,mode)
+                    if pid == front:
+                        return (path, mode)
+                    if fallback is None or name == previous:
+                        fallback = (path, mode)
             except (psutil.Error,OSError):
                 pass
+    return fallback
 
 def tune(profile,mode):
     # Only reduce the user's existing Gaming actions. No game file edits or input hooks.

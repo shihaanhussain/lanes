@@ -717,12 +717,14 @@ def fps_capture(game):
                 return
             time.sleep(1)
     threading.Thread(target=stopper, daemon=True).start()
-    write(summarize(p.stdout, game, write), done=True)
+    stats = summarize(p.stdout, game, write)
     FPS_STOP.unlink(missing_ok=True)
     try:  # a PresentMon ended this way can leave its Windows trace session ("Lanes") recording
-        _run("logman", "stop", "Lanes", "-ets", timeout=15)
+        _run("logman", "stop", "Lanes", "-ets", timeout=3)
     except (OSError, subprocess.TimeoutExpired):
         pass
+    # Only now can fps_stop let the next game start the same named trace.
+    write(stats, done=True)
 
 
 def fps_start(game):
