@@ -1087,6 +1087,27 @@ class Api(controls.Controls):
             "Images (*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tif;*.tiff;*.webp)",))
         return selected[0] if selected else ""
 
+    def power_pick(self):
+        import webview
+        files = self._window.create_file_dialog(webview.FileDialog.OPEN)
+        return files[0] if files else ""
+
+    def power_state(self):
+        import file_power
+        return file_power.state()
+
+    def power_start(self, source, folder, hourly=False):
+        import file_power
+        return file_power.start(source, folder, hourly)
+
+    def power_pause(self):
+        import file_power
+        return file_power.pause()
+
+    def power_lockers(self, path):
+        import file_power
+        return file_power.lockers(path)
+
     def archive_pick(self):
         import webview
         selected = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=(
@@ -2787,6 +2808,7 @@ def page_busy():
     return bool(COMMANDS.waits or AI.waits or recorder._S["state"] or
                 (server and (server.pending or server.receiving or phone.moving())) or
                 ("archive_jobs" in sys.modules and sys.modules["archive_jobs"].busy()) or
+                ("file_power" in sys.modules and sys.modules["file_power"].busy()) or
                 convert._S["running"] or filer._JOB["running"] or speed._S["running"] or
                 dltools.STATE["busy"] or fetch._busy_jobs() or
                 any(j.get("state") in ("running", "metadata", "sharing", "waiting")
@@ -2994,6 +3016,8 @@ def quit_all():
             attempt("clipboard", sys.modules["clipboard_history"].shutdown)
         if "archive_jobs" in sys.modules:
             attempt("archives", sys.modules["archive_jobs"].shutdown)
+        if "file_power" in sys.modules:
+            attempt("backups", sys.modules["file_power"].shutdown)
         attempt("files", filer.stop)
         attempt("convert", convert.stop)
         if "apphub" in sys.modules:
@@ -3286,6 +3310,9 @@ def main():
     except Exception as e:
         log_crash("refresh rate", repr(e))
     API.start_stop()  # Lanes starts with the window
+    if "--selftest" not in sys.argv and store.get("file_power_plan"):
+        import file_power
+        file_power.schedule()
     if (getattr(sys,"frozen",False) and "--selftest" not in sys.argv and
             Path(sys.executable).resolve()==(INSTALL_DIR/"Lanes.exe").resolve()):
         import setup_files

@@ -190,6 +190,8 @@ const fxMenu = () => {
   const s = fxChosen(), one = s.length === 1, r = s[0];
   return !s.length ? [{ label: "New folder", run: FX_DO.new }, { label: "Paste", off: !FX.clip, run: FX_DO.paste }, { label: "Show in File Explorer", run: FX_DO.show }]
     : [...(one ? [{ label: r.dir ? "Open in a new tab" : "Open", run: FX_DO.open }, ...(FX.hits ? [{ label: "Go to its folder", run: () => fxGo(fxChain(fxUp(r.path)), { sel: [r.path] }) }] : [])] : []), { label: "Cut", run: () => fxClip(true) }, { label: "Copy", run: () => fxClip(false) }, { label: "Copy to…", run: FX_DO.copy }, { label: "Move to…", run: FX_DO.move }, "-",
+      ...(one ? [{label:"Back up or resume copy",run:()=>fxPower(r.path)}] : []),
+      ...(one && !r.dir ? [{label:"Who is using this file?",run:()=>fxPower(r.path,true)}] : []),
       ...(one && !r.dir && /\.(?:7z(?:\.\d{3,})?|rar|r\d\d)$/i.test(r.name) ? [{label:"Extract archive…",run:()=>fxArchives(r.path)}] : []),
       { label: "Rename", run: FX_DO.rename }, one && r.ext === "zip" ? { label: "Unzip", run: FX_DO.unzip } : { label: "Zip", run: FX_DO.zip },
       ...(one && fxImage(r)?[{label:"Open with default app",run:async()=>{const why=await call("files_open",r.path);if(why)toast(why);}}]:[]),
@@ -452,3 +454,107 @@ async function fxArchives(path=null){
   }
 }
 $("#fx-archives")?.addEventListener("click",()=>fxArchives());
+
+async function fxPower(initial="", inspect=false) {
+  if ($("#fx-power-panel")) return;
+  const dialog=document.createElement("dialog");
+  dialog.id="fx-power-panel";
+  dialog.className="modal";
+  dialog.setAttribute("aria-labelledby","fp-title");
+  dialog.innerHTML=`<div class="card-head"><h3 id="fp-title">File Power</h3><div class="spacer"></div>
+    <button class="btn ghost" data-fp="close">Close</button></div>
+    <p>Copy a file or back up a folder to a separate local or USB folder. Changed files get a new version alongside the first. Existing files stay untouched.</p>
+    <div class="fp-line"><b>Source</b><button class="btn" data-fp="file">Choose file</button><button class="btn" data-fp="source">Choose folder</button></div>
+    <div id="fp-source"></div>
+    <div class="fp-line"><b>Destination</b><button class="btn" data-fp="folder">Choose folder</button></div>
+    <div id="fp-folder"></div>
+    <label><input type="checkbox" id="fp-hourly"> Repeat hourly while Lanes runs (folders only)</label>
+    <p>One-way sync keeps deleted originals in the backup. Links and cloud placeholders are skipped. Interrupted copies keep a partial file. Run the same job again to resume.</p>
+    <div id="fp-progress" role="status"></div>
+    <progress hidden max="100" value="0" aria-label="Current file"></progress>
+    <div id="fp-result"></div>
+    <div class="acts"><button class="btn ghost" data-fp="locks">Who is using this file?</button>
+    <button class="btn" data-fp="show">Show backup</button>
+    <button class="btn" data-fp="stop">Pause</button>
+    <button class="btn primary" data-fp="run">Copy now</button></div>`;
+  document.body.append(dialog);
+  const q=s=>dialog.querySelector(s), button=s=>q('[data-fp="'+s+'"]');
+  let source="", folder="", running=false, scheduled=false, pending=false, timer;
+  const hourly=q("#fp-hourly"), result=q("#fp-result"), bar=q("progress");
+  function controls(){
+    q("#fp-source").textContent=source||"Choose a file or folder";
+    q("#fp-folder").textContent=folder||"Choose a destination";
+    for(const key of ["source","folder","file"])button(key).disabled=pending||running||scheduled;
+    hourly.disabled=pending||running||scheduled;
+    button("stop").hidden=!scheduled&&!running;
+    button("stop").disabled=pending;
+    button("stop").textContent=scheduled?(running?"Pause & stop hourly":"Stop hourly"):"Pause";
+    button("run").disabled=pending||running||!source||!folder;
+    button("run").textContent=scheduled?"Sync now":hourly.checked?"Start hourly backup":"Copy / resume";
+    button("show").disabled=pending||!folder;
+    button("locks").disabled=pending||!source;
+  }
+  function render(r,first=false){
+    if(!dialog.open)return;
+    if(r.error&&!r.state){result.textContent=r.error;return;}
+    scheduled=!!r.hourly;
+    running=!!r.busy;
+    if(first){
+      source=running||scheduled?r.source||"":initial||r.source||"";
+      folder=r.folder||"";
+      hourly.checked=scheduled;
+    }
+    const detail=r.state?[r.state,r.name,r.copied+" copied",r.unchanged+" unchanged",r.skipped+" skipped",
+      r.resumed?Math.ceil(r.resumed/1024)+" KiB resumed":"",r.error,r.partial?"Partial file: "+r.partial:r.latest].filter(Boolean).join(" · "):"";
+    q("#fp-progress").textContent=detail;
+    bar.hidden=!running||!r.size;
+    bar.value=r.size?Math.min(100,100*r.done/r.size):0;
+    clearTimeout(timer);
+    if(running||scheduled)timer=setTimeout(refresh,running?600:10000);
+    controls();
+  }
+  async function refresh(){
+    if(!dialog.open)return;
+    if(pending){timer=setTimeout(refresh,600);return;}
+    try{render(await call("power_state"));}
+    catch{result.textContent="Could not refresh. Close and reopen File Power.";}
+  }
+  async function locks(path){
+    const r=await call("power_lockers",path);
+    result.textContent=r.error||r.apps.map(a=>a.name+" (PID "+a.pid+")").join(" · ")||"Windows reported no applications using this file.";
+  }
+  dialog.addEventListener("close",()=>{clearTimeout(timer);dialog.remove();});
+  dialog.addEventListener("click",async e=>{
+    const action=e.target.closest("[data-fp]")?.dataset.fp;
+    if(action==="close")return dialog.close();
+    if(!action||pending)return;
+    pending=true;
+    controls();
+    result.textContent="";
+    try{
+      if(action==="run")render(await call("power_start",source,folder,hourly.checked));
+      else if(action==="stop"){hourly.checked=false;render(await call("power_pause"));}
+      else if(action==="show")await call("files_open",folder);
+      else if(action==="locks")await locks(source);
+      else {
+        const path=await call(action==="file"?"power_pick":"pick_folder");
+        if(path){
+          if(action==="folder")folder=path;
+          else source=path;
+          if(action==="file")hourly.checked=false;
+        }
+      }
+    }catch{result.textContent="The action could not be completed.";}
+    finally{pending=false;controls();}
+  });
+  hourly.onchange=controls;
+  dialog.showModal();
+  pending=true;
+  controls();
+  try{
+    render(await call("power_state"),true);
+    if(inspect&&initial)await locks(initial);
+  }catch{result.textContent="File Power is unavailable.";}
+  finally{pending=false;controls();}
+}
+$("#fx-power")?.addEventListener("click",()=>fxPower());

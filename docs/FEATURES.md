@@ -11,6 +11,29 @@ This list covers the newest source. The published [Setup file](https://github.co
 - **Window layouts** saves positions for supported windows and can apply them by mode. Undo restores positions for windows that have not been moved again.
 - **Image viewer** opens local images with Focus, Filmstrip and Inspect layouts.
 
+## File Power
+
+Open **Files > File Power** or right-click a file or folder. Choose a separate local or USB
+destination. **Copy / resume** checks the contents, writes to a temporary file and verifies the
+copy before publishing it. To resume after an interruption, run the same pair again before
+starting any other copy. The local journal tracks one partial file at a time. If a source
+changes mid-copy, a partial file may remain beside the backup for manual inspection.
+
+- **Repeat hourly** immediately backs up one folder, then scans it once an hour while Lanes
+  is open. The timer restarts when Lanes starts. Pause stops the schedule and leaves existing
+  files intact. A different folder or replacement drive requires a new selection.
+- This is additive one-way sync. New files use their original names. Changed content gets
+  a separate filename containing a content identifier. Existing files are never overwritten
+  or deleted. Restore by copying the wanted version back using Files. No automatic pruning.
+- **Who is using this file?** asks Windows Restart Manager about one file. It lists reported
+  applications and process IDs without closing apps or forcing locks open. Windows cannot
+  identify every handle.
+- This copies ordinary local file data, modification times and Windows download markers.
+  It is not a system image. Windows permissions, additional data streams and open database
+  consistency are not backed up. Avoid actively edited data. Cloud placeholders, links
+  and junctions are skipped. EFS-encrypted files, protected locations, unavailable media,
+  write errors and insufficient free space stop the run. A 256 MiB free-space reserve applies.
+
 ## Modes and safety
 
 - **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.

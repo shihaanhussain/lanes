@@ -1388,3 +1388,14 @@ main > header { flex: none; min-height: 68px; height: auto; padding: 0 28px; dis
 @keyframes qs-arrive {from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:translateY(0)}}
 .qs-foot [role=status] {font-variant-numeric:tabular-nums}
 .qs-filters button:focus-visible,.qs-preview button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+
+#fx-power-panel{width:640px;border:1px solid var(--line);color:var(--ink)}
+#fx-power-panel .fp-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#fx-power-panel .fp-line b{margin-right:auto}
+#fx-power-panel :is(#fp-source,#fp-folder,#fp-progress,#fp-result){overflow-wrap:anywhere;padding:8px 0}
+#fx-power-panel :is(#fp-result,#fp-progress):empty{display:none}
+#fx-power-panel :is(#fp-source,#fp-folder){color:var(--muted);margin-bottom:10px}
+#fx-power-panel p{margin:12px 0;line-height:1.5}
+#fx-power-panel .acts{flex-wrap:wrap}
+#fx-power-panel progress{width:100%}
+#fx-power-panel::backdrop{background:#05091466}
