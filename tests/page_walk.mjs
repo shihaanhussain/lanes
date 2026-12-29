@@ -887,6 +887,8 @@ async function hardwareReview(){
     await bounds("macro editor","#macro-add");await bounds("device selector","#rgb-mode-dev");
     await check("Missing device accepted",'$("#rgb-mode-save").disabled');
     await js('shellGo("smooth");void 0');
+    await wait(240);
+    await js('$("#hi-game").value="Sample Game";$("#hi-game").dispatchEvent(new Event("change"));void 0');
     await bounds("pacing","#pace-rate");
     await js('$("#pace-rate").value="144";$("#pace-rate").dispatchEvent(new Event("change"));void 0');
     await check("Target missed count incorrect",'$("#pace").innerText.includes("300")');
