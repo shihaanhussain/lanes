@@ -3715,7 +3715,9 @@ function wireQuick() {
       b.onclick=()=>run(b,async()=>{
         if(!["on","off"].includes(state)) return apiCall("quick_open",name);
         if(live && !await ask("Turn off "+(name==="wifi"?"Wi-Fi":"Bluetooth")+"?",name==="wifi"?"This can disconnect your internet session.":"Connected keyboards, mice and headphones may stop working.","Turn off"))return;
-        await apiCall("radio_state",name,!live); if(name==="bluetooth")el("classic-list").textContent=""; await refresh();
+        await apiCall("radio_state",name,!live);
+        if(name==="bluetooth")clearClassic();
+        await refresh();
       });
     }
   }
@@ -3756,29 +3758,72 @@ function wireQuick() {
     }
   }
   on("mix-read",async()=>renderQuickMix(await apiCall("quick_mixer")));
-  async function classic(){
-    const mine=++classicRev, box=el("classic-list");
-    box.textContent="";
-    const devices=await apiCall("classic_audio");
-    if(mine!==classicRev || !panel.open)return;
-    if(!devices.length) box.textContent="No compatible audio endpoints found. Use Bluetooth settings to connect.";
-    for(const d of devices){
+  const classicPending=new Set();
+  let classicEpoch=0;
+  function clearClassic(){
+    ++classicEpoch;
+    ++classicRev;
+    el("classic-list").replaceChildren();
+  }
+  function renderClassic(devices, focusKey){
+    const box=el("classic-list"), active=document.activeElement;
+    const focused=box.contains(active)?active.dataset:null;
+    const key=focused?.classicKey||(active===document.body?focusKey:null);
+    const unavailable=!Array.isArray(devices);
+    box.textContent=unavailable?"Audio endpoints unavailable. Check Bluetooth settings.":
+      devices.length?"":"No compatible audio endpoints found. Use Bluetooth settings to connect.";
+    let nextFocus;
+    for(const d of devices||[]){
       const row=document.createElement("div");
-      row.className="toolrow"; row.append(d.name+(d.connected?" · connected":" · disconnected"));
-      for(const action of [!d.connected&&!d.auto?"once":null,d.auto?"stop":"auto"].filter(Boolean)){
+      row.className="toolrow";
+      const status=d.connected===null?"waiting for the device":d.connected?"connected":"disconnected";
+      row.append(d.name+" · "+status+(d.auto?" · auto reconnect on":""));
+      for(const action of [d.connected===false&&!d.auto?"once":null,d.auto?"stop":"auto"].filter(Boolean)){
         const b=document.createElement("button");
-        b.className="btn sm"; b.textContent={once:"Connect",auto:"Auto reconnect",stop:"Stop retrying"}[action];
-        b.onclick=()=>run(b,async()=>{
-          if(action==="auto" && !await ask("Reconnect "+d.name+"?","This may switch the audio connection away from another device. Retries stop when Lanes exits.","Start"))return;
-          const result=await apiCall("classic_audio",d.key,action);
-          note(action==="once"?(result?"Connection verified.":"Connection not confirmed. Check Bluetooth settings."):
-            action==="stop"?"Retries stopped.":"Reconnect enabled for this session.");
-          await classic();
-        });
+        const label={once:"Connect",auto:"Auto reconnect",stop:"Stop retrying"}[action];
+        b.className="btn sm";
+        b.textContent=label;
+        b.dataset.classicKey=d.key;
+        b.dataset.classicAction=action;
+        b.disabled=classicPending.has(d.key);
+        b.setAttribute("aria-label",label+" · "+d.name);
+        b.onclick=()=>{
+          if(b.disabled||classicPending.has(d.key))return;
+          const keepFocus=document.activeElement===b?d.key:null;
+          return run(b,async()=>{
+            const epoch=classicEpoch;
+            classicPending.add(d.key);
+            for(const other of row.querySelectorAll("button"))other.disabled=true;
+            let message="";
+            try{
+              if(action==="auto" && !await ask("Reconnect "+d.name+"?","This may switch the audio connection away from another device. Retries stop when Lanes exits.","Start"))return;
+              if(epoch!==classicEpoch||!panel.open)return;
+              const result=await apiCall("classic_audio",d.key,action);
+              message=action==="once"?(result?"Connection verified.":"Connection not confirmed. Check Bluetooth settings."):
+                action==="stop"?"Retries stopped.":result?.some(r=>r.key===d.key&&r.auto)?"Auto reconnect is on for this session.":"Auto reconnect stopped. Check Bluetooth settings.";
+            }catch(e){
+              message=e.message||String(e);
+            }finally{
+              classicPending.delete(d.key);
+              if(panel.open){
+                if(epoch===classicEpoch && message)note(message);
+                await classic(epoch===classicEpoch?keepFocus:null);
+              }
+            }
+          });
+        };
         row.append(b);
+        if(d.key===key && !b.disabled && (!nextFocus||focused?.classicAction===action))nextFocus=b;
       }
       box.append(row);
     }
+    if(key)(nextFocus||el("classic-read")).focus({preventScroll:true});
+  }
+  async function classic(focusKey){
+    const mine=++classicRev;
+    let devices;
+    try{devices=await apiCall("classic_audio");}catch{devices=null;}
+    if(mine===classicRev && panel.open)renderClassic(devices,focusKey);
   }
   on("classic-read",classic);
   async function paired(){
@@ -3805,9 +3850,10 @@ function wireQuick() {
         }
         b.onclick=()=>run(b,async()=>{
           if(!await ask("Remove "+d.name+"?", "Windows will forget this "+d.kind+" pairing. You must pair again to reconnect. Have another input device ready if this is a keyboard or mouse.","Remove"))return;
-          const after=await apiCall("bluetooth_remove",d.id); el("classic-list").textContent="";
+          const after=await apiCall("bluetooth_remove",d.id);
+          clearClassic();
           note(after.some(x=>x.id===d.id)?"Removal not verified. Refresh to check.":"Removed "+d.name);
-          await paired();
+          await Promise.all([paired(),el("classic").open?classic():null]);
         });
       }
     }catch{box.textContent="Use Bluetooth settings to manage pairings.";}
@@ -3951,7 +3997,7 @@ function wireQuick() {
   }
   panel.addEventListener("close",()=>{clearTimeout(mediaTimer);++mediaRev;++screenRev;el("track").textContent="Looking for a player…";el("playback").replaceChildren();el("playback").dataset.sig="";});
   async function refresh(){
-    await Promise.allSettled([readBar(),apiCall("keep_awake").then(awake),player(),screens(),radios(),wifi(),paired(),apiCall("battery_saver").then(battery),
+    await Promise.allSettled([el("classic").open?classic():null,readBar(),apiCall("keep_awake").then(awake),player(),screens(),radios(),wifi(),paired(),apiCall("battery_saver").then(battery),
       apiCall("audio_devices").then(audio).catch(()=>{el("audio").hidden=true;note("Audio unavailable. Use Windows Sound settings.");})]);
   }
   let barState;
@@ -4009,6 +4055,7 @@ function wireQuick() {
     };
   }
   panel.addEventListener("close",()=>{
+    clearClassic();
     panel.querySelector(".dashboard-target")?.classList.remove("dashboard-target");
     const back=quickOpener; quickOpener=null;
     back?.focus?.({preventScroll:true});

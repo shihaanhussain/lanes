@@ -1063,8 +1063,8 @@
     <section>
       <div class="card-head"><h3>Bluetooth</h3><div class="spacer"></div><button class="btn sm" disabled id="q-bluetooth">Checking…</button></div>
       <div id="q-paired" class="small"></div>
-      <details><summary>Classic Bluetooth audio</summary>
-        <p class="small muted">Auto reconnect retries while Lanes is open. It stops after five failures, when you remove a pairing here or when you turn Bluetooth off here.</p>
+      <details id="q-classic"><summary>Classic Bluetooth audio</summary>
+        <p class="small muted">Auto reconnect keeps checking if Windows temporarily loses the device. It stops after five failed checks, when Bluetooth turns off, when you remove a pairing here or when you quit Lanes.</p>
         <button class="btn sm" id="q-classic-read">Check audio devices</button>
         <div id="q-classic-list" class="small" role="status"></div>
       </details>

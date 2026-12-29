@@ -1666,6 +1666,48 @@ async function runAll() {
     assert.equal(group.disabled, true);
   });
 
+  await test("F43", "Bluetooth actions stay independent through refresh, reopen and enumeration failure", async () => {
+    const doc = new FakeDoc(), panel = {open:true}, messages = [], calls = [];
+    doc.body.innerHTML = '<button id="classic-read"></button><div id="classic-list"></div>';
+    const el = id => doc.querySelector("#"+id), list = el("classic-list");
+    const connect = deferred(), rows = [{key:"a",name:"A",connected:false,auto:false},
+                                        {key:"b",name:"B",connected:true,auto:true}];
+    let inventory = () => rows;
+    const api = async (_, key, action) => {
+      if (!key) return inventory();
+      calls.push([key, action]);
+      if (action === "once") return connect.promise;
+      rows[1].auto = false;
+      return rows;
+    };
+    const block = appJs.slice(appJs.indexOf("  const classicPending="),appJs.indexOf("  async function paired()"));
+    const {classic, clearClassic} = Function("document","panel","el","apiCall","note","run","on",
+      "let classicRev=0;" + block + ";return {classic,clearClassic}")(
+      doc,panel,el,api,msg => messages.push(msg),(_,fn) => fn(),() => {});
+    const button = action => list.querySelectorAll("button").find(b => b.dataset.classicAction === action);
+    await classic();
+    const reading = classic();
+    button("stop").focus();
+    await reading;
+    assert.equal(doc.activeElement, button("stop"));
+    const attempt = button("once").onclick();
+    await button("stop").onclick();
+    assert.deepEqual(calls, [["a","once"],["b","stop"]]);
+    panel.open=false;
+    clearClassic();
+    panel.open=true;
+    await classic();
+    assert.equal(button("once").disabled,true);
+    connect.resolve(true);
+    await attempt;
+    assert.equal(button("once").disabled,false);
+    inventory = () => { throw Error("unavailable"); };
+    await button("once").onclick();
+    assert.equal(messages.at(-1),"Connection verified.");
+    assert.match(list.textContent,/endpoints unavailable/);
+    assert.equal(list.querySelectorAll("button").length,0);
+  });
+
   const passed = results.filter(r => r.ok).length;
   console.log(`\n${passed}/${results.length} passed`);
   if (passed !== results.length) process.exitCode = 1;

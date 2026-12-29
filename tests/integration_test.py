@@ -1,8 +1,8 @@
 """Emulated Windows endpoints, per-game overrides and multi-adapter queue tests."""
 from pathlib import Path
-import sys, unittest, threading, time
+import sys, unittest, time
 from types import SimpleNamespace as NS
-from unittest.mock import patch,Mock
+from unittest.mock import call,patch,Mock
 sys.path.insert(0,sys.argv[1])
 import graphics_cards as cards, endpoint_tools as audio, thermal_panel as therm
 import graphics_pref as prefs, store, controls, ai_launch, lanes, psutil
@@ -52,22 +52,109 @@ class Tests(unittest.TestCase):
         self.assertTrue(audio.classic_adapter(r"\\?\BTHENUM#abc"))
         self.assertFalse(audio.classic_adapter(r"\\?\USB#Audio_BTHENUM#abc"))
         self.assertFalse(audio.classic_adapter("BTHENUM"))
-        with patch.object(audio,"lookup",return_value=None):
-            with self.assertRaises(ValueError):audio.bluetooth("gone","auto")
-        with self.assertRaises(ValueError):audio.bluetooth("x","unknown")
+        with patch.object(audio,"radio_off",return_value=False),patch.object(audio,"lookup",return_value=None) as lookup:
+            with self.assertRaises(ValueError):
+                audio.bluetooth("f"*24,"auto")
+            for key,action in [("x","auto"),("f"*25,"stop"),("0"*24,"unknown"),("0"*24,None)]:
+                with self.assertRaises(ValueError):
+                    audio.bluetooth(key,action)
+            lookup.assert_called_once_with("f"*24)
 
     def test_retry_cutoff(self):
+        # Both an absent endpoint and a failed driver request consume one check.
+        key="1"*24
+        for current in (None,({"connected":False},"id")):
+            with self.subTest(current=current):
+                stop=Mock(is_set=lambda:False,wait=Mock(return_value=False))
+                session=audio.Reconnect("Headset",stop)
+                with patch.dict(audio._watch,{key:session}),patch.object(audio,"radio_off",return_value=False), \
+                        patch.object(audio,"lookup",return_value=current) as read, \
+                        patch.object(audio,"connect",return_value=False) as attempt:
+                    audio.watch(key,session)
+                    self.assertEqual(read.call_args_list,[call(key)]*5)
+                    self.assertEqual(attempt.call_args_list,[call(key,stop)]*5 if current else [])
+                    self.assertEqual(stop.wait.call_args_list,[call(n) for n in (30,60,90,120)])
+                    self.assertNotIn(key,audio._watch)
+
+    def test_retry_original_endpoint_after_it_returns(self):
+        key="2"*24
         stop=Mock(is_set=lambda:False)
-        audio._watch["x"]=stop
-        with patch.object(audio,"lookup",return_value=({"connected":False},"id")),patch.object(audio,"connect",return_value=False) as attempt:
-            audio.watch("x",stop)
-            self.assertEqual(attempt.call_count,5)
-            self.assertEqual(stop.wait.call_count,4)
-            self.assertNotIn("x",audio._watch)
-        event=threading.Event()
-        audio._watch["x"]=event
-        audio.cancel_all()
-        self.assertTrue(event.is_set())
+        stop.wait.side_effect=[False,False,True]
+        session=audio.Reconnect("Headset",stop)
+        with patch.dict(audio._watch,{key:session}),patch.object(audio,"radio_off",return_value=False), \
+                patch.object(audio,"lookup",side_effect=[None,({"connected":False},"id"),None]), \
+                patch.object(audio,"connect",return_value=True) as attempt:
+            audio.watch(key,session)
+            attempt.assert_called_once_with(key,stop)
+            self.assertEqual(stop.wait.call_args_list,[call(n) for n in (30,25,30)])
+            self.assertNotIn(key,audio._watch)
+
+    def test_retry_does_no_work_when_cancelled_or_radio_is_off(self):
+        key="3"*24
+        with patch.object(audio,"radio_off",return_value=True) as radio, \
+                patch.object(audio,"lookup") as lookup,patch.object(audio,"connect") as attempt:
+            session=audio.Reconnect("Headset")
+            with patch.dict(audio._watch,{key:session}):
+                audio.cancel_all()
+                self.assertTrue(session.stop.is_set())
+                audio.watch(key,session)
+                radio.assert_not_called()
+            with patch.dict(audio._watch,{key:audio.Reconnect("Headset")}):
+                audio.watch(key,audio._watch[key])
+                self.assertNotIn(key,audio._watch)
+            lookup.assert_not_called()
+            attempt.assert_not_called()
+
+    def test_stalled_lookup_cannot_delay_stop_or_resurrect_a_cancelled_watcher(self):
+        import threading
+        first,second="1"*24,"2"*24
+        previous=audio.Reconnect("Speaker")
+        entered,release=threading.Event(),threading.Event()
+        def stalled(key):
+            entered.set()
+            release.wait(3)
+            return ({"name":"Headset"},"adapter")
+        with patch.dict(audio._watch,{first:previous},clear=True),patch.dict(audio._starting,{},clear=True), \
+                patch.object(audio,"radio_off",return_value=False),patch.object(audio,"lookup",stalled), \
+                patch.object(audio.sound_modes,"audio",return_value=nullcontext(None)), \
+                patch.object(audio,"endpoints",return_value=[]),patch.object(audio,"watch") as worker:
+            start=threading.Thread(target=audio.bluetooth,args=(second,"auto"))
+            stop=threading.Thread(target=audio.bluetooth,args=(first,"stop"))
+            start.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                stop.start()
+                self.assertTrue(previous.stop.wait(1))
+                audio.cancel_all()
+            finally:
+                release.set()
+                start.join(3)
+                if stop.ident: stop.join(3)
+            worker.assert_not_called()
+            self.assertFalse(audio._watch)
+            self.assertFalse(audio._starting)
+
+    def test_missing_endpoint_can_be_stopped_from_quick_controls(self):
+        key="4"*24
+        visible={"key":key,"name":"Headset","connected":False}
+        api=controls.Controls()
+        with patch.object(audio.sound_modes,"audio",return_value=nullcontext(None)), \
+                patch.object(audio,"endpoints",return_value=[(visible,"adapter")]) as endpoints, \
+                patch.object(audio,"radio_off",return_value=False),patch.object(audio.threading,"Thread") as thread:
+            self.addCleanup(audio.cancel_all)
+            self.assertEqual(api.classic_audio(),[dict(visible,auto=False)])
+            thread.assert_not_called()
+            self.assertEqual(api.classic_audio(key,"auto"),[dict(visible,auto=True)])
+            session=audio._watch[key]
+            self.assertEqual(api.classic_audio(key,"auto"),[dict(visible,auto=True)])
+            thread.return_value.start.assert_called_once()
+            endpoints.return_value=[]
+            self.assertEqual(api.classic_audio(),[dict(visible,connected=None,auto=True)])
+            endpoints.side_effect=OSError
+            self.assertEqual(api.classic_audio(),[dict(visible,connected=None,auto=True)])
+            self.assertIsNone(api.classic_audio(key,"stop"))
+            self.assertTrue(session.stop.is_set())
+            self.assertNotIn(key,audio._watch)
 
     def test_connection_verification(self):
         import win_audio

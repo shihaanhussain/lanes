@@ -1,6 +1,7 @@
 """Bounded, opt-in Classic Bluetooth audio reconnection and hardware tone controls."""
 import math,threading,time
 from contextlib import suppress
+from dataclasses import dataclass, field
 import store,sound_modes,quick
 from _ctypes import COMError
 
@@ -50,53 +51,112 @@ def connect(key,stop=None):
             return True
     return False
 
+@dataclass
+class Reconnect:
+    name: str
+    stop: threading.Event = field(default_factory=threading.Event)
+
+
 _lock=threading.RLock()
 _watch={}
+_starting={}
+_reconnect_errors=(OSError,COMError,ValueError,RuntimeError)
+
+
 def cancel_all():
     with _lock:
-        for stop in _watch.values():
-            stop.set()
+        for session in _watch.values():
+            session.stop.set()
         _watch.clear()
+        _starting.clear()
 
-def watch(key,stop):
-    # Back off and release after five unsuccessful attempts. Active devices are never disconnected.
+
+def radio_off():
+    return quick.run(quick.radios()).get("bluetooth") in ("off","disabled")
+
+
+def watch(key,session):
+    # Count a missing endpoint as a failed check. Only the original endpoint may reconnect.
     failed=0
+    stop=session.stop
     try:
-        while not stop.is_set() and failed<5:
+        while not stop.is_set():
             try:
-                current=lookup(key)
-                if not current or stop.is_set():
+                if radio_off() or stop.is_set():
                     break
-                if current[0]["connected"] or connect(key,stop):
+                current=lookup(key)
+                if current and (current[0]["connected"] or connect(key,stop)):
                     failed=0
                 else:
                     failed+=1
-            except (OSError,COMError,ValueError,RuntimeError):
+            except _reconnect_errors:
                 failed+=1
-            if failed<5:
-                stop.wait(25 if not failed else min(180,30*failed))
+            if failed==5 or stop.wait(25 if not failed else min(180,30*failed)):
+                break
     finally:
         with _lock:
-            if _watch.get(key) is stop:
+            if _watch.get(key) is session:
                 _watch.pop(key,None)
 
+
 def bluetooth(key=None,action=None):
-    if action is not None:
-        if not isinstance(key,str) or action not in ("once","auto","stop"):
+    if key is not None or action is not None:
+        if (not isinstance(key,str) or len(key)!=24 or
+                any(c not in "0123456789abcdef" for c in key) or action not in ("once","auto","stop")):
             raise ValueError("Choose a Bluetooth audio action.")
         if action=="once":
             return connect(key)
-        if action=="auto" and not lookup(key):
-            raise ValueError("Refresh the audio list.")
+        if action=="stop":
+            with _lock:
+                _starting.pop(key,None)
+                session=_watch.pop(key,None)
+                if session:
+                    session.stop.set()
+        else:
+            # A driver lookup may stall. Reserve this key, not the shared
+            # lock. Stop and radio-off invalidate an in-flight reservation.
+            ticket=object()
+            with _lock:
+                start=key not in _watch and key not in _starting
+                if start:
+                    _starting[key]=ticket
+            if start:
+                try:
+                    if radio_off():
+                        raise ValueError("Check Bluetooth and refresh the audio list.")
+                    hit=lookup(key)
+                    if hit is None:
+                        raise ValueError("This Bluetooth audio endpoint is no longer available.")
+                    with _lock:
+                        if _starting.get(key) is ticket:
+                            session=Reconnect(hit[0]["name"])
+                            _watch[key]=session
+                            try:
+                                threading.Thread(target=watch,args=(key,session),daemon=True).start()
+                            except RuntimeError:
+                                _watch.pop(key,None)
+                                raise RuntimeError("Could not start automatic reconnect.") from None
+                finally:
+                    with _lock:
+                        if _starting.get(key) is ticket:
+                            _starting.pop(key)
+    try:
+        with sound_modes.audio() as A:
+            visible={row["key"]:row for row,_ in endpoints(A)}
+    except _reconnect_errors:
         with _lock:
-            if action=="stop":
-                old=_watch.pop(key,None)
-                if old:old.set()
-            elif key not in _watch:
-                _watch[key]=stop=threading.Event()
-                threading.Thread(target=watch,args=(key,stop),daemon=True).start()
-    with sound_modes.audio() as A:
-        return [dict(row,auto=row["key"] in _watch) for row,_ in endpoints(A)]
+            # A failed read must still leave a way to stop any running watcher.
+            if not _watch:
+                if action=="stop":
+                    return None  # stop succeeded, inventory could not be read
+                raise
+        visible={}
+    with _lock:
+        rows=[dict(row,auto=key in _watch) for key,row in visible.items()]
+        rows.extend(dict(key=key,name=session.name,connected=None,auto=True)
+                    for key,session in _watch.items() if key not in visible)
+    return rows
+
 
 def describe(control):
     n=control.Count()
