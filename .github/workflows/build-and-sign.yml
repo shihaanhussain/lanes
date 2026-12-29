@@ -41,8 +41,7 @@ jobs:
 
       - name: Syntax-check all frontend JS & run JS unit tests
         run: |
-          Get-ChildItem web\*.js | ForEach-Object { node --check $_.FullName }
-          if (Test-Path tests\network_watch_test.cjs) { node tests\network_watch_test.cjs }
+          python -B tests/run_frontend.py
 
       - name: Run full source test suites
         run: python -B tests/run_checks.py

@@ -18,8 +18,7 @@ jobs:
       - run: python -m pip install -r build/requirements.txt
       - name: Check all frontend JS and Node tests
         run: |
-          Get-ChildItem web\*.js | ForEach-Object { node --check $_.FullName }
-          node tests\network_watch_test.cjs
+          python -B tests/run_frontend.py
       - run: python -B tests/run_checks.py
       - name: Verify PyInstaller packaging
         env:
