@@ -59,7 +59,12 @@ function apply() {
   qa("[data-lk]", look).forEach(b => { const k = b.dataset.lk, v = b.dataset.to; b.setAttribute("aria-pressed", String(k === "theme" ? isTheme(THEMES[v]) : k === "colour" ? v === c : k === "light" ? v.toLowerCase() === light() : P[k] === v)); });
   q("#lk-name").textContent = Object.keys(COLOURS).find(n => COLOURS[n] === c) || "Your own " + c; own.value = c; own.parentElement.classList.toggle("on", !Object.values(COLOURS).includes(c));
   for (const k of ["bar", "frame", "move"]) { const g = q(`[aria-label="${k}"]`, look); g.hidden = g.previousElementSibling.hidden = !(k === "frame" ? framed() : on()); }
-  if (on() && P.style !== "Matrix") beat(); else q("#lv-now").classList.remove("on");
+  if (on() && P.style !== "Matrix") beat();
+  else {
+    clearTimeout(next); clearTimeout(frame);
+    rate = at = 0; flow.fill(0);
+    lineNow.classList.remove("on"); area.classList.remove("on");
+  }
 }
 const save = () => { try { localStorage.setItem("lanes-style", JSON.stringify(P)); } catch { toast("This look will last until Lanes closes."); } };
 const paint = c => { Look.L.own = c; Look.apply(); Look.save(); apply(); };

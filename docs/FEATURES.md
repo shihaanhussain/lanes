@@ -2,6 +2,15 @@
 
 This list covers the newest source. The published [Setup file](https://github.com/shihaanhussain/lanes/releases/latest) can be older. Hardware controls depend on what your PC supports.
 
+## Home and everyday tools
+
+- **Dot Matrix** is the default for new profiles. Settings / Look includes six palettes, the original Lanes theme and three typewriter fonts. Saved appearance choices carry over.
+- **Quick Search** opens with Ctrl+K. Enable Ctrl+Alt+K in Settings to use it from other apps while Lanes runs.
+- **Archives** previews 7z and RAR files on supported Windows builds. Extraction skips unsafe paths and keeps existing files. Empty folders are omitted.
+- **Clipboard history** starts off. When enabled, it keeps text locally, respects private clipboard markers and filters likely secrets. Unmarked passwords can still be captured. Clear history or turn it off at any time.
+- **Window layouts** saves positions for supported windows and can apply them by mode. Undo restores positions for windows that have not been moved again.
+- **Image viewer** opens local images with Focus, Filmstrip and Inspect layouts.
+
 ## Modes and safety
 
 - **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.

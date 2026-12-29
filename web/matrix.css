@@ -85,3 +85,7 @@
 [data-style=Matrix] .app #kit-controls #kit-browser h3{color:var(--ink)!important}
 
 
+@media(max-width:1100px){
+  [data-style=Matrix] #workspace-nav #logo img{display:block}
+  [data-style=Matrix] .app[data-workspace=sidebar] #workspace-nav [data-ws][aria-current=page]{background:var(--soft-2)}
+}

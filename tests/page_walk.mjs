@@ -568,6 +568,12 @@ async function matrixTest(){
     await wait(180);
     await check("Matrix tool row at "+width,`$("#matrix-tools").children.length===6 && Boolean($("#matrix-tools").offsetWidth)===${width>=1200} && $("#h").scrollWidth <= $("#h").clientWidth+1`);
   }
+  await check("Collapsed sidebar lost its identity",`$("#workspace-nav #logo img").offsetWidth>0 && getComputedStyle($("#workspace-nav [data-ws][aria-current=page]")).backgroundColor!=="rgba(0, 0, 0, 0)"`);
+  await js(`document.querySelector('[data-lk=style][data-to=Terminal]').click()`);
+  await wait(300);
+  await js(`$("#lv-dl").classList.add("on");$("#lv-now").classList.add("on");document.querySelector('[data-lk=style][data-to=Matrix]').click()`);
+  await wait(300);
+  await check("Matrix retained obsolete download readings",'!$("#lv-dl.on, #lv-now.on")');
   for(const theme of ["Dot Cobalt","Dot Sage","Dot Rose","Dot Sand","Dot Midnight","Lanes"]){
     await js(`document.querySelector('[data-to="${theme}"][data-lk=theme]').click()`);
     await wait(300);
