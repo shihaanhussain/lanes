@@ -31,7 +31,7 @@ You need **64-bit Windows 11**. Lanes installs for your account only and doesn't
 | Install | Good to know |
 |---|---|
 | **[With Python](#the-python-way)** | Five steps to paste. Gives you the newest version, and works where Windows blocks the Setup file. |
-| **[Setup file](https://github.com/shihaanhussain/lanes/releases/latest)** | Double-click `Lanes-Setup-<version>.exe`. No Python needed, but it can be an older version. |
+| **[Setup file](https://github.com/shihaanhussain/lanes/releases/latest)** | Double-click `Lanes-Setup-<version>.exe`. No Python needed, and it also updates, repairs or uninstalls Lanes. It can be a little older than the Python way. |
 
 The Setup file isn't signed yet, so Smart App Control blocks it on some PCs. If that happens, leave Smart App Control on and use Python. Windows trusts the signed Python that runs Lanes, so nothing in Windows' security has to be turned off.
 
@@ -86,7 +86,11 @@ cd lanes
 
 ### Update, repair or uninstall
 
-**Update or repair:** press **Quit** in Lanes (the X only hides it), then do steps 3, 4 and 5 again. Your modes and settings are kept.
+Press **Quit** in Lanes first (the X only hides it). Your modes and settings are kept.
+
+**Update or repair with Python:** do steps 3, 4 and 5 again.
+
+**Update or repair with the Setup file:** download the [newest one](https://github.com/shihaanhussain/lanes/releases/latest), open it and choose **Update** or **Repair**.
 
 **Uninstall:** press **Quit** in Lanes, then open **Settings > Apps > Installed apps > Lanes > Uninstall**. Your settings stay in the `.lanes` folder in your user folder. Delete that folder to remove them too.
 
@@ -119,7 +123,7 @@ pythonw -B lanes_app.pyw --selftest report.json
 
 Lanes has no account, adverts or usage tracking, and nothing about you or your PC is sent to its makers.
 
-Lanes connects to the internet by itself for one thing: at start and every 6 hours it asks GitHub whether a newer version is out. GitHub sees your IP address, as with any visit. Nothing is installed until you choose to.
+Lanes connects to the internet by itself for one thing: at start and every 6 hours it asks GitHub whether a newer version is out. GitHub sees your IP address, as with any visit. Nothing is installed until you choose to, and since 1.71.0 Lanes refuses an update that doesn't carry Lanes' own signature.
 
 Everything else goes out only when you use or switch on that feature:
 
@@ -133,7 +137,12 @@ Lanes changes Windows settings only when you choose it, and Undo puts them back 
 
 ## Code signing policy
 
-Releases aren't signed yet. Lanes is preparing to ask SignPath Foundation for a free certificate for open source projects. Once it is accepted, this will apply:
+There are two kinds of signature, and Lanes has one of them so far:
+
+- **Lanes' own update signature: yes, since 1.71.0.** Lanes checks it before it installs an update.
+- **A Windows publisher signature: not yet.** This is the one Windows looks for, so it may still warn about the Setup file or block it.
+
+For the second, Lanes is preparing to ask SignPath Foundation for a free certificate for open source projects. Once it is accepted, this will apply:
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 

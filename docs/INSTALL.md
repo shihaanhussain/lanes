@@ -62,6 +62,8 @@ py -3.14 -B build\install_runtime.py
 | `Smart App Control blocked an app` | You opened the Setup file or `Lanes.exe`. Use the Python way. |
 | `No such file or directory: build\requirements.txt` | You're in the wrong folder. Run the last line of step 3 again. |
 | Lanes asks for WebView2 | Install Microsoft's free [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (Evergreen). Windows 11 normally has it. |
+| `The update signature is invalid` | Nothing was installed. Get the file again from [Releases](https://github.com/shihaanhussain/lanes/releases/latest). |
+| Lanes asks to refresh its administrator helper | Normal after an update if you use the tweaks that need an administrator. They wait until you say yes. |
 | Old screens after an update | Press **Quit** in Lanes and open it again. |
 
 Still stuck? [Open an issue](https://github.com/shihaanhussain/lanes/issues) with the message you saw. Leave out personal details.

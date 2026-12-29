@@ -7,6 +7,10 @@ This list covers the newest source. The published [Setup file](https://github.co
 - **15 Activity Modes + Custom Modes**: Gaming, Baseline, Code, Focus, Motion design, Animation, 3D & Rendering, Video editing, Streaming, Music, Battery Saver, Meetings, Local AI, Presenting, and Photo Editing.
 - **Anti-Cheat Safe by Design**: Zero game injection, zero custom kernel drivers, never modifies Vanguard, FACEIT, EAC, or BattlEye. Crash watcher restores every paused process, power setting, mouse/audio profile, and desktop GPU fan target automatically.
 
+- **A careful way back**: a new refresh rate is only a trial. It goes back by itself unless you keep it, even if Lanes is closed halfway. Mouse changes wait while FACEIT is running.
+- **Your history and backups**: Lanes keeps every session unless you set a limit in Settings, and backs up its database before an upgrade.
+- **Light when you're not using it**: Home's moving background rests after ten seconds. In the tray the window goes to sleep, and after ten minutes it gives its memory back, unless you left something unfinished.
+
 ## Hardware, screens and sound
 
 - **Laptop & Desktop Hardware Controls**: Windows power plan/policy overrides, Lenovo Legion thermal presets, EnergyDrv Conservation (charge limit) & Rapid Charge, GPU MUX / iGPU switching, custom fan curve designer + Legion firmware table apply, NVML desktop GPU fan control, and keyboard lighting.
