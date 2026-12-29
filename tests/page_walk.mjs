@@ -154,7 +154,7 @@ function setup(instrument,examiner) {
   };
   w.curve=()=>{ fixtures.mouse.spec={kind:"formula",mode:"natural",params:{},sens:1,gain:true}; fixtures.mouse_curve={pts:[[0,1],[40,1]]}; };
   Object.assign(fixtures,{
-    archive_pick:"",archive_folder:"",archive_jobs:[],archive_discard:null,
+    power_state:{},power_pick:"",power_lockers:{apps:[]},power_start:{},power_pause:{},archive_pick:"",archive_folder:"",archive_jobs:[],archive_discard:null,
     viewer_pick:"",clips_state:{enabled:false,revision:0,items:[]},
     layouts_state:{windows:[],screens:[{id:"main",primary:true,area:[0,0,1920,1040]}],modes:["Code"],layouts:[],undo:false}
   });
