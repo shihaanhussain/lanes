@@ -8,6 +8,7 @@ import mouse_prog as mp, store
 
 class FakeHIDMouse:
     dev, pid = 1, 0xC094
+    unit = bytes.fromhex("12345678")
 
     def __init__(self):
         self.ch = self
@@ -44,9 +45,11 @@ class FakeHIDMouse:
         return True
 
     def index(self, feat):
-        return {0x8100: 10, 0x1B04: 12}.get(feat)
+        return {0x8100: 10, 0x1B04: 12, 0x0003: 9 if self.unit is not None else None}.get(feat)
 
     def request(self, dev, idx, op, data=b""):
+        if idx == 9 and op == 0:
+            return bytes([2]) + self.unit + bytes(11)
         if idx == 10:  # 0x8100 onboard
             if op == 0:
                 return self.descriptor
@@ -225,6 +228,39 @@ class MouseProgTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mp.remap_button(83,86,expected=expected)
             self.assertEqual(mp.remap_button(83,undo=True)["remap"],83)
+
+    def test_repaired_receiver_same_model_and_missing_identity(self):
+        m = FakeHIDMouse()
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            original = mp.list_remappable_buttons()["device"]
+            mp.remap_button(83, 86, expected=dict(device=original, remap=83))
+            # The new mouse reports the same assignment and receiver slot.
+            m.unit = bytes.fromhex("12345679")
+            replacement = mp.list_remappable_buttons()
+            self.assertNotEqual(original, replacement["device"])
+            self.assertFalse(replacement["undo"])
+            with self.assertRaises(ValueError):
+                mp.remap_button(83, 83, expected=dict(device=original, remap=86))
+            with self.assertRaises(ValueError):
+                mp.remap_button(83, undo=True)
+            for unit in (None, bytes(4), bytes([255])*4, b""):
+                m.unit = unit
+                for undo in (True, False):
+                    with self.assertRaises((ValueError, RuntimeError)):
+                        mp.remap_button(83, 83, undo=undo)
+            self.assertEqual(m.remaps[83], 86)
+            m.unit = FakeHIDMouse.unit
+            self.assertTrue(mp.list_remappable_buttons()["undo"])
+            # Re-pair after the first read but before the write.
+            request = m.request
+            def change(dev, idx, op, data=b""):
+                result = request(dev,idx,op,data)
+                if idx == 9:
+                    m.unit = bytes.fromhex("12345679")
+                return result
+            with patch.object(m, "request", side_effect=change), self.assertRaisesRegex(ValueError, "before the write"):
+                mp.remap_button(83, undo=True)
+            self.assertEqual(m.remaps[83], 86)
 
     def test_inert_import_and_stop(self):
         import json
