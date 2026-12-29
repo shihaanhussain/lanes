@@ -9,12 +9,22 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 src, scratch = map(Path, sys.argv[1:])
+# Establish isolation before importing the store, even under python -O.
+root = Path.cwd().resolve(strict=True)
+profile = root / "profile"
+database = profile / "lanes.db"
+if (not root.name.startswith("lanes-suite-") or scratch.resolve() != root / "scratch"
+        or profile.resolve() != profile or database.resolve() != database
+        or os.environ.get("LANES_HOME") != str(profile) or os.environ.get("LANES_DB") != str(database)
+        or database.exists() or scratch.exists()):
+    raise RuntimeError("Run with tests/run_checks.py in a fresh disposable profile.")
 sys.path.insert(0, str(src))
 import cleaner
 import store
 import tobin
 
-assert store.DB.is_relative_to(scratch.parent), "Run with tests/run_checks.py."
+if store.HOME != profile or store.DB != database:
+    raise RuntimeError("Test store escaped the disposable profile.")
 
 # Load only the bridge method so the app never starts and WebView never opens.
 tree = ast.parse((src / "lanes_app.pyw").read_text(encoding="utf8"))
@@ -64,7 +74,9 @@ assert tobin.keep_list() == [str(old), entry]
 assert tobin.kept(chosen) and tobin.kept(chosen.parent) and not tobin.kept(neighbor)
 assert "keep list" in tobin.refuse(chosen)
 cleaner.set_keep(tobin.keep_list())
-assert cleaner.is_kept(chosen) and not cleaner.is_kept(neighbor)
+assert cleaner.is_kept(chosen) and cleaner.is_kept(chosen.parent) and not cleaner.is_kept(neighbor)
+assert cleaner._units(str(scratch), {}, float("inf")) == []
+assert [row[0] for row in cleaner._units(str(chosen.parent), {}, float("inf"))] == [str(neighbor)]
 
 # Malformed names stop before the filesystem is touched.
 with patch.object(tobin.os, "lstat", side_effect=AssertionError("invalid path reached the filesystem")):
@@ -90,6 +102,20 @@ def linked_parent(path):
 
 with patch.object(tobin.os, "lstat", side_effect=linked_parent):
     assert tobin.keep_file(str(chosen)) == "Pick an existing file on a local drive."
+
+# A newly redirected parent must be rejected, even if it is on the same drive.
+seen_parent = 0
+def swapped_parent(path):
+    global seen_parent
+    if path == str(neighbor.parent):
+        seen_parent += 1
+        if seen_parent > 1:
+            return SimpleNamespace(st_file_attributes=tobin.REPARSE)
+    return real_lstat(path)
+
+with patch.object(tobin.os, "lstat", side_effect=swapped_parent):
+    assert tobin.keep_file(str(neighbor)) == "Pick an existing file on a local drive."
+assert tobin.keep_list() == [str(old), entry]
 
 # Duplicate concurrent requests produce a single list entry.
 with ThreadPoolExecutor(max_workers=2) as pool:

@@ -79,20 +79,35 @@ def keep_file(path):
     if ctypes.windll.kernel32.GetDriveTypeW(current) != 3:
         return error
     try:
+        checked = []
         for part in parts:
             current = os.path.join(current, part)
             info = os.lstat(current)
             if info.st_file_attributes & REPARSE:
                 return error
+            checked.append((current, info))
         if not stat.S_ISREG(info.st_mode):
             return error
-        # Expand Windows short names so a normal cleanup scan sees the same entry.
-        current = os.path.realpath(current, strict=True)
+        # Expand short names without resolving a newly inserted junction to
+        # its target. Only the selected path may become a keep-list entry.
+        buf = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetLongPathNameW(current, buf, len(buf))
+        if not 0 < size < len(buf):
+            return error
+        expanded = buf.value
+        if os.path.splitdrive(expanded)[0].lower() != drive.lower():
+            return error
+        # Reject replacements during expansion, including a same-drive
+        # junction and a file replaced under the original name.
+        for component, before in checked:
+            after = os.lstat(component)
+            if after.st_file_attributes & REPARSE or not os.path.samestat(before, after):
+                return error
+        if not os.path.samestat(info, os.lstat(expanded)):
+            return error
     except (OSError, ValueError):
         return error
-    if os.path.splitdrive(current)[0].lower() != drive.lower():
-        return error
-    return _keep_add(current, limit=1000)
+    return _keep_add(expanded, limit=1000)
 
 
 def keep_remove(path):
