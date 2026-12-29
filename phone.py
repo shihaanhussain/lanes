@@ -867,11 +867,11 @@ def _open(api, in_game, show, folder, port):
 
 def _keep(*args):
     """While it is wanted: open it, close it when the network changes, and open it again on a home network."""
-    tried = None
+    tried, missed = None, None
     while not _quit.is_set() and wanted():
         s = _server
         if s and not s.closed.is_set():
-            tried = None  # when it closes, look again straight away
+            tried, missed = None, None  # when it closes, look again straight away
             try:
                 s.guard()
             except _Refused:
@@ -881,7 +881,14 @@ def _keep(*args):
             if now != tried:
                 # A successful listener can close before the next tick. Never
                 # treat that success as a failed attempt on the same network.
-                tried = None if _open(*args) else now
+                if _open(*args):
+                    tried, missed = None, None
+                elif missed != now:
+                    # The adapter may have vanished during bind. Recheck the
+                    # private network once next tick before normal backoff.
+                    tried, missed = None, now
+                else:
+                    tried = now
         _quit.wait(5)
 
 

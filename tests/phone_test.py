@@ -81,7 +81,7 @@ def rapid_return(opened):
         ticks.append(1)
         if phone._server:
             phone._server.closed.set()
-        if len(ticks) == 2:
+        if len(ticks) == 3:
             stop.set()
     with patch.object(phone, "_server", None), patch.object(phone, "_quit", stop), \
          patch.object(stop, "wait", advance), patch.object(phone, "wanted", return_value=True), \
@@ -90,8 +90,8 @@ def rapid_return(opened):
         phone._keep()
     return len(attempts)
 
-check("fast return to the same network reopens immediately", rapid_return(True) == 2)
-check("failed listener creation still backs off", rapid_return(False) == 1)
+check("fast return to the same network reopens immediately", rapid_return(True) == 3)
+check("a missed bind tries again next tick then backs off", rapid_return(False) == 2)
 
 # the trial listens on this PC only
 phone._lan = lambda: ipaddress.IPv4Interface("127.0.0.1/8")
@@ -288,7 +288,7 @@ check("guessing keys gets slower", [req("/now", key=os.urandom(32).hex())[0] for
 backup = store.backup(WORK / "b.db")
 watcher = phone._keeper[0]
 phone.switch(False)
-check("listener and watcher both stopped", S.closed.is_set() and not watcher.is_alive())
+check("listener and watcher both stopped", S.closed.is_set() and S.socket.fileno() == -1 and not watcher.is_alive())
 store.restore(backup)
 check("bringing back a backup can't turn it on", not phone.wanted() and not phone.state()["ready"])
 S, IP, PORT = enable()
