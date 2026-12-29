@@ -14,6 +14,7 @@ _LOCK = threading.RLock()
 
 F_ONBOARD = 0x8100
 F_REMAP = 0x1B04
+F_DEVICE_INFO = 0x0003
 PROTECTED_CIDS = frozenset({0x0050, 0x0051})  # Left Click, Right Click
 # Onboard profile format 8, read from a real PRO X3 SUPERSTRIKE: byte 0 and byte 1 are polling-rate indexes (one per
 # connection), byte 2 the default DPI stage, byte 3 the DPI-shift stage, then five stages of X, Y (little-endian
@@ -216,8 +217,14 @@ def _controls(mouse, idx):
 
 
 def _binding(mouse):
-    # Do not pass the HID path to the UI or write it to settings.
-    identity = [mouse.pid, mouse.dev, mouse.name(), getattr(mouse.ch, "path", "")]
+    # A receiver slot can be paired again with another mouse of the same model.
+    # HID++ DeviceInformation, getDeviceInfo, bytes 1 through 4 identify the unit.
+    # Keep both the unit ID and the path out of the UI and settings.
+    idx = mouse.index(F_DEVICE_INFO)
+    unit = panel.packet(mouse, idx, 0)[1:5] if idx else None
+    if not unit or unit in (bytes(4), b"\xff" * 4):
+        raise ValueError("Mouse identity unavailable. Remapping and Undo are disabled.")
+    identity = [mouse.pid, mouse.dev, getattr(mouse.ch, "path", ""), unit.hex()]
     return hashlib.sha256(repr(identity).encode()).hexdigest()
 
 
@@ -304,9 +311,13 @@ def remap_button(cid, target_cid=None, undo=False, expected=None):
             # Keep the recovery record even when a device accepts the write then disconnects.
             saved[key] = dict(before=before_target, after=target_cid, previous=previous)
             store.put("button_remap_undo", saved)
+        if _binding(mouse) != binding:
+            raise ValueError("Mouse changed before the write. Read the buttons again.")
         mouse_guard.check()
         panel.packet(mouse, idx, 3, payload)
         actual = _mapping(mouse, idx, cid)
+        if _binding(mouse) != binding:
+            raise RuntimeError("Mouse changed during verification. Reconnect the original mouse and refresh.")
         if actual != target_cid:
             raise RuntimeError("Mouse did not confirm the button remap. Read the buttons again.")
         if undo:
