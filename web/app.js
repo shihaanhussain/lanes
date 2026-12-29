@@ -1535,8 +1535,22 @@ function wireControls() {
   });
   const mode = () => $("#tool-mode").value;
   const options = (el, values) => el.replaceChildren(...values.map(([v,l]) => new Option(l,v)));
-  function choose() {
+  const micMute = $("#profile-mic-mute");
+  const micMuteOptions = micMute.querySelectorAll('input[type="radio"]');
+  function chooseMic() {
+    micMute.disabled = !mode() || !$("#in-device").value || $("#audio-save").hidden;
+    if (!$("#in-device").value) micMuteOptions[0].checked = true;
+  }
+  $("#in-device").onchange = () => {
+    // Mute and gain consent is specific to the previously selected endpoint.
+    for (const radio of micMuteOptions) radio.checked = radio.value === "keep";
+    $("#profile-gain").value = "";
+    chooseMic();
+  };
+  function choosePlan() {
     $("#tool-plan").value = plans?.selected[mode()] || "";
+  }
+  function chooseAudio() {
     const saved = audio?.profiles?.[mode()] || {};
     for (const [id,key] of [["#out-device","output"],["#in-device","input"]]) {
       const el = $(id), v = saved[key] || "";
@@ -1547,25 +1561,31 @@ function wireControls() {
     $("#profile-gain").value = saved.gain ?? "";
     $("#profile-ceiling").value = saved.ceiling ?? "";
     $("#profile-calls").checked = !!saved.calls;
+    const mute = saved.mic_mute === true ? "mute" : saved.mic_mute === false ? "unmute" : "keep";
+    for (const radio of micMuteOptions) radio.checked = radio.value === mute;
+    $("#audio-save").hidden = !audio || !mode();
+    chooseMic();
   }
-  $("#tool-mode").onchange=choose;
+  $("#tool-mode").onchange = () => { choosePlan(); chooseAudio(); };
   let audioRev = 0, plansRev = 0;
   async function readAudio() {
     const mine = ++audioRev;
-    $("#audio-save").disabled = true;
+    audio = null;
+    $("#audio-save").hidden = true;
+    $("#audio-undo").hidden = true;
+    chooseMic();
     $("#audio-note").textContent = "Checking audio devices…";
     try {
       const a = await call("audio_devices");
       if (mine !== audioRev) return;
-      audio = a;
       for (const [i,sel] of ["#out-device","#in-device"].entries()) {
-        const selected = i ? audio.input : audio.output;
-        options($(sel),[["","Keep current"], ...audio.devices.filter(d=>d.kind===i).map(d=>[d.id,d.name+(d.id===selected?" · current":"")])]);
+        const selected = i ? a.input : a.output;
+        options($(sel),[["","Keep current"], ...a.devices.filter(d=>d.kind===i).map(d=>[d.id,d.name+(d.id===selected?" · current":"")])]);
       }
+      audio = a;
       $("#audio-undo").hidden=!audio.pending;
       $("#audio-note").textContent = "Current output volume "+(audio.volume ?? "—")+"%. Lanes restores previous settings when the mode ends. Manual adjustments take priority.";
-      $("#audio-save").disabled = false;
-      choose();
+      chooseAudio();
     } catch { if (mine === audioRev) $("#audio-note").textContent="Audio controls unavailable. Check Windows sound settings."; }
   }
   async function readPlans() {
@@ -1578,7 +1598,7 @@ function wireControls() {
       options($("#tool-plan"),[["","Mode default"],...Object.entries(plans.plans)]);
       $("#plan-note").textContent = "Current Windows plan · "+(plans.current || "Unavailable");
       $("#plan-save").disabled = false;
-      choose();
+      choosePlan();
     } catch { if (mine === plansRev) $("#plan-note").textContent = "Windows power plans unavailable."; }
   }
   function history(rows) {
@@ -1921,8 +1941,15 @@ function wireControls() {
     const output=$("#out-device").value, mic=$("#in-device").value, calls=$("#profile-calls").checked;
     if(gain!==null && !mic)return toast("Select a microphone for this gain.");
     if(calls && !mic && !output)return toast("Choose a device for calls.");
-    if((gain!==null||calls||ceiling!==null) && !await modal({title:"Save audio for "+m+"?",body:"The next time this activity starts, these changes may affect calls and other playing apps. The microphone mute state stays unchanged.",ok:"Save"}))return;
-    await call("audio_save",m,output,mic,vol,gain,calls,ceiling);
+    const choice = [...micMuteOptions].find(radio => radio.checked)?.value;
+    const mute = choice === "mute" ? true : choice === "unmute" ? false : null;
+    if(mute!==null && !mic)return toast("Select a microphone for this mute setting.");
+    if(gain!==null || calls || ceiling!==null || mute!==null) {
+      const micNote = mute === null ? "The microphone mute state stays unchanged." :
+        mute ? "Lanes will mute the selected microphone." : "Lanes will unmute the selected microphone.";
+      if(!await modal({title:"Save audio for "+m+"?",body:"The next time this activity starts, these changes may affect calls and other playing apps. "+micNote,ok:"Save"}))return;
+    }
+    await call("audio_save",m,output,mic,vol,gain,calls,ceiling,mute);
     await readAudio(); toast("Audio saved for "+m);
   });
   add("#audio-refresh",readAudio);

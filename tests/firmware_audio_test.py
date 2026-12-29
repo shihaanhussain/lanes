@@ -74,6 +74,116 @@ class DeviceTests(unittest.TestCase):
             for args in [("","",None,40,False,None),("","",None,None,True,None),("","mic",None,101,False,None),("","",None,None,False,-1)]:
                 with self.assertRaises(ValueError):s.save("Code",*args)
 
+    def test_profile_microphone_mute(self):
+        from controls import Controls
+
+        api = Controls()
+        state = {"1:0": "old", "1:1": "old", "mute:mic": False}
+        endpoints = [dict(kind=1, id="mic")]
+        manual_undo = [["mute:other", False, True]]
+        store.put("audio_manual", manual_undo)
+        self.addCleanup(store.delete, "audio_manual")
+        store.put("sound_profiles", {"Gaming": {"output": "headset", "volume": 30}})
+        with (
+            patch.object(s, "devices", return_value=endpoints),
+            patch.object(s, "read", side_effect=lambda a, k: state[k]),
+            patch.object(s, "write", side_effect=lambda a, k, v: state.update({k: v})) as write,
+        ):
+            api.audio_save("Code", "", "mic", None, mic_mute=True)
+            write.assert_not_called()
+            self.assertIs(store.get("sound_profiles")["Code"]["mic_mute"], True)
+            lanes.ON_MODE[0] = "Code"
+            s.switch(None, "Code")
+            self.assertEqual(write.call_args_list[0].args, (None, "mute:mic", True))
+            self.assertTrue(state["mute:mic"])
+            lanes.ON_MODE[0] = None
+            s.switch("Code", None)
+            self.assertEqual(state, {"1:0": "old", "1:1": "old", "mute:mic": False})
+            self.assertFalse(store.get("sound_restore"))
+            self.assertEqual(store.get("audio_manual"), manual_undo)
+
+            state["mute:mic"] = True
+            api.audio_save("Code", "", "mic", None, mic_mute=False)
+            lanes.ON_MODE[0] = "Code"
+            s.switch(None, "Code")
+            self.assertFalse(state["mute:mic"])
+            state["mute:mic"] = True  # A manual change takes precedence.
+            write.reset_mock()
+            lanes.ON_MODE[0] = None
+            s.switch("Code", None)
+            self.assertNotIn("mute:mic", [call.args[1] for call in write.call_args_list])
+            self.assertTrue(state["mute:mic"])
+
+            saved = store.get("sound_profiles")
+            for mic, mute in [("", True), ("mic", "mute"), ("mic", 0),
+                              ("other", False), (["mic"], True), ("x" * 4097, True)]:
+                with self.subTest(mic=mic if isinstance(mic, list) else None, mute=mute):
+                    with self.assertRaises(ValueError):
+                        api.audio_save("Code", "", mic, None, mic_mute=mute)
+            self.assertEqual(store.get("sound_profiles"), saved)
+            api.audio_save("Code", "", "mic", None)
+            self.assertNotIn("mic_mute", store.get("sound_profiles")["Code"])
+            self.assertEqual(store.get("sound_profiles")["Gaming"], saved["Gaming"])
+            write.reset_mock()
+            lanes.ON_MODE[0] = "Code"
+            s.switch(None, "Code")
+            self.assertNotIn("mute:mic", [call.args[1] for call in write.call_args_list])
+            lanes.ON_MODE[0] = None
+            s.switch("Code", None)
+
+    def test_restore_keeps_fallback_microphone_muted_until_previous_device_returns(self):
+        state = {"1:1": "mic", "mute:mic": True}
+        disconnected = True
+
+        def write(_, key, value):
+            if disconnected and value == "old":
+                raise OSError("Previous microphone unplugged")
+            state[key] = value
+
+        changes = [["mute:mic", False, True], ["1:1", "old", "mic"]]
+        store.put("sound_restore", changes)
+        with (patch.object(s, "read", side_effect=lambda a,k: state[k]),
+              patch.object(s, "write", side_effect=write)):
+            with self.assertRaises(RuntimeError):
+                s.restore(None)
+            self.assertEqual(state, {"1:1": "mic", "mute:mic": True})
+            self.assertEqual(store.get("sound_restore"), changes)
+            disconnected = False
+            s.restore(None)
+            self.assertEqual(state, {"1:1": "old", "mute:mic": False})
+            self.assertFalse(store.get("sound_restore"))
+
+    def test_profile_mute_restore_after_reconnect(self):
+        state = {"1:0": "old", "1:1": "old", "mute:mic": False}
+        disconnected = False
+
+        def read(_, key):
+            if key == "mute:mic" and disconnected:
+                raise OSError("Device unplugged")
+            return state[key]
+
+        with (
+            patch.object(s, "devices", return_value=[dict(kind=1, id="mic")]),
+            patch.object(s, "read", side_effect=read),
+            patch.object(s, "write", side_effect=lambda a, k, v: state.update({k: v})),
+        ):
+            s.save("Code", "", "mic", None, mic_mute=True)
+            lanes.ON_MODE[0] = "Code"
+            s.switch(None, "Code")
+            disconnected = True
+            lanes.ON_MODE[0] = None
+            with self.assertRaises(RuntimeError):
+                s.switch("Code", None)
+            self.assertEqual(store.get("sound_restore"), [["mute:mic", False, True]])
+            disconnected = False
+            s.switch(None, None)
+            self.assertFalse(state["mute:mic"])
+            self.assertFalse(store.get("sound_restore"))
+            s.audio.reset_mock()
+            s.switch(None, None)
+            s.sync_sessions()
+            s.audio.assert_not_called()
+
     def test_session_limit(self):
         store.put("app_levels",{"Code":{"call":60}})
         store.put("sound_profiles",{"Code":{"ceiling":35}})

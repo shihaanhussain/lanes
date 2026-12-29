@@ -1519,6 +1519,96 @@ async function runAll() {
     assert.notEqual(opDoc.getElementById("pc").textContent, "GhostPC", "forget() must cancel in-flight look()");
   });
 
+  await test("F42", "Audio profiles load and save native microphone mute choices", async () => {
+    const doc = new FakeDoc(), saves = [], prompts = [];
+    const html = readWeb("index.html");
+    const section = html.slice(html.indexOf("<h3>Audio</h3>"), html.indexOf('<div id="mic-result"'));
+    doc.body.innerHTML = '<select id="tool-mode"></select><select id="tool-plan"></select>' +
+      '<button id="plan-save"></button><div id="plan-note"></div>' + section;
+    const $ = selector => doc.querySelector(selector);
+    const picker = $("#tool-mode"), save = $("#audio-save"), group = $("#profile-mic-mute");
+    const radios = group.querySelectorAll('input[type="radio"]');
+    assert.equal(group.querySelector("legend").textContent.trim(), "Microphone mute");
+    assert.deepEqual(radios.map(radio => radio.getAttribute("name")), Array(3).fill("profile-mic-mute"));
+    assert.equal(save.hidden, true);
+    assert.equal(group.disabled, true);
+
+    for (const id of ["#out-device", "#in-device"]) {
+      const field = $(id), replace = field.replaceChildren.bind(field);
+      field.replaceChildren = (...nodes) => { replace(...nodes); field.options = [...nodes]; };
+    }
+    for (const id of ["#out-vol", "#profile-gain", "#profile-ceiling"]) $(id).reportValidity = () => true;
+    const data = {
+      devices: [{kind: 1, id: "mic", name: "Fixture microphone"}],
+      profiles: {Code: {input: "mic", mic_mute: true, gain: 25}, Focus: {}},
+    };
+    let confirm = false, available = true;
+    const ctx = {
+      $, toast() {},
+      add: (id, fn) => { $(id).onclick = fn; },
+      Option: function (label, value) {
+        const node = doc.createElement("option");
+        node.textContent = label;
+        node.value = value;
+        return node;
+      },
+      modal: async prompt => { prompts.push(prompt); return confirm; },
+      call: async (name, ...args) => {
+        if (name === "audio_devices") {
+          if (!available) throw new Error("No devices");
+          return data;
+        }
+        if (name === "power_options") return {plans: {}, selected: {}};
+        assert.equal(name, "audio_save");
+        saves.push(args);
+        const [mode, output, input, volume, gain, calls, ceiling, mic_mute] = args;
+        data.profiles[mode] = {output, input, volume, gain, calls, ceiling, mic_mute};
+      },
+    };
+    const read = appJs.slice(appJs.indexOf('  const mode = () => $("#tool-mode")'),
+                             appJs.indexOf("  function history(rows)"));
+    const write = appJs.slice(appJs.indexOf('  add("#audio-save"'), appJs.indexOf('  add("#audio-undo"'));
+    vm.runInNewContext("let audio, plans;\n" + read + write + "\nthis.readPlans = readPlans;", ctx);
+    picker.value = "Code";
+    await $("#audio-refresh").onclick();
+    assert.equal(save.hidden, false);
+    assert.equal(group.disabled, false);
+    const selection = () => radios.find(radio => radio.checked).value;
+    const select = value => { for (const radio of radios) radio.checked = radio.value === value; };
+    assert.equal(selection(), "mute");
+
+    select("unmute");
+    await ctx.readPlans();
+    assert.equal(selection(), "unmute");
+    await save.onclick();
+    assert.match(prompts.at(-1).body, /unmute the selected microphone/);
+    assert.deepEqual(saves, []);
+    confirm = true;
+    await save.onclick();
+    assert.deepEqual(saves.at(-1), ["Code", "", "mic", null, 25, false, null, false]);
+    assert.equal(selection(), "unmute");
+    $("#in-device").value = "other";
+    $("#in-device").onchange();
+    assert.equal(selection(), "keep");
+    assert.equal($("#profile-gain").value, "");
+
+    picker.value = "Focus";
+    picker.onchange();
+    assert.equal(selection(), "keep");
+    assert.equal(group.disabled, true);
+    picker.value = "Code";
+    picker.onchange();
+    assert.equal(selection(), "unmute");
+    select("keep");
+    await save.onclick();
+    assert.equal(saves.at(-1).at(-1), null);
+
+    available = false;
+    await $("#audio-refresh").onclick();
+    assert.equal(save.hidden, true);
+    assert.equal(group.disabled, true);
+  });
+
   const passed = results.filter(r => r.ok).length;
   console.log(`\n${passed}/${results.length} passed`);
   if (passed !== results.length) process.exitCode = 1;
