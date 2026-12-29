@@ -362,7 +362,7 @@ async function tick() {
       "Modes still switch from the window and the tray."].filter(Boolean).join(" "), 9000);
   }
   if (NOW && !renderNow.ready) { renderNow.ready = true; renderNow(); }
-  renderHeader(); renderKpis(); Dashboard.chart(); renderVram();
+  renderHeader(); renderKpis(); window.Workspace?.readings(); Dashboard.chart(); renderVram();
   if (tab === "modes" || !tick.ready) { renderTiles(); renderOptimized(); renderJobs(); }
   if (tab === "settings" || !tick.ready) renderSettings();
   tick.ready = true;
@@ -3341,6 +3341,7 @@ function searchItems() {
     ...(NOW?.battery ? [["Battery health", "Clean", () => goTab("clean", "#bat-card")], ["Battery report", "Battery", () => goTab("clean", "#bat-card")]] : []),
     ["SSD wear and disk temperature", "Drive health", () => goTab("clean", "#dh-card")],
     ["What fills my drive", "Disk space", () => goTab("clean", "#st-card")],
+    ["Page layouts, Sidebar, Dock, Compact", "Settings", () => { shellGo("settings"); openSection("Page layouts"); }],
     ["VPN, countries, locations, reconnect", "Action", () => window.openLanesVPN()],
     ["Quick controls, Wi-Fi, Bluetooth, devices, audio, battery saver", "Action", () => window.openQuick()],
     ["Device controls, audio and power", "PC", () => goTab("pc", "#tools-card")],
@@ -3805,7 +3806,7 @@ function wireQuick() {
   window.openQuick=()=>{
     if(!panel.open){
       const ae=document.activeElement;
-      quickOpener=ae&&ae.closest?.("#tools")?(window.Look?.L.dock?$("[data-all]",$("#dock")):$("#tools-open")):ae;
+      quickOpener=ae&&ae.closest?.("#tools")?(window.Workspace?.launcher()||$("#tools-open")):ae;
       panel.showModal();
     }
     note("");refresh();ControlsV2.loadNativeTray();

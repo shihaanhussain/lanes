@@ -579,10 +579,39 @@ async function vpnTest(){
   await js('$("#vpn-panel").close();$("#quick").close()');
 }
 
+async function workspaceTest(){
+  await visit("index.html");
+  await check("First launch needs Sidebar", 'frame.dataset.workspace==="sidebar"');
+  await js('localStorage.setItem("lanes-ui-workspace","unknown");Look.L.pins=["Settings","Downloads"];Look.save();void 0');
+  await visit("index.html");
+  await check("Invalid layout needs Sidebar", 'frame.dataset.workspace==="sidebar"');
+  for(const layout of ["dock","compact","sidebar"]){
+    await js('shellGo("settings");openSection("Page layouts");void 0');
+    await js(`document.querySelector("[data-workspace-choice=${layout}]").focus()`);
+    await key("Enter");
+    await check(layout+" keyboard selection", `frame.dataset.workspace==="${layout}" && $$('[data-workspace-choice][aria-pressed=true]').length===1`);
+    await visit("index.html");
+    await check(layout+" lost on reload", `frame.dataset.workspace==="${layout}" && $('[data-workspace-choice=${layout}]').getAttribute("aria-pressed")==="true"`);
+    await check(layout+" changed pins", 'dockPicked().join(",")==="Settings,Downloads"');
+    for(const [width,theme] of [[960,"dark"],[1440,"light"]]){
+      await size(width,theme);
+      await check(layout+" launcher hidden at "+width, '(()=>{const b=Workspace.launcher(),r=b.getBoundingClientRect();return r.width>0 && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()');
+      await js("Workspace.launcher().click()");
+      await check(layout+" tools unreachable",'frame.classList.contains("tools-on")');
+      await js("toolsOpen(false);void 0");
+      const root=layout==="dock"?"#dock":"#workspace-nav";
+      await sweep("overview","",root,width===960,1,`document.querySelector("[data-workspace-choice=${layout}]").click()`);
+    }
+  }
+  await js('localStorage.removeItem("lanes-ui-look");localStorage.removeItem("lanes-ui-workspace")');
+  await visit("index.html");
+}
+
 async function run(){
+  if (process.argv.includes("--workspace")) return workspaceTest();
   if (process.argv.includes("--vpn")) return vpnTest();
   if (process.argv.includes("--road")) return roadTest();
-  await pagesOf169(); await regression();
+  await workspaceTest(); await pagesOf169(); await regression();
   await roadTest(); await vpnTest(); await visit("index.html");
   for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
     await visit("index.html");

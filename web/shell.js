@@ -9,7 +9,7 @@ const TOOLS = [
   ["Play", [["Mouse", "mouse", "mouse"], ["Vibrance", "palette", "vibrance"], ["Display", "monitor", "monitors"], ["Smoothness", "activity", "smooth"], ["Add a game", "plus", "", () => $("#add-game").click(), "Add game"]]],
   ["Lanes", [["Modes", "zap", "modes"], ["Queue", "clock", "modes", () => { shellGo("modes"); $("#jobs-card").scrollIntoView({ block: "start" }); }], ["Look and feel", "spark", "", () => Look.open(true), "Look"], ["Hotkeys", "code", "settings", "Hotkeys"], ["Settings", "sliders", "settings"]]]];
 // The dock runs from edge to edge: as many of these as the window has room for, the everyday ones first.
-const DOCK = ["Files", "Apps", "Downloads", "Torrents", "Phone", "AI", "Proxies", "Search", "Screenshots", "Convert", "Internet speed", "Disk space", "Memory", "Clean up", "Mouse", "Display", "Look and feel", "Installed apps", "Screen recorder", "Optimizer", "Vibrance", "Temperatures", "Startup apps", "Focus timer", "Smoothness", "This PC", "Modes", "Settings"];
+const DOCK = ["Modes","Toolbox","Downloads","This PC","Settings"];
 const dockMost = () => Math.max(12, Math.floor((innerWidth - 56) / 84) - 2);
 // Optimizer gathers what makes the PC faster, wherever it lives: [name, what for, page, section]
 const OPTIMIZE = [["Performance check", "What holds your frame rate back, and the fix.", "pc", "Performance check"],
@@ -50,7 +50,7 @@ const SECTIONS = {
     "wa-card": ["Apps that came with Windows", "What each one is for, and which are safe to remove."],
     "du-card": ["Duplicate files", "The same file saved more than once."] },
   settings: { "main": ["General", "How Lanes looks, starts and behaves."],
-    "layouts-card": ["Page layouts", "How the AI and Proxies pages are drawn."],
+    "layouts-card": ["Page layouts", "Sidebar, Dock or Compact for Lanes, plus AI and Proxies layouts."],
     "Keep RAM free": ["Keep memory free", "Free memory on its own when it runs low."],
     "Network during games": ["Network during games", "Hold back downloads while you play."],
     "Startup apps": ["Startup apps", "Choose what opens when the PC starts."],
@@ -83,7 +83,7 @@ function shellList(v) {  // one row for each section, in the page's order; two p
 // ---------- the dock and All tools ----------
 const frame = $(".app"), dock = $("#dock"), tools = $("#tools"), ALL = TOOLS.flatMap(g => g[1]);
 const order = ALL.map(t => t[0]);
-const dockPicked = () => Array.isArray(Look.L.pins) ? Look.L.pins.filter(n => order.includes(n)) : DOCK.slice(0, dockMost()).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+const dockPicked = () => Array.isArray(Look.L.pins) ? Look.L.pins.filter(n => order.includes(n)) : DOCK.slice();
 const pins = () => dockPicked().slice(0, dockMost());
 $("#tools-list").innerHTML = TOOLS.map(([name, list]) => `<div role="group" aria-label="${name}"><h3>${name}</h3>${list.map(t => `<div class="tl"><button data-tool="${esc(t[0])}"${t[0] === "Quick controls" ? ' id="quick-button"' : ""}>${icon(t[1])}${esc(t[0])}</button><button class="pin" data-pin="${esc(t[0])}"></button></div>`).join("")}</div>`).join("");
 function dockDraw() {
@@ -96,6 +96,7 @@ function dockDraw() {
 }
 function dockMark() {  // the tool you're in; a section's own tool wins over its page's
   const mine = [["Home", "", "overview"], ...ALL].filter(t => t[2] === shellAt && typeof t[3] !== "function"), hit = mine.find(t => t[3] && t[3] === shellSec) || mine.find(t => !t[3]);
+  window.Workspace?.mark(hit?.[0]);
   $$("button", dock).forEach(b => { const on = "all" in b.dataset ? frame.classList.contains("tools-on") : b.dataset.tool === hit?.[0]; b.classList.toggle("s", on); on && b.dataset.tool ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); });
 }
 function runTool(name) {
@@ -113,7 +114,7 @@ function toolsOpen(on = !frame.classList.contains("tools-on"), choose = false) {
   frame.classList.toggle("tools-on", on); frame.classList.toggle("choosing", on && choose); tools.inert = !on; $("#sheet").inert = on;
   $("[data-all]", dock)?.setAttribute("aria-expanded", on);
   $("#tools-pins").textContent = on && choose ? "Done" : "Choose the dock's tools"; dockMark(); Look.play();
-  if (was && !on) (Look.L.dock ? $("[data-all]", dock) : $("#tools-open"))?.focus({ preventScroll: true });
+  if (was && !on) (window.Workspace?.launcher() || $("#tools-open"))?.focus({ preventScroll: true });
   if (on) { renderNow(); $("#srch-all").focus({ preventScroll: true, focusVisible: false }); }
 }
 window.toolsOpen = toolsOpen;
@@ -161,7 +162,7 @@ function shellTab(v) {
   shellAt = v; shellSec = "";
   shellDraw();
   $(".scroll").scrollTop = 0;
-  if (v === "overview") { Home.layout(); Home.readControls(); }
+  if (v === "overview") { Home.layout(); Home.readControls(); window.Workspace?.readings(); }
   if (v === "overview") Look.restartRoad(); else Look.play();
 }
 function openSection(name) {

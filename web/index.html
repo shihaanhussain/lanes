@@ -72,8 +72,9 @@
   <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3 2 6M22 6l-3-3M10 2h4"/></symbol>
 </svg>
 
-<div class="app frost row" data-view="overview">
+<div class="app frost row" data-workspace="sidebar" data-view="overview">
   <canvas id="back" aria-hidden="true"></canvas>
+  <nav id="workspace-nav" aria-label="Main navigation"></nav>
   <main>
   <header>
     <div class="head-l"><button id="logo" aria-label="Home"><img src="lanes.png" alt="">Lanes<small id="header-version" title="Running version"></small></button>
@@ -468,7 +469,7 @@
     </div></div>
     <div class="view" id="v-toolbox"><div class="stack">
       <div id="kit-box" class="card">
-        <h3>Toolbox</h3>
+        <h3 class="visually-hidden" hidden>Toolbox</h3>
         <p class="small muted" id="kit-description">Local processing. Choose a tool to get started.</p>
         <div id="kit-controls" hidden>
           <div class="toolrow">
@@ -867,6 +868,11 @@
           <span class="pill" id="s-admin-pill"></span><button class="btn sm" id="s-admin"></button></div>
       </div>
       <div class="card" id="layouts-card"><div class="card-head"><h2>Page layouts</h2><span class="sub">The same choices, drawn your way</span></div>
+        <fieldset id="workspace-choices"><legend>Lanes window</legend>
+          <button type="button" data-workspace-choice="sidebar"><i aria-hidden="true"></i><b>Sidebar</b><small>Grouped tools on the left · Default</small></button>
+          <button type="button" data-workspace-choice="dock"><i aria-hidden="true"></i><b>Dock</b><small>Pinned tools along the bottom</small></button>
+          <button type="button" data-workspace-choice="compact"><i aria-hidden="true"></i><b>Compact</b><small>Top navigation and smaller rows</small></button>
+        </fieldset>
         <div class="lay"><span>AI</span><div id="lay-ai" role="group" aria-label="Layout of the AI page"></div></div>
         <div class="lay"><span>Proxies</span><div id="lay-px" role="group" aria-label="Layout of the Proxies page"></div></div></div>
       <div class="card"><div class="card-head"><h2>Keep RAM free</h2></div>
@@ -1121,5 +1127,6 @@
 <script src="home.js"></script>
 <script src="shell.js"></script>
 <script src="styles.js"></script>
+<script src="workspace.js"></script>
 </body>
 </html>
