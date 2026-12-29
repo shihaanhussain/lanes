@@ -1750,54 +1750,86 @@ function wireControls() {
     }
   });
   let watchId=0,watchTimer,watchEnd;
+  const watchButton=$("#path-watch"),stopButton=$("#path-stop"),watchOptions=$("#path-watch-options");
   const stopWatch=()=>{
     ++watchId;
     clearTimeout(watchTimer);
     clearTimeout(watchEnd);
-    $("#path-watch").disabled=false;
-    $("#path-stop").hidden=true;
+    watchOptions.disabled=false;
+    watchButton.disabled=false;
+    if(document.activeElement===stopButton)watchButton.focus();
+    stopButton.hidden=true;
   };
-  $("#path-stop").onclick=()=>{
-    stopWatch();
-    $("#path-summary").append(" · Stopped");
-  };
-  $("#path-watch").onclick=()=>{
-    if($("#path-watch").disabled)return;
-    const id=++watchId,start=Date.now(),history=$("#path-history"),summary=$("#path-summary");
+  watchButton.onclick=()=>{
+    if(watchButton.disabled)return;
+    const id=++watchId,start=performance.now(),history=$("#path-history"),summary=$("#path-summary");
+    const local=$("#path-watch-local").checked;
+    const verified=local?" reported gateway reachable":" verified";
     let count=0,passed=0,last=null,failedAt=null;
     history.replaceChildren();
-    summary.textContent="Checking the Windows route…";
-    $("#path-watch").disabled=true;
-    $("#path-stop").hidden=false;
-    watchEnd=setTimeout(()=>{
+    summary.textContent=local?"Reading the Windows IPv4 gateway…":"Checking the Windows route…";
+    watchOptions.disabled=true;
+    watchButton.disabled=true;
+    stopButton.hidden=false;
+    stopButton.focus();
+    function complete(){
       if(watchId!==id)return;
       stopWatch();
-      summary.textContent=count?passed+"/"+count+" verified · Watch complete":"No checks completed.";
-    },90000);
+      summary.textContent=count?passed+"/"+count+verified+" · Watch complete":"No checks completed.";
+    }
+    stopButton.onclick=()=>{
+      if(id!==watchId || stopButton.hidden)return;
+      stopWatch();
+      summary.textContent=count?passed+"/"+count+verified+" · Stopped":"Stopped";
+    };
+    watchEnd=setTimeout(complete,90000);
     async function sample(){
-      let r;
-      try{r=await call("observe_path");}catch{r=null;}
       if(id!==watchId)return;
-      const t=Date.now(),elapsed=Math.floor((t-start)/1000);
-      const path=!r?"Check unavailable":r.online?(r.name||"Connected · adapter unknown"):"Test site unreachable";
+      if(performance.now()-start>=90000)return complete();
+      let r;
+      try{r=await (local?api.observe_gateway():api.observe_path());}catch{r=null;}
+      if(id!==watchId)return;
+      const t=performance.now(),elapsed=Math.floor((t-start)/1000);
+      if(t-start>=90000)return complete();
+      if(local && r?.state==="busy"){
+        summary.textContent="Waiting for the previous gateway check to finish…";
+        watchTimer=setTimeout(sample,1000);
+        return;
+      }
+      const online=local?r?.state==="reachable":r?.online===true;
+      const offline=local?r?.state==="unreachable":r?.online===false;
+      let path="Check unavailable";
+      if(r && local){
+        const state=online?"Gateway reachable":offline?"Gateway unreachable":"Gateway state unknown";
+        path=r.name?r.name+" · "+state:state;
+      }else if(r){
+        path=online?(r.name||"Connected · adapter unknown"):"Test site unreachable";
+      }
       count++;
-      if(r?.online)passed++;
+      if(online)passed++;
       let detail="";
-      if(r?.online && failedAt!==null){
-        detail=" · First successful check after "+Math.round((t-failedAt)/1000)+" s";
+      if(online && failedAt!==null){
+        detail=(local?" · First reachable reading since failure: ":" · First successful check after ")+Math.round((t-failedAt)/1000)+" s";
         failedAt=null;
-      }else if(r && !r.online && failedAt===null)failedAt=t;
+      }else if(offline && failedAt===null)failedAt=t;
       if(path!==last || detail){
         const line=document.createElement("p");
         line.textContent=elapsed+" s · "+path+detail;
         history.prepend(line);last=path;
       }
-      summary.textContent=passed+"/"+count+" verified · "+path+(r?.online?" · "+r.ms+" ms TCP":"")+" · "+Math.max(0,90-elapsed)+" s left";
+      summary.textContent=passed+"/"+count+verified+" · "+path+(!local && online?" · "+r.ms+" ms TCP":"")+" · "+Math.max(0,90-elapsed)+" s left";
       watchTimer=setTimeout(sample,4000);
     }
     sample();
   };
-  window.addEventListener("pagehide",stopWatch);
+  document.addEventListener("visibilitychange",()=>{
+    if(document.hidden && !stopButton.hidden)stopButton.click();
+  });
+  window.addEventListener("pagehide",()=>{
+    if(!stopButton.hidden)stopButton.click();
+  });
+  watchOptions.hidden=false;
+  watchButton.hidden=false;
   add("#route-check",async()=>{
     const box=$("#route-status");
     box.textContent="Checking active gateways...";
@@ -3133,6 +3165,7 @@ async function wireHelp() {
 // ---------- tabs and theme ----------
 function showTab(v) {
   if(v!=="pc" && !$("#noise-stop").disabled)$("#noise-stop").click();
+  if(v!=="pc" && !$("#path-stop").hidden)$("#path-stop").click();
   tab = v;
   $$(".view").forEach(el => el.classList.toggle("on", el.id === "v-" + v));
   $$(".view:not(.on) dialog[open]").forEach(d => d.close());  // a page that is left must not keep the window blocked

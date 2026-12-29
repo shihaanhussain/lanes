@@ -5,6 +5,7 @@ import failover,system_tools
 
 HOST="www.microsoft.com"
 LOCK=threading.Lock()
+_GATEWAY_LOCK=threading.Lock()
 DETAIL=r"""
 $paths=@(Snapshot)
 foreach($row in $paths){
@@ -103,3 +104,36 @@ def observe():
     name=next((name for name,addrs in psutil.net_if_addrs().items()
                if any(a.family==socket.AF_INET and a.address==source for a in addrs)),None)
     return dict(online=True,name=name,ms=ms)
+
+
+# Find-NetRoute consults the route table. This documentation address is never contacted.
+_GATEWAY=r"""
+$routes=@(Find-NetRoute -RemoteIPAddress '192.0.2.1' | Where-Object { $_.DestinationPrefix })
+$result=@{state='unknown'; name=''}
+if ($routes.Count -eq 1 -and $routes[0].DestinationPrefix -eq '0.0.0.0/0') {
+ $route=$routes[0]
+ $name=[string]$route.InterfaceAlias
+ $result.name=$name.Substring(0,[Math]::Min(256,$name.Length))
+ if ($route.NextHop -ne '0.0.0.0') {
+  $neighbors=@(Get-NetNeighbor -AddressFamily IPv4 -InterfaceIndex $route.InterfaceIndex `
+               -IPAddress $route.NextHop -ErrorAction SilentlyContinue | Select-Object -First 2)
+  if ($neighbors.Count -eq 1) {
+   switch ([string]$neighbors[0].State) {
+    'Reachable' { $result.state='reachable' }
+    'Unreachable' { $result.state='unreachable' }
+   }
+  }
+ }
+}
+$result | ConvertTo-Json -Compress
+"""
+
+
+def observe_gateway():
+    if not _GATEWAY_LOCK.acquire(False):
+        # A previous watch can still be completing its last read after Stop.
+        return dict(state="busy")
+    try:
+        return system_tools.ps(_GATEWAY,timeout=8)
+    finally:
+        _GATEWAY_LOCK.release()

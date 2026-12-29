@@ -277,6 +277,10 @@ ConvertTo-Json -InputObject $d -Compress
         import path_check
         return path_check.observe()
 
+    def observe_gateway(self):
+        import path_check
+        return path_check.observe_gateway()
+
     def check_failover(self,start=False):
         import failover
         return failover.offer(start is True)

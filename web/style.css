@@ -673,6 +673,8 @@ ol.vram-steps li .muted { margin-top: 2px; }
 #profile-mic-mute { border:1px solid var(--line); border-radius:6px; min-width:0; margin:10px 0; padding:0 10px 8px; }
 #profile-mic-mute > legend { padding:0 4px; }
 #profile-mic-mute > .toolrow { margin:4px 0; }
+#path-watch-options { border:1px solid var(--line); border-radius:6px; margin:0; min-width:0; }
+#path-watch-options .toolrow { margin:0; }
 #tools-card h3 { margin:16px 0 0; padding-top:14px; font-size:14px; border-top:1px solid var(--line); }
 #net-samples summary { cursor:pointer; color:var(--muted); }
 #net-samples .toolrow { align-items:center; overflow-wrap:anywhere; }
