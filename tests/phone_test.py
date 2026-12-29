@@ -63,6 +63,36 @@ check("with two home networks, the one in use", lan() == "10.2.2.2/24")
 phone._outward = lambda: ""
 check("no guess between two", lan() == "none")
 
+# An address can disappear and return before the first five-second
+# watcher tick. Only failed opens should be throttled for that address.
+from unittest.mock import patch
+from types import SimpleNamespace
+
+def rapid_return(opened):
+    stop = threading.Event()
+    attempts = []
+    ticks = []
+    def opening():
+        attempts.append(1)
+        if opened:
+            phone._server = SimpleNamespace(closed=threading.Event())
+        return opened
+    def advance(_):
+        ticks.append(1)
+        if phone._server:
+            phone._server.closed.set()
+        if len(ticks) == 2:
+            stop.set()
+    with patch.object(phone, "_server", None), patch.object(phone, "_quit", stop), \
+         patch.object(stop, "wait", advance), patch.object(phone, "wanted", return_value=True), \
+         patch.object(phone, "_open", opening), patch.object(phone, "_signature", return_value=["home"]), \
+         patch.object(phone.time, "monotonic", return_value=10):
+        phone._keep()
+    return len(attempts)
+
+check("fast return to the same network reopens immediately", rapid_return(True) == 2)
+check("failed listener creation still backs off", rapid_return(False) == 1)
+
 # the trial listens on this PC only
 phone._lan = lambda: ipaddress.IPv4Interface("127.0.0.1/8")
 phone._private = lambda ip: ip.is_loopback

@@ -846,7 +846,7 @@ def _open(api, in_game, show, folder, port):
     global _server, _why
     with LOCK:
         if _server and not _server.closed.is_set():
-            return
+            return True
         _server = None
         try:
             net = _lan()
@@ -862,6 +862,7 @@ def _open(api, in_game, show, folder, port):
             _why = "failed"
             return
         threading.Thread(target=_server.serve_forever, args=(.5,), daemon=True, name="phone").start()
+        return True
 
 
 def _keep(*args):
@@ -878,8 +879,9 @@ def _keep(*args):
         else:
             now = (_signature(), int(time.monotonic() // 120))
             if now != tried:
-                tried = now
-                _open(*args)
+                # A successful listener can close before the next tick. Never
+                # treat that success as a failed attempt on the same network.
+                tried = None if _open(*args) else now
         _quit.wait(5)
 
 
