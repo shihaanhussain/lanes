@@ -446,7 +446,7 @@ class Api(controls.Controls):
         self._drive_lock = threading.Lock()
         self._drive_at, self._drive_level, self._drive_reading = 0.0, None, False
         self._drive_alerts = None
-        self._drive_alert_at = float("-inf")
+        self._drive_alert_due = float("-inf")
         self._update, self._update_msg = None, None
 
     # -- engine ---------------------------------------------------------------
@@ -656,8 +656,8 @@ class Api(controls.Controls):
             val = self._drive_level
             if alert_only and self._drive_alerts is None:
                 return val
-            last_read = self._drive_alert_at if alert_only else self._drive_at
-            if self._drive_reading or time.monotonic() - last_read < disks.ALERT_INTERVAL:
+            due = self._drive_alert_due if alert_only else self._drive_at + disks.ALERT_INTERVAL
+            if self._drive_reading or time.monotonic() < due:
                 return val
             self._drive_reading = True
             alerts = self._drive_alerts
@@ -665,19 +665,24 @@ class Api(controls.Controls):
         def read():
             # A Home reading can still refresh the chip during a mode. Keep alerts due
             # until an eligible reading, without polling the chip on every UI refresh.
-            if alert_only:
-                with self._drive_lock:
-                    if alerts is not self._drive_alerts or QUITTING[0] or lanes.ACTIVE or not TRAY:
-                        self._drive_reading = False
-                        return
-            defer_alert = False
+            delay = disks.ALERT_RETRY
             try:
-                ds = disks.drives()
+                if alert_only:
+                    with self._drive_lock:
+                        if alerts is not self._drive_alerts or QUITTING[0] or lanes.ACTIVE or not TRAY:
+                            delay = 0
+                            return
+                        # Serialize process creation with disable, never the query itself.
+                        process = disks.start_probe()
+                    ds = disks.drives(process)
+                else:
+                    ds = disks.drives()
                 with self._drive_lock:
                     if alerts is not None and alerts is self._drive_alerts:
-                        defer_alert = bool(QUITTING[0] or lanes.ACTIVE or not TRAY)
-                        if not defer_alert:
-                            defer_alert = not alerts.observe(ds, notify)
+                        if QUITTING[0] or lanes.ACTIVE or not TRAY:
+                            delay = 0
+                        else:
+                            delay = disks.ALERT_INTERVAL if alerts.observe(ds, notify) else 0
                 last = store.get("disk_last") or {}
                 lv = [disks.judge(d, last.get(d["id"]))[0] for d in ds]
                 order = {"good": 0, "watch": 1, "bad": 2}
@@ -689,7 +694,7 @@ class Api(controls.Controls):
                 with self._drive_lock:
                     self._drive_at = time.monotonic()
                     if alerts is self._drive_alerts:
-                        self._drive_alert_at = float("-inf") if defer_alert else self._drive_at
+                        self._drive_alert_due = self._drive_at + delay
                     self._drive_reading = False
 
         try:
@@ -798,7 +803,7 @@ class Api(controls.Controls):
     def _set_drive_alerts(self, enabled):
         self._drive_alerts = disks.HealthAlerts() if enabled else None
         if enabled:
-            self._drive_alert_at = float("-inf")
+            self._drive_alert_due = float("-inf")
 
     def _load_drive_alerts(self):
         with self._drive_lock:

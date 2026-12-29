@@ -3,7 +3,7 @@ Usage: py disks_test.py <lanes dir> <work dir>"""
 import importlib.machinery, importlib.util, os, sys, tempfile, time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 scratch = tempfile.TemporaryDirectory(prefix="lanes-disks-")
 os.environ["LANES_HOME"] = scratch.name
@@ -22,6 +22,7 @@ def check(name, ok, info=""):
 
 D = {"id": "1", "name": "SSD", "media": "SSD", "bus": "NVMe", "health": "Healthy", "status": ["OK"], "size": 1, "letters": ["C:"]}
 H = {**D, "id": "0", "media": "HDD"}
+real_ps = disks._ps
 disks._ps = Mock(return_value=[D, {**H, "letters": ["E:", None, "E:", "invalid"]}, {**D, "id": "2", "letters": [None]}])
 listed = disks.drives()
 check("drive letters are normalized and unlettered drives still appear", [d["letters"] for d in listed] == [["C:"], ["E:"], []])
@@ -86,11 +87,17 @@ send = Mock(return_value=True)
 failed = {**D, "health": "Unhealthy"}
 alerts.observe([D, failed, D], send)
 check("a contradictory sample keeps the worst verdict", send.call_count == 1)
+alerts.observe([{**D, "health": "Unknown"}], send)
+alerts.observe([failed], send)
+check("unknown health alone keeps a weak identity present", send.call_count == 1)
 alerts.observe([], send)
+alerts.observe([failed], send)
+check("a same-model replacement without a serial warns after absence", send.call_count == 2)
 alerts.observe([{**failed, "name": "Replacement"}], send)
-check("a replacement in the same slot can warn", send.call_count == 2)
+check("a replacement in the same slot can warn", send.call_count == 3)
 alerts = disks.HealthAlerts()
 send.reset_mock()
+failed["_identity"] = 123
 alerts.observe([{**D, "id": str(i)} for i in range(256)] + [{**failed, "id": "256"}], send)
 check("a warning after 256 rows is included", send.call_count == 1)
 alerts.observe([{**failed, "id": str(i)} for i in range(256)], send)
@@ -112,6 +119,7 @@ except (AttributeError, TypeError):
 queued = []
 tray = Mock()
 clock = [100.0]
+D["_identity"] = 123
 warning, unhealthy = {**D, "health": "Warning"}, {**D, "health": "Unhealthy"}
 disk_last, disk_hist = store.get("disk_last"), store.get("disk_hist")
 store.put("ui", {"theme": "dark"})
@@ -120,7 +128,12 @@ restored = app.Api()
 with patch.object(app, "threading", SimpleNamespace(Thread=lambda *, target, daemon:
         SimpleNamespace(start=lambda: queued.append(target)))), patch.object(app, "TRAY", [tray]), \
         patch.object(app.lanes, "ACTIVE", None), patch.object(app.time, "monotonic", lambda: clock[0]), \
-        patch.object(disks, "drives", return_value=[warning]) as probe:
+        patch.object(disks, "start_probe") as launch, patch.object(disks, "drives", return_value=[warning]) as probe:
+    def dispatch():
+        check("PowerShell dispatch serialized against disable", api._drive_lock.locked())
+        return object()
+
+    launch.side_effect = dispatch
     api._drive_alert_tick()
     check("default off schedules no extra drive read", api.disk_alerts() is False and not queued)
     try:
@@ -155,6 +168,15 @@ with patch.object(app, "threading", SimpleNamespace(Thread=lambda *, target, dae
         queued.pop()()
 
     sample(error=OSError("query failed"))
+    clock[0] += disks.ALERT_RETRY - 1
+    api._drive_alert_tick()
+    check("failed query backs off instead of spinning", not queued)
+    clock[0] += 1
+    api._drive_alert_tick()
+    check("failed query retried after one minute", len(queued) == 1)
+    probe.side_effect = None
+    probe.return_value = [warning]
+    queued.pop()()
     sample([])
     sample([{**D, "health": "Unknown"}])
     sample([warning, warning])
@@ -181,7 +203,8 @@ with patch.object(app, "threading", SimpleNamespace(Thread=lambda *, target, dae
     if not queued:
         clock[0] += disks.ALERT_INTERVAL
         api._drive_alert_tick()
-    def gaming_during_read():
+    def gaming_during_read(process):
+        check("waiting for PowerShell does not block settings", not api._drive_lock.locked())
         app.lanes.ACTIVE = "Gaming"
         return [unhealthy]
 
@@ -206,15 +229,39 @@ with patch.object(app, "threading", SimpleNamespace(Thread=lambda *, target, dae
     clock[0] += disks.ALERT_INTERVAL
     api._drive_alert_tick()
     calls = probe.call_count
+    launches = launch.call_count
     api.disk_alerts(False)
     queued.pop()()
     api._drive_alert_tick()
-    check("queued alert probe cancelled before PowerShell starts", probe.call_count == calls)
+    check("queued alert probe cancelled before PowerShell starts", probe.call_count == calls and launch.call_count == launches)
     restored._load_drive_alerts()
     check("turning off persists and stops alert polling", not queued
           and tray.notify.call_count == 5 and restored.disk_alerts() is False)
     check("alert checks never refresh admin counters or change history", asked == ["disk_health", "disk_health"]
           and store.get("disk_last") == disk_last and store.get("disk_hist") == disk_hist)
+
+# Exercise the actual spawn/communicate boundary without running a subprocess.
+child = MagicMock(returncode=0)
+child.__enter__.return_value = child
+def spawn(*args, **kwargs):
+    check("process creation itself holds the opt-in lock", api._drive_lock.locked())
+    return child
+
+def finish(timeout):
+    if api._drive_lock.locked():
+        check("query wait released the opt-in lock", False)
+        return "[]", ""
+    api.disk_alerts(False)
+    return '[{"id":"1","health":"Unhealthy"}]', ""
+
+child.communicate.side_effect = finish
+with patch.object(app, "threading", SimpleNamespace(Thread=lambda *, target, daemon:
+        SimpleNamespace(start=target))), patch.object(app, "TRAY", [tray]), patch.object(app.lanes, "ACTIVE", None), \
+        patch.object(disks, "_ps", real_ps), patch.object(disks.subprocess, "Popen", side_effect=spawn):
+    api.disk_alerts(True)
+    api._drive_alert_tick()
+    check("disable during process wait suppresses delivery", child.communicate.called
+          and not api.disk_alerts() and tray.notify.call_count == 5)
 
 backup = Path(scratch.name) / "snapshot.db"
 store.put("ui", {"theme": "light"})

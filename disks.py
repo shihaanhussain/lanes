@@ -22,6 +22,7 @@ PS_COUNTERS = ("$ErrorActionPreference='SilentlyContinue';"
                "read_lat=$r.ReadLatencyMax;write_lat=$r.WriteLatencyMax}}})|ConvertTo-Json -Compress")
 HIST_MAX = 120  # daily points per drive
 ALERT_INTERVAL = 30 * 60
+ALERT_RETRY = 60
 SEVERITY = {"Healthy": 0, "Warning": 1, "Unhealthy": 2}
 
 
@@ -33,12 +34,14 @@ class HealthAlerts:
 
     def observe(self, drives, send):
         readings = {}
+        present = set()
         for drive in drives:
             if not isinstance(drive, dict):
                 continue
             disk_id = drive.get("id")
             if not isinstance(disk_id, str) or not 1 <= len(disk_id) <= 20 or not (disk_id.isascii() and disk_id.isdecimal()):
                 continue
+            present.add(disk_id)
             health = drive.get("health")
             if not isinstance(health, str) or health not in SEVERITY:
                 continue
@@ -49,6 +52,11 @@ class HealthAlerts:
                     identity = tuple(str(drive.get(k)) for k in ("name", "media", "bus", "size"))
                 readings[disk_id] = (identity, health)
 
+        # A missing slot breaks continuity when Windows gave us model data only.
+        # Unknown health still means the device is present.
+        for key in list(self._sent):
+            if isinstance(key[1], tuple) and key[0] not in present:
+                del self._sent[key]
         pending = {}
         for disk_id, (identity, health) in readings.items():
             key = (disk_id, identity)
@@ -71,20 +79,34 @@ class HealthAlerts:
         return False
 
 
-def _ps(script, timeout=40):
-    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
-                       text=True, timeout=timeout, creationflags=NOWIN)
-    out = (r.stdout or "").strip()
+def start_probe(script=PS_LIST):
+    """Dispatch only. The caller may serialize launch with a settings change."""
+    return subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=NOWIN)
+
+
+def _ps(script, timeout=40, process=None):
+    with process if process is not None else start_probe(script) as child:
+        try:
+            output, _ = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.communicate()
+            raise
+        if child.returncode:
+            raise OSError("Windows drive query failed")
+    out = (output or "").strip()
     if not out:
         return []
     v = json.loads(out)
     return v if isinstance(v, list) else [v]
 
 
-def drives():
+def drives(process=None):
     """Physical drives with Windows' health verdict and their drive letters. Any user can read this."""
     out = []
-    for d in _ps(PS_LIST):
+    rows = _ps(PS_LIST) if process is None else _ps(PS_LIST, process=process)
+    for d in rows:
         if not isinstance(d, dict):
             continue
 
