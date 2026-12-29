@@ -26,7 +26,7 @@ function wave(){
   return new File([b],"sample.wav");
 }
 (async()=>{
-  assert.equal(tools.size,20);
+  assert.equal(tools.size,22);
   assert.equal(await run("Color scale","#000 #fff 3"),"#000000\n#808080\n#ffffff");
   assert.match(await run("Color contrast","#fff 000"),/^21.000:1/);
   await assert.rejects(run("Color contrast","bad-color #000"));
@@ -44,6 +44,12 @@ function wave(){
   await assert.rejects(run("Unpack GZIP","",new Blob([require("node:zlib").gzipSync(Buffer.alloc(33*1048576))])),/exceeds/);
   const read=async result=>Buffer.from(await result.blob.arrayBuffer());
   const audio=wave();
+  const faded=await read(await run("Fade WAV in and out","0.000125 0",audio));
+  assert.equal(faded.readInt16LE(44),0);assert.equal(faded.readInt16LE(46),0);assert.equal(faded.readInt16LE(48),400);
+  await assert.rejects(run("Fade WAV in and out","1 1",audio));
+  const quieter=await read(await run("WAV volume","-6",audio));
+  assert.equal(quieter.readInt16LE(44),-251);
+  await assert.rejects(run("WAV volume","40",audio));
   assert.match(await run("WAV details","",audio),/8000 Hz\nStereo/);
   await assert.rejects(run("WAV details","",file));
   await assert.rejects(run("Trim WAV","1 2",audio));

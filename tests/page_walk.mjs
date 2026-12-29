@@ -679,7 +679,7 @@ async function toolboxTest(){
     if(layout==="catalogue"){
       await check("Group previews hidden",'$("#kit-groups span").offsetWidth && !$("#kit-results").offsetWidth');
       await js('$("#kit-groups [data-group=Data]").click()');
-      await check("Catalogue did not open Data",'$("#kit-list").offsetWidth && $$("#kit-list [data-open]").length===28');
+      await check("Catalogue did not open Data",'$("#kit-list").offsetWidth && $$("#kit-list [data-open]").length===30');
       await js('$("#kit-back").click()');
     }
     if(layout==="workspace"){

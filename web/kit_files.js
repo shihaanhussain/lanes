@@ -296,6 +296,29 @@
     for(let i=0;i<data.length;i++) data[i]=Math.round(data[i]*scale);
     return [data,ch];
   });
+  wav("WAV volume","Enter a gain from -60 to 12 dB. Lower the gain if the result would clip.",(s,data,ch)=>{
+    const gain=Number(s);
+    check(s && Number.isFinite(gain) && gain>=-60 && gain<=12,"Use -60 to 12 dB.");
+    const multiplier=10**(gain/20);
+    for(let i=0;i<data.length;i++){
+      const sample=Math.round(data[i]*multiplier);
+      check(sample>=-32768 && sample<=32767,"The gain would clip. Use a smaller value.");
+      data[i]=sample;
+    }
+    return [data,ch];
+  });
+  wav("Fade WAV in and out","Enter fade-in and fade-out seconds, e.g. 1 2. Use zero to skip a fade.",(s,data,ch,hz)=>{
+    const durations=s.split(/[\s,]+/);
+    check(durations.length===2 && durations.every(t=>/^\d+(\.\d+)?$/.test(t)),"Enter two non-negative durations.");
+    const [a,b]=durations.map(t=>Math.round(Number(t)*hz)), frames=data.length/ch;
+    check(a+b>0 && a+b<=frames,"Choose fades that fit in the recording.");
+    for(let i=0;i<a+b;i++){
+      const at=i<a?i:frames-1-(i-a);
+      const gain=i<a?i/a:(i-a)/b;
+      for(let c=0;c<ch;c++)data[at*ch+c]=Math.round(data[at*ch+c]*gain);
+    }
+    return [data,ch];
+  });
   wav("WAV details","Check duration, sample rate, channels and peak.",(_,data,ch,hz)=>{
     let max=0;
     for(let i=0;i<data.length;i++) max=Math.max(max,Math.abs(data[i]));

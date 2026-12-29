@@ -31,8 +31,12 @@ const context = vm.createContext({
     }
   }
 });
-for(const script of ["kit_files","kit_photo"])
+function load(script){
   vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/"+script+".js"),"utf8"),context);
+}
+load("kit_files");
+const beforePhoto=tools.size;
+load("kit_photo");
 function file(w,h) {
   const header=Buffer.from("89504e470d0a1a0a0000000d494844520000000000000000","hex");
   header.writeUInt32BE(w,16);
@@ -46,8 +50,8 @@ async function check(name,s,expected) {
   assert.equal(await result.blob.text(),expected);
 }
 (async()=>{
-  const photos=[...tools].slice(20);
-  assert.equal(photos.length,21);
+  const photos=[...tools].slice(beforePhoto);
+  assert.equal(photos.length,25);
   for(const [name,{cat,hint,accept}] of photos) {
     assert.equal(accept,".png,.jpg,.jpeg,.webp");
     assert(hint);

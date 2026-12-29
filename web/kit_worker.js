@@ -9,6 +9,7 @@ const modules = {
   writing: ["kit_writing.js"],
   everyday: ["kit_daily.js"],
   documents: ["kit_docs.js"],
+  additions: ["kit_extra.js"],
   files: ["kit_files.js","kit_photo.js"]
 };
 let group="core";
@@ -27,6 +28,21 @@ register("Security", "Random identifiers", input => {
   if (!Number.isInteger(count) || count < 1 || count > 1000) throw Error("Choose 1 to 1,000 identifiers.");
   return Array.from({length:count},()=>crypto.randomUUID()).join("\n");
 }, "Number of random UUIDs to generate, up to 1,000.");
+// Native jobs accept an explicitly selected PDF. The worker only lists them.
+for (const [operation,name,help] of [
+  ["inspect","Inspect PDF metadata and page sizes","See document details, dimensions and orientation."],
+  ["select","Extract and reorder PDF pages","Enter page numbers or ranges in the desired order, e.g. 4, 3-1, 2."],
+  ["exclude","Delete PDF pages","Enter pages to omit from a new copy, e.g. 2, 5-7."],
+  ["duplicate","Duplicate PDF pages","Enter pages to repeat immediately, e.g. 1, 3-4."],
+  ["reverse","Reverse PDF pages","Reverse the page order."],
+  ["odd","Extract odd PDF pages","Keep pages 1, 3, 5 and so on."],
+  ["even","Extract even PDF pages","Keep pages 2, 4, 6 and so on."],
+  ["rotate","Rotate PDF pages","Enter 90, 180 or 270 degrees clockwise."],
+  ["compress","Compress PDF","Compress page streams without resampling images. A smaller copy may not be possible."],
+  ["numbers","Add PDF page numbers","Add page numbers at the bottom centre. Check for overlap."],
+  ["watermark","Watermark PDF","Enter up to 60 printable ASCII characters. This overlays text in the centre and does not redact content."]
+]) catalog.push({group:"nativePdf",category:"PDF",name,operation,accept:".pdf",
+   hint:help+" Up to 8 MiB and 400 pages."+ (operation==="inspect"?"":" Plain documents only. Page copies may lose bookmarks and other interactive features.")});
 onmessage = async ({data}) => {
   try {
     // The metadata pass loads once when opened. Each subsequent job imports
@@ -42,6 +58,7 @@ onmessage = async ({data}) => {
     }
     if (data.list) return postMessage({list:catalog.map(({run,...meta},id)=>({...meta,id}))});
     const tool = catalog.find(t=>t.group===data.group && t.name===data.name && t.category===data.category);
+    if (tool?.operation) throw Error(data.file?"Use the desktop PDF tool.":"Choose a file first.");
     if (!tool || typeof tool.run!=="function") throw Error("Select a tool.");
     if (data.text.length>262144) throw Error("Limit input to 262,144 characters.");
     if (tool.accept && !data.file) throw Error("Choose a file first.");
