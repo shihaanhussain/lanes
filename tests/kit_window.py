@@ -48,7 +48,26 @@ probe="""
           el("run").click();
         })()''')
         until(lambda:page.send("document.getElementById('kit-output').value.includes('350.0')"))
-        print("PASS PDF inspection via the real bridge",flush=True)
+        page.send('''(() => {
+          const el=id=>document.getElementById("kit-"+id);
+          const files=new DataTransfer();
+          files.items.add(el("file").files[0]);
+          el("clear").click();
+          el("search").value="Rotate PDF pages";
+          el("search").dispatchEvent(new Event("input"));
+          el("list").querySelector("[data-open]").click();
+          el("file").files=files.files;
+          el("input").value="90";
+          el("run").click();
+        })()''')
+        until(lambda:page.send("!document.getElementById('kit-save').hidden"))
+        page.send('''document.getElementById("kit-input").value="180";document.getElementById("kit-input").dispatchEvent(new Event("input"));true''')
+        assert page.send("document.getElementById('kit-save').hidden")
+        page.send("document.getElementById('kit-run').click()")
+        until(lambda:page.send("!document.getElementById('kit-save').hidden"))
+        page.send('''document.getElementById("kit-file").value="";document.getElementById("kit-file").dispatchEvent(new Event("change"));true''')
+        assert page.send("document.getElementById('kit-save').hidden")
+        print("PASS PDF inspection and invalidation on option or file change",flush=True)
         assert run("CONSTANT_CASE","Master Plan")=="MASTER_PLAN"
         assert run("Bump semantic version","1.2.3 patch")=="1.2.4"
         assert "rgb(255 0 0)" in run("Hex to RGB","#ff0000")

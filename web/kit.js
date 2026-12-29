@@ -154,11 +154,17 @@
     if(tool)choose(tool);
   }
   window.openToolbox=()=>{if(!tools.length)start({list:true});else openPending();};
-  file.onchange=input.oninput=guard;
-  async function runPdf(tool){
-    const source=file.files[0];
-    if(!source || source.size>8*1024*1024){status.textContent="Choose a PDF up to 8 MiB.";return;}
+  let revision=0;
+  function invalidate(){
+    revision++;
+    if(worker)stop();
     clearOutput();
+  }
+  file.onchange=input.oninput=invalidate;
+  async function runPdf(tool){
+    const source=file.files[0], options=input.value, request=revision;
+    clearOutput();
+    if(!source || source.size>8*1024*1024){status.textContent="Choose a PDF up to 8 MiB.";return;}
     saving=true; stop(); status.textContent="Reading PDF locally...";
     try{
       const url=await new Promise((resolve,reject)=>{
@@ -167,7 +173,9 @@
         reader.onerror=reader.onabort=()=>reject(Error("Unable to read the selected file."));
         reader.readAsDataURL(source);
       });
-      const r=await api.toolbox_pdf(tool.operation,input.value,url.slice(url.indexOf(",")+1));
+      if(request!==revision)return;
+      const r=await api.toolbox_pdf(tool.operation,options,url.slice(url.indexOf(",")+1));
+      if(request!==revision)return;
       if(r.error)throw Error(r.error);
       if(r.text){
         output.value=r.text;
@@ -179,7 +187,7 @@
         el("save").hidden=false;
         status.textContent="Ready to save "+r.name+" ("+bytes.length.toLocaleString()+" bytes)";
       }
-    }catch(e){status.textContent=e.message||"PDF processing failed.";}
+    }catch(e){if(request===revision)status.textContent=e.message||"PDF processing failed.";}
     finally{saving=false;stop();}
   }
   el("run").onclick=()=>{
@@ -188,7 +196,7 @@
     if(tool) start({group:tool.group,category:tool.category,name:tool.name,text:input.value,file:file.files[0]||null});
   };
   el("cancel").onclick=()=>{stop();status.textContent="Cancelled.";};
-  el("clear").onclick=()=>{input.value=file.value="";clearOutput();input.focus();};
+  el("clear").onclick=()=>{input.value=file.value="";invalidate();input.focus();};
   el("copy").onclick=async()=>{
     try{await navigator.clipboard.writeText(output.value);status.textContent="Copied.";}
     catch{output.select();status.textContent="Press Ctrl+C to copy.";}
