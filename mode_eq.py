@@ -43,15 +43,15 @@ def update(data,active, *, prompt=False):
     if existing is not None and existing not in allowed:
         raise ValueError("Lanes-playback.txt was edited outside Lanes. Review it before continuing.")
     if existing!=text.encode("ascii"):
+        # Save both accepted versions across a crash during the swap.
+        old=store.get(KEY,{"profiles":{}})
+        old["owned"]=[text]+([existing.decode("ascii")] if existing is not None else [])
+        store.put(KEY,old)
         temp=None
         try:
             with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
                 temp=Path(f.name)
                 f.write(text.encode("ascii"))
-            # Save both accepted versions across a crash during the swap.
-            old=store.get(KEY,{"profiles":{}})
-            old["owned"]=[text]+([existing.decode("ascii")] if existing is not None else [])
-            store.put(KEY,old)
             if existing is None:
                 os.rename(temp,path)  # Windows refuses to replace an existing file.
             elif path.read_bytes()==existing:
@@ -61,7 +61,7 @@ def update(data,active, *, prompt=False):
             if path.read_bytes()!=text.encode("ascii"):
                 raise ValueError("Playback EQ write could not be verified.")
         except PermissionError:
-            if not prompt:
+            if not prompt or active in data["profiles"]:
                 raise  # an automatic mode switch must not raise a Windows prompt
             import audio_dsp
             audio_dsp._admin_write(path, existing, text.encode("ascii"))
@@ -98,7 +98,14 @@ def configure(mode,action,gains=None,mix="stereo"):
             raise ValueError("Default Equalizer APO installation not found. Use Export for a manual setup.")
         if action!="read":
             try:
-                update(data,lanes.ON_MODE[0],prompt=True)
+                if action=="save":
+                    # An inactive profile can match the current bytes, so check
+                    # whether future automatic writes can run without UAC.
+                    with tempfile.NamedTemporaryFile(dir=path.parent):
+                        pass
+                update(data,lanes.ON_MODE[0],prompt=action=="remove")
+            except PermissionError as exc:
+                raise ValueError("Automatic mode EQ needs a writable Equalizer APO folder without administrator prompts. Use Export or default playback EQ instead.") from exc
             except OSError as exc:
                 raise ValueError("Cannot write the Equalizer APO config folder. Use Export instead.") from exc
         current=data["profiles"].get(lanes.ON_MODE[0])

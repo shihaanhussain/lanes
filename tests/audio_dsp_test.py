@@ -143,6 +143,31 @@ class AudioDSPTest(unittest.TestCase):
                 self.assertEqual(len(calls),4)
             store.delete(mode_eq.KEY)
 
+    def test_protected_playback_recovery_and_mode_refusal(self):
+        import mode_eq, lanes
+        store.delete(mode_eq.KEY)
+        with tempfile.TemporaryDirectory() as d, patch.object(dsp,"apo_config_dir",return_value=Path(d)), patch.object(lanes,"ON_MODE",[None]):
+            (Path(d)/"config.txt").touch()
+            file = Path(d)/"Lanes-playback.txt"
+            dsp.apply_playback_dsp([1]*10)
+            initial = file.read_text()
+            def interrupted(path, before, data):
+                path.write_bytes(data)
+                raise InterruptedError("stopped after privileged write")
+            with patch.object(dsp.tempfile, "NamedTemporaryFile", side_effect=PermissionError), patch.object(dsp,"_admin_write",side_effect=interrupted) as elevated:
+                with self.assertRaises(InterruptedError):
+                    dsp.apply_playback_dsp([2]*10)
+                owned = store.get(mode_eq.KEY)["owned"]
+                self.assertEqual(owned, [file.read_text(), initial])
+                dsp.apply_playback_dsp([2]*10)
+                for active in (None, "Focus"):
+                    lanes.ON_MODE[0] = active
+                    with self.assertRaisesRegex(ValueError, "Automatic mode EQ"):
+                        mode_eq.configure("Focus","save",[3]*10)
+                elevated.assert_called_once()
+                self.assertEqual(store.get(mode_eq.KEY)["profiles"], {})
+            store.delete(mode_eq.KEY)
+
     def test_capture_mic_dsp(self):
         with tempfile.TemporaryDirectory() as d:
             cfg_dir = Path(d)
