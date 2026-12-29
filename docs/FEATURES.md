@@ -59,6 +59,8 @@ documents and edits to interactive or signed forms are unsupported. See the
 - **Your history and backups**: Lanes keeps every session unless you set a limit in Settings, and backs up its database before an upgrade.
 - **Light when you're not using it**: Home's moving background rests after ten seconds. In the tray the window goes to sleep, and after ten minutes it gives its memory back, unless you left something unfinished.
 
+In **Settings → Backup**, choose **Recover session history…**, select an automatic backup, and choose **Recover sessions**. Lanes adds missing sessions and keeps your current history, settings and Undo records. You can retry the same backup without adding duplicates. If recovery would exceed your history limit, choose **Keep all** and apply it before retrying. The picker offers up to 25 recent automatic backups. It accepts snapshots up to 128 MiB with up to 20,000 sessions and 8 MiB of session data, capped at 64 KiB per session. **Restore…** is the full-restore action for a saved backup.
+
 ## Graphics Studio
 
 Open **Smoothness**, select a game in History and choose a measured session. Compare

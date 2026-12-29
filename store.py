@@ -7,7 +7,8 @@ Runtime hand-offs between Lanes' own processes (state.json, the queue, the admin
 live frame times) stay as small files in ~/.lanes: they change every second and are not worth remembering.
 SQLite in WAL mode, a fresh connection per call, so the window, the engine thread and the watcher can share it.
 """
-import json, os, re, sqlite3, sys, threading, time
+import heapq, json, math, os, re, sqlite3, stat, sys, threading, time
+from collections import Counter
 import db_safety
 from pathlib import Path
 
@@ -61,7 +62,7 @@ _ready = False
 _init_lock = threading.Lock()
 
 
-from contextlib import contextmanager, closing
+from contextlib import contextmanager, closing, ExitStack
 
 
 _mine = threading.local()
@@ -256,6 +257,203 @@ def backup(dest):
     with _db() as src, closing(sqlite3.connect(dest)) as out:
         src.backup(out)
     return Path(dest)
+
+
+_RECOVERY_NAME = re.compile(r"lanes-[0-9]{8}-[0-9]{6}-[a-z0-9_]{8}\.db")
+_RECOVERY_ERROR = "Could not read that automatic backup. Nothing changed."
+_RECOVERY_ROWS = 20_000
+_RECOVERY_BYTES = 8 * 1024 * 1024
+
+
+def _recovery_file(folder, name):
+    if not isinstance(name, str) or not _RECOVERY_NAME.fullmatch(name):
+        raise ValueError(_RECOVERY_ERROR)
+    path = folder / name
+    info = path.lstat()
+    if (_recovery_reparse(info) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or not 0 < info.st_size <= 128 * 1024 * 1024):
+        raise ValueError(_RECOVERY_ERROR)
+    return path
+
+
+def _recovery_reparse(info):
+    return getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def _recovery_folder():
+    folder = DB.parent.resolve() / "backups"
+    info = folder.lstat()
+    if not stat.S_ISDIR(info.st_mode) or _recovery_reparse(info):
+        raise ValueError(_RECOVERY_ERROR)
+    return folder
+
+
+def history_backups():
+    """Offer the latest 25 eligible automatic snapshots by filename timestamp."""
+    names = []
+    try:
+        folder = _recovery_folder()
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not _RECOVERY_NAME.fullmatch(entry.name):
+                    continue
+                try:
+                    _recovery_file(folder, entry.name)
+                except (OSError, ValueError):
+                    continue
+                if len(names) < 25:
+                    heapq.heappush(names, entry.name)
+                elif entry.name > names[0]:
+                    heapq.heapreplace(names, entry.name)
+    except FileNotFoundError:
+        return []
+    return sorted(names, reverse=True)[:25]
+
+
+def _recovery_game(value):
+    # The Games view uses the lowercased name in a file path and a settings lookup.
+    return value is None or isinstance(value, str) and (
+        not value or len(value) <= 100 and ".." not in value
+        and re.fullmatch(r"[\w .()+'\-]+", value.lower()) is not None
+    )
+
+
+def _recovery_number(value):
+    return type(value) in (int, float) and abs(value) <= 1e15
+
+
+def _check_recovery_session(row):
+    start, end, profile, game, data = row
+    if not isinstance(data, str):
+        raise ValueError(_RECOVERY_ERROR)
+    size = len(data.encode("utf-8"))
+    if size > 65_536:
+        raise ValueError(_RECOVERY_ERROR)
+    record = json.loads(data)
+    if not isinstance(record, dict):
+        raise ValueError(_RECOVERY_ERROR)
+    for value in (start, end, record.get("start"), record.get("end")):
+        if value is not None and not _recovery_number(value):
+            raise ValueError(_RECOVERY_ERROR)
+    for value in (profile, record.get("profile")):
+        if value is not None and (not isinstance(value, str) or len(value) > 256):
+            raise ValueError(_RECOVERY_ERROR)
+    fps = record.get("fps")
+    peak = record.get("peak")
+    heat = record.get("heat")
+    if any(value is not None and not isinstance(value, dict) for value in (fps, peak, heat)):
+        raise ValueError(_RECOVERY_ERROR)
+    if not all(_recovery_game(value) for value in (game, record.get("game"), (fps or {}).get("game"))):
+        raise ValueError(_RECOVERY_ERROR)
+    for column, actual in ((start, record.get("start")), (end, record.get("end")),
+                           (profile, record.get("profile")), (game, (fps or {}).get("game") or record.get("game"))):
+        if actual is not None and actual != column:
+            raise ValueError(_RECOVERY_ERROR)
+    if fps:
+        for key in ("frames", "seconds", "duration_ms", "low1", "low01"):
+            if key in fps and not _recovery_number(fps[key]):
+                raise ValueError(_RECOVERY_ERROR)
+        if fps.get("frames") and not (
+            fps["frames"] > 0 and fps.get("game") and isinstance(record.get("profile"), str)
+            and "low1" in fps and "low01" in fps
+        ):
+            raise ValueError(_RECOVERY_ERROR)
+    if any(not _recovery_number(value) for value in
+           ((heat or {}).get(key, 0) for key in ("gpu_slow_s", "cpu_slow_s"))):
+        raise ValueError(_RECOVERY_ERROR)
+    pending = [(record, 0)]
+    while pending:
+        value, depth = pending.pop()
+        if depth > 16 or isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(_RECOVERY_ERROR)
+        if isinstance(value, (dict, list)):
+            pending.extend((child, depth + 1) for child in (value.values() if isinstance(value, dict) else value))
+    return size, json.dumps(record, sort_keys=True, separators=(",", ":"))
+
+
+@contextmanager
+def _open_snapshot(name):
+    """Hold the directory chain and file against replacement until SQLite closes."""
+    from tobin import _pin_keep_component
+    folder = _recovery_folder()
+    with ExitStack() as pins:
+        for directory in (*reversed(folder.parents), folder):
+            if directory == directory.parent:
+                continue
+            _pin_keep_component(pins, str(directory))
+            if _recovery_reparse(directory.lstat()):
+                raise ValueError(_RECOVERY_ERROR)
+        path = _recovery_file(folder, name)
+        _pin_keep_component(pins, str(path))
+        _recovery_file(folder, name)
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as source:
+            yield source
+
+
+_recovery_lock = threading.Lock()
+
+
+def recover_history(name):
+    """Add missing rows from a local automatic backup in one transaction."""
+    columns = "start, end, profile, game, data"
+    incoming = Counter()
+    originals = {}
+    try:
+        deadline = time.monotonic() + 10
+        # Automatic snapshots are standalone. Ignore any sidecar files beside them.
+        with _open_snapshot(name) as source:
+            source.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 70_000)
+            source.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
+            source.execute("PRAGMA trusted_schema=OFF")
+            db_safety.check_version(source)
+            tables = {row[1]: row[2] for row in source.execute("PRAGMA main.table_list")}
+            if any(tables.get(table) != "table" for table in ("settings", "sessions")):
+                raise ValueError(_RECOVERY_ERROR)
+            size = 0
+            for index, row in enumerate(source.execute(f"SELECT {columns} FROM main.sessions")):
+                if index == _RECOVERY_ROWS or time.monotonic() > deadline:
+                    raise ValueError(_RECOVERY_ERROR)
+                length, canonical = _check_recovery_session(row)
+                size += length
+                if size > _RECOVERY_BYTES:
+                    raise ValueError(_RECOVERY_ERROR)
+                key = (*row[:4], canonical)
+                incoming[key] += 1
+                originals.setdefault(key, row)
+    except (OSError, sqlite3.Error, ValueError, RecursionError):
+        raise ValueError(_RECOVERY_ERROR) from None
+
+    if not incoming:
+        return 0
+    # Serialize recoveries only. A deferred transaction leaves writers free
+    # during comparison. A concurrent WAL change refuses the upgrade safely.
+    with _recovery_lock, _db() as con:
+        con.execute("BEGIN")
+        keys = {row[:4] for row in incoming}
+        con.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
+        try:
+            for row in con.execute(f"SELECT {columns} FROM sessions"):
+                if time.monotonic() > deadline:
+                    raise ValueError(_RECOVERY_ERROR)
+                if row[:4] not in keys:
+                    continue
+                canonical = json.dumps(json.loads(row[4]), sort_keys=True, separators=(",", ":"))
+                key = (*row[:4], canonical)
+                if key in incoming:
+                    incoming[key] -= 1
+                    if not incoming[key]:
+                        del incoming[key]
+                    if not incoming:
+                        return 0
+            added = sum(incoming.values())
+            limit = _limit(con)
+            if limit and con.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] + added > limit:
+                raise ValueError("Recovery would exceed your session history limit. Choose Keep all and try again.")
+            con.executemany(f"INSERT INTO sessions ({columns}) VALUES (?,?,?,?,?)",
+                            (originals[key] for key in incoming.elements()))
+        finally:
+            con.set_progress_handler(None, 0)
+    return added
 
 
 def restore(src):
