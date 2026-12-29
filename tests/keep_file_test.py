@@ -117,6 +117,33 @@ with patch.object(tobin.os, "lstat", side_effect=swapped_parent):
     assert tobin.keep_file(str(neighbor)) == "Pick an existing file on a local drive."
 assert tobin.keep_list() == [str(old), entry]
 
+# Probe sharing during persistence without renaming, deleting, or writing.
+# FILE_ADD_FILE on a directory and FILE_WRITE_DATA on a file are both 0x2.
+def check_sharing(path, access, expected):
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.restype = wintypes.HANDLE
+    handle = create(str(path), access, 7, None, 3, 0x02200000, None)
+    if handle == wintypes.HANDLE(-1).value:
+        assert not expected and ctypes.get_last_error() == 32, (path, ctypes.get_last_error())
+    else:
+        kernel.CloseHandle(wintypes.HANDLE(handle))
+        assert expected, path
+
+def check_at_save(path, limit):
+    for item in (scratch, neighbor.parent, neighbor):
+        check_sharing(item, 2, False)
+        check_sharing(item, 0x10000, False)  # DELETE access only, no delete operation
+    return "simulated refusal"
+
+with patch.object(tobin, "_keep_add", side_effect=check_at_save):
+    assert tobin.keep_file(str(neighbor)) == "simulated refusal"
+for item in (scratch, neighbor.parent, neighbor):
+    check_sharing(item, 2, True)
+    check_sharing(item, 0x10000, True)
+
 # Duplicate concurrent requests produce a single list entry.
 with ThreadPoolExecutor(max_workers=2) as pool:
     assert sorted(pool.map(tobin.keep_file, [str(neighbor)] * 2)) == ["", "It's already on the list."]
