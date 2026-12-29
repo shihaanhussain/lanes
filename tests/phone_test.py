@@ -66,14 +66,28 @@ check("no guess between two", lan() == "none")
 # the trial listens on this PC only
 phone._lan = lambda: ipaddress.IPv4Interface("127.0.0.1/8")
 phone._private = lambda ip: ip.is_loopback
-store.put("phone", {"on": True})
-phone.start(*args, port=0)
-end = time.time() + 40
-while not phone.state()["ready"] and time.time() < end: time.sleep(.05)
-S = phone._server
-check("it opens", bool(S), phone._why)
-if not S: sys.exit(1)
-IP, PORT = S.server_address
+# Before the accept loop gets a timeslice, one full supported burst must fit.
+# Use a distinct loopback listener with no handlers or external traffic.
+from contextlib import ExitStack
+with ExitStack() as sockets:
+    burst = phone._Server(phone._lan(), 0, None, None, None, None, None)
+    sockets.callback(burst.server_close)
+    for _ in range(phone.CLIENTS):
+        sockets.enter_context(socket.create_connection(burst.server_address, timeout=3))
+    check("the TCP queue holds a full phone burst", burst.request_queue_size >= phone.CLIENTS)
+
+def enable():
+    phone.switch(True, *args, 0)
+    deadline = time.monotonic() + 40
+    while not phone.state()["ready"] and time.monotonic() < deadline:
+        time.sleep(.05)
+    server = phone._server
+    if not server or server.closed.is_set() or not phone._keeper[0].is_alive():
+        raise RuntimeError("phone listener or network watcher unavailable")
+    return server, *server.server_address
+
+S, IP, PORT = enable()
+check("it opens", phone.state()["ready"], phone._why)
 check("only on that one address", IP == "127.0.0.1")
 kept = (store.DB.parent / "phone-key.bin").read_bytes()
 check("the certificate's key is locked by Windows, and no plain copy is left", b"PRIVATE" not in kept and b"cert" not in kept and not list(store.DB.parent.glob("tmp*")))
@@ -239,8 +253,17 @@ phone.send(b, [str(src)]); at = req("/ticket", {"id": phone.files("out")[0]["id"
 phone.remove(b)
 check("a removed phone is out, with everything it held", req("/now", key=B)[0] == 401 and req(at, method="GET", Origin=None)[0] == 404 and len(phone.phones()) == 1)
 check("guessing keys gets slower", [req("/now", key=os.urandom(32).hex())[0] for _ in range(22)][-1] == 429); S.failures.clear()
-backup = store.backup(WORK / "b.db"); store.put("phone", {"on": False}); store.restore(backup)
-check("bringing back a backup can't turn it on", not phone.wanted()); store.put("phone", {"on": True})
+# Toggling the stored flag alone can retire the watcher but leave its
+# listener up. Exercise the actual stop/start lifecycle around restore.
+backup = store.backup(WORK / "b.db")
+watcher = phone._keeper[0]
+phone.switch(False)
+check("listener and watcher both stopped", S.closed.is_set() and not watcher.is_alive())
+store.restore(backup)
+check("bringing back a backup can't turn it on", not phone.wanted() and not phone.state()["ready"])
+S, IP, PORT = enable()
+check("a fresh network watcher is running", phone._keeper[0] is not watcher)
+H = f"Host: {S.host}\r\nOrigin: {S.origin}\r\nContent-Type: application/json\r\n"
 
 # many at once, and slow ones
 got = []; ts = [threading.Thread(target=lambda: got.append(req("/now", key=A)[0])) for _ in range(12)]; [t.start() for t in ts]; [t.join() for t in ts]
@@ -263,6 +286,8 @@ check("on another network it closes at once", st == 403 and S.closed.is_set() an
 phone._lan, phone._signature = lan_ok, sig
 end = time.time() + 15
 while not phone.state()["ready"] and time.time() < end: time.sleep(.1)
+if not phone.state()["ready"]:
+    raise RuntimeError("phone did not reopen after returning to the private network")
 S = phone._server; IP, PORT = S.server_address
 check("back home it opens by itself, and the phone is still known", phone.state()["ready"] and req("/now", key=A)[0] == 200)
 check("with the same certificate, so no new warning", (store.DB.parent / "phone-key.bin").read_bytes() == kept)

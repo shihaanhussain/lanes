@@ -356,7 +356,9 @@ def _close(sock):
 class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
     block_on_close = False
-    request_queue_size = 16
+    # A scheduler pause must not strand part of one supported burst in TCP
+    # connect. The separate admission check still caps active TLS clients.
+    request_queue_size = CLIENTS
 
     def __init__(self, net, port, context, api, in_game, show, folder):
         self.net, self.api, self.in_game, self.show, self.folder, self.context = net, api, in_game, show, folder, context
