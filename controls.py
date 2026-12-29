@@ -549,9 +549,11 @@ ConvertTo-Json -InputObject $d -Compress
         import native_tray
         return native_tray.windows_theme(theme,undo)
 
-    def native_refresh_rate(self,hz=None,undo=False):
-        import native_tray
-        return native_tray.refresh_rate(hz,undo)
+    def native_refresh_rate(self,hz=None,undo=False,keep=None):
+        import lanes, native_tray
+        if hz is not None and not lanes._watched():
+            lanes.spawn_watcher()  # the engine is stopped: a Lanes killed now still gives the old rate back
+        return native_tray.refresh_rate(hz,undo,keep)
 
     def native_dnd(self,enable=None):
         import native_tray

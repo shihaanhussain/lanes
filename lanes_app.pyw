@@ -29,7 +29,7 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
 import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies, tweaks, gpu, hw, startup, vibrance, updater, cleaner, monitors, mousecurve, gamescreen, disks, battery, modelook, temps, netuse, installed, mousedpi, machine, tobin, junk, finder, fetch, filedl, dltools, ramkeep, tune, boxes, tidy, cli, pagecache, reddit, siteview, speed, browserlink, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
-import power_policy
+import power_policy, native_tray
 from tray_page import TrayPage
 VERSION = "1.71.0"
 HERE = Path(__file__).resolve().parent
@@ -2877,6 +2877,7 @@ def quit_all():
         attempt("meter", controls.close_meter)
         attempt("temperatures", temps.save)
         attempt("screens", monitors.release_layers)
+        attempt("refresh rate", native_tray.RATE.recover)
         attempt("apps", lanes.release)
         held = list(lanes.JOBS_HELD)
         def resume_jobs():
@@ -3127,6 +3128,10 @@ def main():
         if paths:
             API._page.send(f"filesDropped({json.dumps(paths)})")
     w.events.loaded += loaded
+    try:
+        native_tray.RATE.recover()  # a rate being tried when the last Lanes ended
+    except Exception as e:
+        log_crash("refresh rate", repr(e))
     API.start_stop()  # Lanes starts with the window
     if (getattr(sys,"frozen",False) and "--selftest" not in sys.argv and
             Path(sys.executable).resolve()==(INSTALL_DIR/"Lanes.exe").resolve()):

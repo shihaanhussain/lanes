@@ -400,6 +400,46 @@ const ControlsV2 = (() => {
   }
 
   // --- 1.45 Native Windows tray controls & orphan service cleanup -----------
+  // The engine only tries a new rate and takes it back by itself. This shows how long is left and passes on the answer.
+  let hzTimer = 0, hzAsking = false;
+  function hzState(rr) {
+    const undo = byId("q-hz-undo"), sel = byId("q-hz-select"), d = byId("hz-dialog");
+    if (undo) { undo.hidden = !rr.undo || !!rr.trying; undo.textContent = rr.back ? `Undo, back to ${rr.back} Hz` : "Undo"; }
+    const pick = () => setDis(byId("q-hz-apply"), !rr.supported || !!rr.trying || Number(sel?.value) === rr.current);
+    if (sel) sel.onchange = pick;
+    pick();
+    msg("q-hz-note", !rr.current ? "Windows didn't say which rates this screen has." : !rr.supported ? `This screen only has ${rr.current} Hz.` : "");
+    clearInterval(hzTimer);
+    hzAsking = !!rr.trying;
+    if (!d) return;
+    if (!rr.trying) { if (d.open) d.close(); return; }
+    msg("hz-title", `Keep ${rr.current} Hz?`); msg("hz-back", `Back to ${rr.back} Hz`); msg("hz-keep", `Keep ${rr.current} Hz`);
+    const end = performance.now() + rr.left * 1000;
+    const tick = () => {
+      const s = Math.max(0, (end - performance.now()) / 1000);
+      byId("hz-left").value = s;
+      msg("hz-count", `Going back to ${rr.back} Hz in ${Math.ceil(s)} s`);
+      if (s <= 0) {
+        clearInterval(hzTimer);
+        const mine = trayRevision;
+        hzTimer = setTimeout(async () => {
+          if (mine !== trayRevision || !d.open) return;
+          await loadNativeTray();
+          if (!d.open && Number(sel?.value) === rr.back) msg("q-hz-note", `Nobody kept it, so it went back to ${rr.back} Hz.`);
+        }, 600);
+      }
+    };
+    hzTimer = setInterval(tick, 200); tick();
+    if (!d.open) { d.showModal(); byId("hz-back").focus(); }
+  }
+  async function hzDo(note, ...args) {
+    msg("q-hz-note", note);
+    let said = "";
+    try { await call("native_refresh_rate", ...args); } catch (e) { said = errText(e); }
+    await loadNativeTray();
+    if (said) msg("q-hz-note", said);
+  }
+
   let trayRevision = 0;
   async function loadNativeTray() {
     const mine = ++trayRevision;
@@ -427,14 +467,13 @@ const ControlsV2 = (() => {
         rrSel.replaceChildren();
         for (const hz of (rr.rates || [])) {
           const o = document.createElement("option");
-          o.value = String(hz); o.textContent = `${hz} Hz`;
+          o.value = String(hz); o.textContent = hz === rr.current ? `${hz} Hz (now)` : `${hz} Hz`;
           if (hz === rr.current) o.selected = true;
           rrSel.append(o);
         }
         rrSel.disabled = !rr.supported;
       }
-      setDis(byId("q-hz-apply"), !rr.supported);
-      const rrUndo = byId("q-hz-undo"); if (rrUndo) rrUndo.hidden = !rr.undo;
+      hzState(rr);
 
       const dnd = st.dnd || {};
       const dndBtn = byId("q-dnd-toggle");
@@ -618,13 +657,24 @@ const ControlsV2 = (() => {
       catch (e) { msg("q-native-status", errText(e)); }
     });
     on("q-hz-apply", async () => {
-      try { await call("native_refresh_rate", parseInt(byId("q-hz-select").value, 10), false); await loadNativeTray(); }
-      catch (e) { msg("q-native-status", errText(e)); }
+      await hzDo("Switching…", parseInt(byId("q-hz-select").value, 10), false);
     });
     on("q-hz-undo", async () => {
-      try { await call("native_refresh_rate", null, true); await loadNativeTray(); }
-      catch (e) { msg("q-native-status", errText(e)); }
+      await hzDo("Putting it back…", null, true);
     });
+    on("hz-keep", () => hzDo("Keeping it…", null, false, true));
+    on("hz-back", () => hzDo("Putting it back…", null, false, false));
+    const hzDialog = byId("hz-dialog");
+    if (hzDialog) {
+      // WebView2 may swallow a native Escape dismissal. Keep the dialog open until rollback completes.
+      hzDialog.onkeydown = e => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          if (!e.repeat && hzAsking) hzDo("Putting it back…", null, false, false);
+        }
+      };
+      hzDialog.onclose = () => { if (hzAsking) hzDo("Putting it back…", null, false, false); };
+    }
     on("q-dnd-toggle", async () => {
       try { await call("native_dnd", byId("q-dnd-toggle").dataset.next === "1"); await loadNativeTray(); }
       catch (e) { msg("q-native-status", errText(e)); }

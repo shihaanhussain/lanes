@@ -50,8 +50,8 @@ class NativeAndCleanupTest(unittest.TestCase):
 
     def test_refresh_undo_is_for_the_same_screen(self):
         disp = {"width": 1920, "height": 1080, "current": 60, "rates": [60, 144]}
-        with patch.object(nt, "_display_query", side_effect=lambda: dict(disp)), \
-                patch.object(nt, "_display_set_hz", side_effect=lambda hz: disp.update(current=hz)):
+        with patch.object(nt.RATE, "wait", None), patch.object(nt, "_display_query", side_effect=lambda: dict(disp)), \
+                patch.object(nt, "_display_set_hz", side_effect=lambda hz, save=True: disp.update(current=hz)):
             nt.refresh_rate(144)
             disp.update(width=2560, height=1600, rates=[60, 144, 240])  # undocked: another screen
             self.assertFalse(nt.refresh_rate()["undo"])
@@ -98,8 +98,8 @@ class NativeAndCleanupTest(unittest.TestCase):
 
     def test_refresh_rate_and_undo(self):
         disp = {"width": 1920, "height": 1080, "current": 60, "rates": [60, 144, 240]}
-        with patch.object(nt, "_display_query", side_effect=lambda: dict(disp)), \
-                patch.object(nt, "_display_set_hz", side_effect=lambda hz: disp.update(current=hz)):
+        with patch.object(nt.RATE, "wait", None), patch.object(nt, "_display_query", side_effect=lambda: dict(disp)), \
+                patch.object(nt, "_display_set_hz", side_effect=lambda hz, save=True: disp.update(current=hz)):
             self.assertEqual(nt.refresh_rate()["current"], 60)
             res = nt.refresh_rate(240)
             self.assertEqual(res["current"], 240)

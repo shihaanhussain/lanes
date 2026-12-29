@@ -5,7 +5,7 @@ All controls use documented Win32 APIs (powrprof, user32, winreg) with read-befo
 import ctypes as c
 import threading, uuid
 from ctypes import wintypes as W
-import store, tweaks
+import change, store, tweaks
 
 _LOCK = threading.RLock()
 
@@ -23,6 +23,7 @@ HWND_BROADCAST = 0xFFFF
 DM_DISPLAYFREQUENCY = 0x00400000
 CDS_TEST = 0x00000002
 CDS_UPDATEREGISTRY = 0x00000001
+CDS_FULLSCREEN = 0x00000004  # for now only: Windows doesn't save it, so a restart brings the old one back
 
 
 class _GUID(c.Structure):
@@ -189,10 +190,16 @@ def _display_query():
         i += 1
         if dm.dmPelsWidth == w and dm.dmPelsHeight == h and dm.dmBitsPerPel == bpp and dm.dmDisplayFrequency >= 24:
             rates.add(int(dm.dmDisplayFrequency))
-    return dict(width=w, height=h, current=hz, rates=sorted(rates))
+    # Mirrored screens and two different panels can have the same mode list.
+    # Retain the active display paths locally, never send them to the UI.
+    import gamescreen, monitors
+    primary = gamescreen.primary()
+    panels = sorted(path for path, desc in monitors._display_config().items()
+                    if primary and desc.get("gdi") == primary)
+    return dict(width=w, height=h, current=hz, rates=sorted(rates), _panels=panels)
 
 
-def _display_set_hz(hz):
+def _display_set_hz(hz, save=True):
     u = c.windll.user32
     dm = DEVMODEW()
     dm.dmSize = c.sizeof(DEVMODEW)
@@ -203,41 +210,54 @@ def _display_set_hz(hz):
     # Test mode first before committing
     if u.ChangeDisplaySettingsExW(None, c.byref(dm), None, CDS_TEST, None) != 0:
         raise ValueError(f"Display rejected {hz} Hz at the current resolution.")
-    if u.ChangeDisplaySettingsExW(None, c.byref(dm), None, CDS_UPDATEREGISTRY, None) != 0:
+    if u.ChangeDisplaySettingsExW(None, c.byref(dm), None, CDS_UPDATEREGISTRY if save else CDS_FULLSCREEN, None) != 0:
         raise RuntimeError(f"Windows could not switch the display to {hz} Hz.")
 
 
-def refresh_rate(hz=None, undo=False):
-    """Read or switch primary display refresh rate natively (tested via CDS_TEST first) with Undo."""
-    with _LOCK:
+def _hz_now():
+    info = _display_query()
+    return info and info["current"]
+
+
+def _screen():
+    info = _display_query()
+    if not info:
+        return None
+    return [info["width"], info["height"], info["rates"], info.get("_panels", [])]
+
+
+def _same_screen(saved, current):
+    # 1.71 saved only resolution and supported rates.
+    return saved == current or saved == current[:3]
+
+
+RATE = change.Change("native_hz_undo", _hz_now, lambda hz, save: _display_set_hz(hz, save), _screen,
+                     name="refresh rate", same_target=_same_screen)
+
+
+def refresh_rate(hz=None, undo=False, keep=None):
+    """Read or switch the main screen's refresh rate. A new rate is only tried: keep=True keeps it, and without that
+    it goes back by itself after 15 seconds, or when Lanes ends."""
+    if type(undo) is not bool or keep is not None and type(keep) is not bool:
+        raise ValueError("Choose Keep or Undo.")
+    if sum((undo, keep is not None, hz is not None)) > 1:
+        raise ValueError("Choose just one refresh rate action.")
+    with _LOCK, RATE.lock:
         info = _display_query()
         if not info:
-            return dict(supported=False, current=None, rates=[], undo=False)
-        saved = store.get("native_hz_undo")
-        screen = [info["width"], info["height"], info["rates"]]
-        if not undo and (hz is None or type(hz) is int and hz == info["current"]):
-            return dict(supported=len(info["rates"]) > 1, **info, undo=bool(saved and saved.get("after") == info["current"] and saved.get("screen", screen) == screen))
+            return dict(supported=False, current=None, rates=[], undo=False, trying=False, back=None, left=0)
         if undo:
-            if not saved or saved.get("after") != info["current"]:
-                raise ValueError("Refresh rate changed outside Lanes. Refresh first.")
-            if saved.get("screen", screen) != screen:
-                raise ValueError("This isn't the screen that was changed. Undo is there again when it's back.")
-            hz = saved["before"]
-        if type(hz) is not int or hz not in info["rates"]:
-            raise ValueError("Choose one of this display's supported refresh rates.")
-        if hz != info["current"]:
-            _display_set_hz(hz)
-            after = _display_query()
-            if not after or after["current"] != hz:
-                raise RuntimeError("Display did not confirm the new refresh rate.")
-        if undo:
-            store.delete("native_hz_undo")
-        else:
-            # a second change in a row still goes back to the first rate
-            again = saved and saved.get("after") == info["current"] and saved.get("screen", screen) == screen
-            store.put("native_hz_undo", dict(before=saved["before"] if again else info["current"], after=hz, screen=screen))
-        final = _display_query() or dict(info, current=hz)
-        return dict(supported=len(final["rates"]) > 1, **final, undo=not undo)
+            RATE.undo()
+        elif keep is not None:
+            RATE.keep() if keep else RATE.go_back()
+        elif hz is not None:
+            if type(hz) is not int or hz not in info["rates"]:
+                raise ValueError("Choose one of this display's supported refresh rates.")
+            RATE.start(hz)
+        if hz is not None or undo or keep is not None:
+            info = _display_query() or info
+        info.pop("_panels", None)
+        return dict(supported=len(info["rates"]) > 1, **info, **RATE.state())
 
 
 def dnd_control(enable=None):

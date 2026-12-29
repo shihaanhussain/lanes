@@ -1002,8 +1002,9 @@
     </div>
     <div class="toolrow">
       <label class="small">Refresh rate <select class="field" id="q-hz-select" disabled></select></label>
-      <button class="btn sm" id="q-hz-apply" disabled>Switch Hz</button>
+      <button class="btn sm" id="q-hz-apply" disabled>Try it</button>
       <button class="link" id="q-hz-undo" hidden>Undo</button>
+      <span class="small muted" id="q-hz-note" role="status">Reading your screen…</span>
     </div>
     <div class="toolrow">
       <button class="btn sm" id="q-theme-toggle" disabled>Reading theme…</button>
@@ -1020,6 +1021,14 @@
   </section>
 </dialog>
 <dialog class="modal" id="q-confirm" aria-labelledby="q-title"><h3 id="q-title"></h3><p id="q-text"></p><form method="dialog" class="acts"><button class="btn" value="cancel" autofocus>Cancel</button><button class="btn danger" value="ok" id="q-ok">Confirm</button></form></dialog>
+
+<dialog class="modal" id="hz-dialog" aria-labelledby="hz-title" aria-describedby="hz-text">
+  <h3 id="hz-title"></h3>
+  <p id="hz-text">If the picture looks wrong or stays black, wait and it goes back by itself.</p>
+  <progress id="hz-left" max="15" aria-hidden="true"></progress>
+  <p class="small muted" id="hz-count" role="timer"></p>
+  <div class="acts"><button class="btn" id="hz-back"></button><button class="btn primary" id="hz-keep"></button></div>
+</dialog>
 
 <dialog class="modal" id="ai-dialog" aria-labelledby="ai-title">
   <form id="ai-form">

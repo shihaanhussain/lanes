@@ -2339,6 +2339,11 @@ def watch(pid):
         proxies.recover()
     except Exception as e:
         log(f"watch proxy: {e!r}")
+    try:  # a refresh rate nobody said yes to yet
+        import native_tray
+        native_tray.RATE.recover()
+    except Exception as e:
+        log(f"watch refresh rate: {e!r}")
     recover_panel()  # panel pauses are undone even if the engine was stopped when Lanes died
     old = load(STATE, {})
     if not isinstance(old, dict):
