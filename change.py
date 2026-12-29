@@ -49,9 +49,19 @@ class Change:
             self.timer.cancel()
         self.timer = self.until = None
 
+    def _expired(self):
+        # A timed trial without a live deadline is a recovery record, never a fresh offer.
+        return bool(self.wait) if self.until is None else time.monotonic() >= self.until
+
     def state(self):
         with self.lock:
-            r, now = self._record(), self.read()
+            r = self._record()
+            if r and r.get("stage") == "trying" and self._expired():
+                self.go_back()
+                r = self._record()
+                if r and r.get("stage") == "trying":
+                    return dict(undo=False, trying=False, back=None, left=0)
+            now = self.read()
             mine = bool(r and r["after"] == now and self._same(r))
             trying = mine and r.get("stage") == "trying"
             return dict(undo=mine, trying=trying, back=r["back"] if trying else r["before"] if mine else None,
@@ -96,7 +106,7 @@ class Change:
             r = self._record()
             if not r or r.get("stage") != "trying":
                 return  # kept already
-            if self.until is not None and time.monotonic() >= self.until:
+            if self._expired():
                 self.go_back()
                 raise ValueError(f"The {self.name} trial expired.")
             if not self._same(r):
@@ -122,6 +132,7 @@ class Change:
             if not r or r.get("stage") != "trying":
                 return
             self._stop_timer()
+            self.until = 0  # rollback requested, even if the device is temporarily absent
             if not self._same(r):
                 return  # keep the recovery record while the original device is absent
             now = self.read()
@@ -130,6 +141,7 @@ class Change:
             if now != r["back"] and (force or now == r["after"]):
                 self._set(r["back"], False)
             self._finish(r.get("kept"))
+            self.until = None
 
     def undo(self):
         with self.lock:

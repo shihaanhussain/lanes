@@ -254,10 +254,10 @@ def refresh_rate(hz=None, undo=False, keep=None):
             if type(hz) is not int or hz not in info["rates"]:
                 raise ValueError("Choose one of this display's supported refresh rates.")
             RATE.start(hz)
-        if hz is not None or undo or keep is not None:
-            info = _display_query() or info
+        state = RATE.state()  # may complete a deferred rollback on reconnect
+        info = _display_query() or info
         info.pop("_panels", None)
-        return dict(supported=len(info["rates"]) > 1, **info, **RATE.state())
+        return dict(supported=len(info["rates"]) > 1, **info, **state)
 
 
 def dnd_control(enable=None):

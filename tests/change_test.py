@@ -107,6 +107,25 @@ c.go_back()
 check("a disconnected trial keeps its recovery record", s.now == 144 and store.get(KEY)["back"] == 60)
 s.id = "A"; c.recover()
 check("a reconnected trial recovers", s.now == 60 and store.get(KEY) is None)
+for unavailable, action in itertools.product(("disconnected", "unreadable"), ("refresh", "keep")):
+    s = fresh(); c = s.lanes(); c.wait = 60; c.start(144)
+    if unavailable == "disconnected": s.id = "B"
+    else: c.read = lambda: None
+    c._out_of_time(store.get(KEY))
+    check(f"{unavailable} trial stops asking at timeout", not c.state()["trying"] and store.get(KEY)["back"] == 60)
+    s.id = "A"; c.read = lambda: s.now
+    if action == "keep":
+        try: c.keep(); told = False
+        except ValueError: told = True
+        check(f"{unavailable} timeout refuses Keep", told)
+    else:
+        c.state()
+    check(f"{unavailable} timeout + {action} restores without saving", s.now == s.saved == 60 and store.get(KEY) is None)
+s = fresh(); c = s.lanes(); c.start(144)
+new = s.lanes(); new.wait = 15
+try: new.keep(); told = False
+except ValueError: told = True
+check("a new timed owner cannot keep an inherited trial", told and s.now == s.saved == 60)
 s = fresh(); c = s.lanes(); c.start(144)
 def fail_save(v, save):
     if save: raise ValueError("can't save")
