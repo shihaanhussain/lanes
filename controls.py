@@ -500,13 +500,25 @@ ConvertTo-Json -InputObject $d -Compress
         import mouse_prog
         return mouse_prog.restore_onboard_backup(expected)
 
-    def mouse_buttons(self,cid=None,target=None,undo=False):
+    def mouse_buttons(self,cid=None,target=None,undo=False,expected=None):
         import mouse_prog
-        return mouse_prog.remap_button(cid,target,undo) if (cid is not None or undo) else mouse_prog.list_remappable_buttons()
+        if cid is None and not undo:
+            return mouse_prog.list_remappable_buttons()
+        if not isinstance(expected,dict):
+            raise ValueError("Read the mouse buttons before changing a mapping.")
+        return mouse_prog.remap_button(cid,target,undo,expected)
 
     def lanes_macros(self,name=None,steps=None,delete=False):
         import mouse_prog
         return mouse_prog.macros(name,steps,delete)
+
+    def preview_lanes_macro(self,raw):
+        import mouse_prog
+        return mouse_prog.preview_macro(raw)
+
+    def cancel_lanes_macro(self):
+        import mouse_prog
+        return mouse_prog.cancel_macro()
 
     def run_lanes_macro(self,name):
         import mouse_prog

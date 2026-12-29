@@ -24,7 +24,7 @@ window.lanesCanRest = () => {
     if (el.isConnected && (el.value ?? el.textContent)) return false;
     userDrafts.delete(el);
   }
-  if (window.lanesKitBusy) return false;
+  if (window.lanesKitBusy || window.lanesMacroDraft) return false;
   if (busyActions || document.querySelector("dialog[open],.modal-bg,[aria-modal=true]:not([hidden])")) return false;
   const pending = window.pywebview?._returnValuesCallbacks;
   return !!api && !!pending && !Object.values(pending).some(group => Object.keys(group).length);

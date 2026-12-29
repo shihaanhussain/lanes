@@ -245,19 +245,29 @@
         <div id="remap-list" class="small"></div>
         <div id="remap-status" class="small muted" role="status"></div>
         <div class="toolrow">
-          <input class="field" id="macro-name" placeholder="Macro name" aria-label="Macro name" style="width:150px">
-          <select class="field" id="macro-action" aria-label="Action"><option value="show">Show Lanes</option><option value="media">Play / Pause</option><option value="next">Next track</option><option value="quick">Quick controls</option><option value="meter">Performance window</option></select>
+          <input class="field" id="macro-name" maxlength="40" placeholder="Macro name" aria-label="Macro name" style="width:150px">
+          <select class="field" id="macro-action" aria-label="Action"><option value="show">Show Lanes</option><option value="media">Play / Pause</option><option value="previous">Previous track</option><option value="next">Next track</option><option value="quick">Quick controls</option><option value="meter">Performance window</option></select>
+          <button class="btn sm" id="macro-add">Add action</button>
           <label class="small">Delay ms <input class="field num" id="macro-delay" type="number" min="10" max="5000" value="100" style="width:80px"></label>
-          <button class="btn sm" id="macro-save">Save macro</button>
+          <button class="btn sm" id="macro-wait">Add delay</button>
+        </div>
+        <div id="macro-steps" class="small"></div>
+        <div class="toolrow">
+          <button class="btn sm primary" id="macro-save">Save macro</button>
+          <button class="btn sm" id="macro-new">New</button>
+          <button class="btn sm" id="macro-import">Open macro file</button>
+          <input type="file" hidden id="macro-file" accept=".json,application/json" aria-label="Macro file">
+          <button class="btn sm" id="macro-stop" hidden>Stop macro</button>
         </div>
         <div id="macro-list" class="small"></div>
         <div id="macro-status" class="small muted" role="status"></div>
         <div class="toolrow">
           <label class="small">Per-mode RGB <select class="field" id="rgb-mode-name"><option value="Gaming">Gaming</option><option value="Code">Code</option><option value="Focus">Focus</option><option value="Streaming">Streaming</option><option value="Music">Music</option><option value="Local AI">Local AI</option></select></label>
-          <input class="field" id="rgb-mode-dev" placeholder="Device key (from Dynamic Lighting)" aria-label="Device key" style="width:170px">
+          <select class="field" id="rgb-mode-dev" aria-label="Lighting device" style="max-width:240px"><option value="">Choose a lighting device</option></select>
+          <button id="rgb-refresh" class="btn sm">Find devices</button>
           <input aria-label="Mode RGB color" id="rgb-mode-color" type="color" value="#3e63dd">
-          <button class="btn sm" id="rgb-mode-save">Save mode RGB</button>
-          <button class="link" id="rgb-mode-clear">Clear</button>
+          <button class="btn sm" id="rgb-mode-save" disabled>Save mode RGB</button>
+          <button class="link" id="rgb-mode-clear" disabled>Clear</button>
         </div>
         <div id="rgb-mode-status" class="small muted" role="status"></div>
       </div>

@@ -5,7 +5,7 @@ Safety guarantees:
 - Primary Left/Right mouse clicks (CID 0x0050 / 0x0051) can never be unmapped.
 - Macro execution never injects into protected / anti-cheat games.
 """
-import struct, threading, time, uuid
+import hashlib, json, struct, threading, time, uuid
 import mouse_guard
 from pathlib import Path
 import input_panel as panel, mousedpi as hid, lanes, store, device_sessions
@@ -201,22 +201,56 @@ def restore_onboard_backup(expected_profile):
         return dict(slot=rec["slot"], restored=True)
 
 
+def _controls(mouse, idx):
+    """Return the advertised control IDs, refusing ambiguous device replies."""
+    count = panel.packet(mouse, idx, 0)[0]
+    if count > 32:
+        raise ValueError("Unsupported mouse button table.")
+    result = {}
+    for i in range(count):
+        cid, tid, flags = struct.unpack_from(">HHB", panel.packet(mouse, idx, 1, bytes([i])))
+        if not cid or cid in result:
+            raise ValueError("Invalid mouse button table.")
+        result[cid] = (tid, flags)
+    return result
+
+
+def _binding(mouse):
+    # Do not pass the HID path to the UI or write it to settings.
+    identity = [mouse.pid, mouse.dev, mouse.name(), getattr(mouse.ch, "path", "")]
+    return hashlib.sha256(repr(identity).encode()).hexdigest()
+
+
+def _mapping(mouse, idx, cid):
+    rep = panel.packet(mouse, idx, 2, struct.pack(">H", cid))
+    if len(rep) < 5 or int.from_bytes(rep[:2], "big") != cid:
+        raise ValueError("The mouse reported a different button. Read the buttons again.")
+    return int.from_bytes(rep[3:5], "big") or cid
+
+
+def _undo_target(record, current):
+    if not record:
+        return None
+    if record["after"] == current:
+        return record["before"]
+    # A second write could have failed before reaching the mouse.
+    if record["before"] == current:
+        return record.get("previous")
+    return None
+
+
 def list_remappable_buttons():
     """Read HID++ 0x1B04 programmable mouse controls and current remappings."""
     with _LOCK, hid._LOCK:
         mouse = hid._mouse(fresh=True)
         if not mouse or not (idx := mouse.index(F_REMAP)):
             return dict(supported=False, buttons=[], undo=False)
-        count = panel.packet(mouse, idx, 0)[0]
-        if count > 32:
-            return dict(supported=False, buttons=[], undo=False)
+        controls = _controls(mouse, idx)
+        binding = _binding(mouse)
+        saved = store.get("button_remap_undo") or {}
         buttons = []
-        for i in range(count):
-            info = panel.packet(mouse, idx, 1, bytes([i]))
-            cid, tid = struct.unpack_from(">HH", info, 0)
-            flags = info[4]
-            rep = panel.packet(mouse, idx, 2, struct.pack(">H", cid))
-            remap_cid = int.from_bytes(rep[3:5], "big") or cid
+        for cid, (tid, flags) in controls.items():
+            remap_cid = _mapping(mouse, idx, cid)
             buttons.append(dict(
                 cid=cid,
                 task_id=tid,
@@ -226,41 +260,59 @@ def list_remappable_buttons():
                 protected=cid in PROTECTED_CIDS,
                 remappable=bool(flags & 0x10) and cid not in PROTECTED_CIDS,
             ))
-        saved = store.get("button_remap_undo") or {}
-        return dict(supported=True, buttons=buttons, undo=bool(saved))
+        for b in buttons:
+            rec = saved.get(f"{binding}:{b['cid']}") or {}
+            target = _undo_target(rec, b["remap"])
+            b["undo"] = b["remappable"] and target in controls and target not in PROTECTED_CIDS
+        return dict(supported=True, device=binding, buttons=buttons, undo=any(b["undo"] for b in buttons))
 
 
-def remap_button(cid, target_cid=None, undo=False):
-    """Remap a non-primary mouse button via HID++ 0x1B04 fn3 with readback verification and Undo."""
+def remap_button(cid, target_cid=None, undo=False, expected=None):
+    """Only change controls reported by the connected mouse, with device-bound Undo."""
     with _LOCK, hid._LOCK:
         mouse = hid._mouse(fresh=True)
         if not mouse or not (idx := mouse.index(F_REMAP)):
             raise ValueError("Connected mouse does not expose HID++ button remapping.")
         if type(cid) is not int or cid in PROTECTED_CIDS:
             raise ValueError("Left and Right mouse clicks are protected and cannot be remapped.")
+        mouse_guard.check()
+        controls = _controls(mouse, idx)
+        if cid not in controls or not controls[cid][1] & 0x10:
+            raise ValueError("This button cannot be remapped on this mouse.")
+        binding = _binding(mouse)
+        key = f"{binding}:{cid}"
         saved = store.get("button_remap_undo") or {}
-        rep_before = panel.packet(mouse, idx, 2, struct.pack(">H", cid))
-        before_target = int.from_bytes(rep_before[3:5], "big") or cid
+        before_target = _mapping(mouse, idx, cid)
+        if expected is not None and expected != dict(device=binding, remap=before_target):
+            raise ValueError("The mouse or its mapping changed. Read the buttons again.")
+        if before_target not in controls or before_target in PROTECTED_CIDS:
+            raise ValueError("This button has an unknown mapping that Lanes cannot restore.")
+        previous = _undo_target(saved.get(key), before_target)
         if undo:
-            rec = saved.get(str(cid))
-            if not rec or rec.get("after") != before_target:
+            if previous is None:
                 raise ValueError("Button mapping changed outside Lanes. Refresh first.")
-            target_cid = rec["before"]
-        if type(target_cid) is not int or not 1 <= target_cid <= 0xFFFF:
+            target_cid = previous
+        if type(target_cid) is not int or target_cid not in controls or target_cid in PROTECTED_CIDS:
             raise ValueError("Choose a valid target control ID.")
+        if target_cid == before_target:
+            raise ValueError("This assignment is already active.")
         # fn3: setCtrlIdReporting(cid, flags, remap). Flags 0 leaves diversion alone. A remap of 0 means "keep the
         # current mapping", so a button goes back to normal by being mapped to itself.
         payload = struct.pack(">HBH", cid, 0, target_cid)
         mouse_guard.check()
+        if not undo:
+            # Keep the recovery record even when a device accepts the write then disconnects.
+            saved[key] = dict(before=before_target, after=target_cid, previous=previous)
+            store.put("button_remap_undo", saved)
+        mouse_guard.check()
         panel.packet(mouse, idx, 3, payload)
-        rep_after = panel.packet(mouse, idx, 2, struct.pack(">H", cid))
-        actual = int.from_bytes(rep_after[3:5], "big") or cid
+        actual = _mapping(mouse, idx, cid)
         if actual != target_cid:
-            raise RuntimeError("Mouse did not confirm the button remap.")
+            raise RuntimeError("Mouse did not confirm the button remap. Read the buttons again.")
         if undo:
-            saved.pop(str(cid), None)
+            saved.pop(key, None)
         else:
-            saved[str(cid)] = dict(before=before_target, after=target_cid)
+            saved[key].pop("previous", None)
         store.put("button_remap_undo", saved)
         return dict(cid=cid, remap=actual, undo=not undo)
 
@@ -269,6 +321,40 @@ def remap_button(cid, target_cid=None, undo=False):
 ALLOWED_MACRO_KINDS = ("action", "delay")
 MAX_MACRO_STEPS = 16
 MAX_MACRO_DELAY_MS = 5000
+PORTABLE_ACTIONS = ("show", "quick", "meter", "media", "previous", "next")
+_RUN = threading.Lock()
+_CANCEL = threading.Event()
+
+
+def preview_macro(raw):
+    """Decode one inert, bounded macro. No settings, device IDs, hotkeys or executable code."""
+    def fields(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Duplicate fields in macro file.")
+        return result
+    if not isinstance(raw, str) or len(raw) > 16384:
+        raise ValueError("Choose a Lanes macro file up to 16 KiB.")
+    try:
+        if len(raw.encode("utf-8")) > 16384:
+            raise ValueError("Macro file exceeds 16 KiB.")
+        obj = json.loads(raw, object_pairs_hook=fields)
+    except (RecursionError, json.JSONDecodeError, UnicodeError) as exc:
+        raise ValueError("Invalid macro file.") from exc
+    if (not isinstance(obj, dict) or set(obj) != {"format", "name", "steps"}
+            or obj["format"] != "lanes-macro-v1"):
+        raise ValueError("Choose a Lanes macro file.")
+    name, steps = validate_macro(obj["name"], obj["steps"], PORTABLE_ACTIONS)
+    if steps != obj["steps"]:
+        raise ValueError("Unexpected macro fields.")
+    return dict(name=name, steps=steps)
+
+
+def cancel_macro():
+    if _RUN.locked():
+        _CANCEL.set()
+        return True
+    return False
 
 
 def validate_macro(name, steps, allowed_actions):
@@ -278,7 +364,7 @@ def validate_macro(name, steps, allowed_actions):
         raise ValueError(f"A macro needs 1 to {MAX_MACRO_STEPS} steps.")
     clean = []
     for step in steps:
-        if not isinstance(step, dict) or step.get("kind") not in ALLOWED_MACRO_KINDS:
+        if not isinstance(step, dict) or not isinstance(step.get("kind"), str) or step["kind"] not in ALLOWED_MACRO_KINDS:
             raise ValueError("Invalid macro step.")
         if step["kind"] == "delay":
             ms = step.get("ms")
@@ -290,20 +376,23 @@ def validate_macro(name, steps, allowed_actions):
             if not isinstance(act, str) or act not in allowed_actions:
                 raise ValueError("Choose a valid Lanes action for each macro step.")
             clean.append(dict(kind="action", action=act))
+    if any(not c.isprintable() for c in name) or not any(x["kind"] == "action" for x in clean):
+        raise ValueError("Use a printable name and include an action.")
     return name.strip(), clean
 
 
 def macros(name=None, steps=None, delete=False):
     """Read, save, or delete validated multi-step Lanes macros."""
-    import action_keys
     with _LOCK:
         saved = store.get("lanes_macros", {})
         if name is not None:
+            if not isinstance(name, str):
+                raise ValueError("Enter a macro name.")
             key = name.strip()
             if delete:
                 saved.pop(key, None)
             else:
-                key, clean = validate_macro(key, steps, action_keys.catalog())
+                key, clean = validate_macro(key, steps, PORTABLE_ACTIONS)
                 saved[key] = clean
             store.put("lanes_macros", saved)
         return dict(saved)
@@ -320,14 +409,38 @@ def run_macro(name, runner, *, protected_active=None, sleep_fn=time.sleep):
     steps = saved.get(name)
     if not steps:
         raise ValueError("Macro not found.")
+    # Old mode macros remain usable. Imports can never name an activity or deactivate one.
+    allowed = set(PORTABLE_ACTIONS) | {"off"}
+    if any(isinstance(s, dict) and str(s.get("action", "")).startswith("mode:") for s in steps):
+        allowed.update("mode:" + m for m in lanes.profiles())
+    _, steps = validate_macro(name, steps, allowed)
+    if not _RUN.acquire(blocking=False):
+        raise RuntimeError("A macro is already running.")
+    try:
+        _CANCEL.clear()
+        return _execute(steps, runner, sleep_fn)
+    finally:
+        _RUN.release()
+
+
+def _execute(steps, runner, sleep_fn):
     executed = []
     for step in steps:
+        if _CANCEL.is_set():
+            raise RuntimeError("Macro stopped.")
         if step["kind"] == "delay":
-            sleep_fn(step["ms"] / 1000.0)
+            wait = step["ms"] / 1000.0
+            if sleep_fn is time.sleep:
+                if _CANCEL.wait(wait):
+                    raise RuntimeError("Macro stopped.")
+            else:
+                sleep_fn(wait)
         else:
             mouse_guard.check()
             if lanes.ON_MODE[0] in ("Gaming", "Baseline"):
                 raise RuntimeError("Macros are paused during Gaming/protected sessions for anti-cheat safety.")
+            if _CANCEL.is_set():
+                raise RuntimeError("Macro stopped.")
             runner(step["action"])
             executed.append(step["action"])
     return executed

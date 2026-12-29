@@ -168,6 +168,7 @@ function setup(instrument,examiner) {
   fixtures.vpn_action={ok:true,message:"Simulated"};
   fixtures.vpn_label=true;
   Object.assign(fixtures,{quick_open:true,vpn_site:true,speed_start:"Demo test disabled",speed_stop:true,rec_start:"Demo recording disabled",rec_stop:true,ai_switch:null,ai_forget:null,ai_connect:"Demo only",ai_allow:null,open_link:true});
+  Object.assign(fixtures,{lanes_macros:{},mouse_buttons:{supported:false,buttons:[]},device_lights:[],rgb_mode_profiles:{}});
   fixtures.ai_state.fixed=[];
   const bridge = new Proxy({}, {get:(_,name)=> (...args)=>{
     if (name === "log_error") { w.bugs.add(String(args[0]).split("\n").slice(0,2).join(" ")); return Promise.resolve(); }
@@ -845,7 +846,44 @@ async function responseTest(){
   await trigger("#play","!!walk.calls.length");await js("window.confirm=()=>true;void 0");await trigger("#leave","!key");
 }
 
+async function peripheralTest(){
+  await visit("index.html");
+  await js(`
+    walk.macros={};
+    walk.faults.lanes_macros=async(name,steps)=>{if(name)walk.macros[name]=steps;return walk.macros};
+    walk.faults.device_lights=async()=>[{id:"lamp",name:"Keyboard"}];
+    walk.faults.mouse_buttons=async(...args)=>{
+      if(args.length)walk.undo=args;
+      return {supported:true,device:"demo",buttons:[
+        {label:"Left",cid:80,protected:true,remap:80,remap_label:"Left"},
+        {label:"Back",cid:83,remappable:true,remap:84,remap_label:"Forward",undo:true},
+        {label:"Forward",cid:84,remappable:true,remap:84,remap_label:"Forward"}
+      ]};
+    };
+    $("#macro-name").value="Plan";$("#macro-add").click();$("#macro-wait").click();
+    $("#rgb-refresh").click();$("#remap-read").click();
+  `);
+  await wait(100);
+  await js('$("#macro-action").value="quick";$("#macro-add").click();$("#macro-save").click()');
+  await wait(100);
+  await check("Macro order", 'walk.macros.Plan?.map(s=>s.action||s.ms).join(",")==="show,100,quick"');
+  await check("No automatic execution", '!walk.calls.includes("run_lanes_macro")');
+  await check("Macro editor reset", '!window.lanesMacroDraft');
+  await js(`
+    walk.faults.preview_lanes_macro=async()=>({name:"Imported",steps:[{kind:"action",action:"quick"}]});
+    const transfer=new DataTransfer();transfer.items.add(new File(["{}"],"test.json"));
+    $("#macro-file").files=transfer.files;$("#macro-file").dispatchEvent(new Event("change"));
+  `);
+  await wait(100);
+  await check("Import is an unsaved draft", 'window.lanesMacroDraft && !lanesCanRest() && $("#macro-name").value==="Imported" && !walk.macros.Imported && !walk.calls.includes("run_lanes_macro")');
+  await check("Lighting discovery", '$("#rgb-mode-dev").options[1]?.value==="lamp" && $("#rgb-mode-save").disabled');
+  await check("Protected controls", '$$("#remap-list select").length===2 && !$("#remap-list option[value=\\"80\\"]")');
+  await js('$$("button",$("#remap-list")).find(b=>b.textContent==="Undo")?.click()');
+  await wait(100);
+  await check("Device and mapping required for undo", 'walk.undo?.[0]===83 && walk.undo[2]===true && walk.undo[3].device==="demo" && walk.undo[3].remap===84');
+}
 async function run(){
+  if (process.argv.includes("--peripherals")) return peripheralTest();
   if (process.argv.includes("--responses")) return responseTest();
   if (process.argv.includes("--productivity")) return productivityTest();
   if (process.argv.includes("--matrix")) return matrixTest();
@@ -854,7 +892,7 @@ async function run(){
   if (process.argv.includes("--workspace")) return workspaceTest();
   if (process.argv.includes("--vpn")) return vpnTest();
   if (process.argv.includes("--road")) return roadTest();
-  await responseTest(); await productivityTest(); await matrixTest(); await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
+  await peripheralTest(); await responseTest(); await productivityTest(); await matrixTest(); await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
   await roadTest(); await vpnTest(); await visit("index.html");
   for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
     await visit("index.html");
