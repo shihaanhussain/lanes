@@ -845,7 +845,36 @@ async function responseTest(){
   await trigger("#play","!!walk.calls.length");await js("window.confirm=()=>true;void 0");await trigger("#leave","!key");
 }
 
+async function hardwareReview(){
+  await visit('index.html');
+  const set = () => {
+    const row={frames:10000,seconds:100,avg:100,low1:71,mode:'Gaming',t:1796071000,slow_s:0,
+      pacing:{met:{"144":9700,"90":9900,"60":9950},long:3,p50:6,p95:6.5,p99:9.1}};
+    Object.assign(walk.data,{hardware_summary:{},lanes_macros:{},device_lights:[],rgb_mode_profiles:{},
+      history:{"Sample Game":[{...row,t:1796020000,mode:"Baseline",avg:94,low1:60},row],"Old title":[{...row,pacing:null}]}
+    });
+  };
+  await js("("+set.toString()+")();void 0");
+  for(const [width,theme] of [[960,"light"],[1440,"dark"]]){
+    await size(width,theme);
+    const bounds=async(label,sel)=>{await wait(200);await check(label+" unreachable or clipped at "+width,`(()=>{const el=document.querySelector("${sel}");return el?.offsetWidth>0 && el.getBoundingClientRect().right<=innerWidth+1 && el.getBoundingClientRect().left>=0})()`)};
+    await js('shellGo("pc");openSection("Device controls");$("#hw-refresh").click();void 0');
+    await bounds("hardware","#hw-refresh");
+    await check("Unavailable writes enabled",'["hw-charge-rapid","hw-charge-cons","hw-gpu-apply","hw-fan-apply","hw-gpufan-apply"].every(k=>document.getElementById(k)?.disabled)');
+    await js('shellGo("mouse");openSection("Buttons");$("#macro-new").click();$("#macro-add").click();$("#macro-wait").click();$("#rgb-refresh").click();void 0');
+    await bounds("macro editor","#macro-add");await bounds("device selector","#rgb-mode-dev");
+    await check("Missing device accepted",'$("#rgb-mode-save").disabled');
+    await js('shellGo("smooth");void 0');
+    await bounds("pacing","#pace-rate");
+    await js('$("#pace-rate").value="144";$("#pace-rate").dispatchEvent(new Event("change"));void 0');
+    await check("Target missed count incorrect",'$("#pace").innerText.includes("300")');
+    await js('$("#hi-game").value="Old title";$("#hi-game").dispatchEvent(new Event("change"));void 0');
+    await check("Old sessions fabricated metrics",'$("#pace-body").hidden && !$("#pace").hidden');
+  }
+}
+
 async function run(){
+  if(process.argv.includes("--hardware-review"))return hardwareReview();
   if (process.argv.includes("--responses")) return responseTest();
   if (process.argv.includes("--productivity")) return productivityTest();
   if (process.argv.includes("--matrix")) return matrixTest();
