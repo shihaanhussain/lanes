@@ -1537,9 +1537,15 @@ function wireControls() {
   const options = (el, values) => el.replaceChildren(...values.map(([v,l]) => new Option(l,v)));
   const micMute = $("#profile-mic-mute");
   const micMuteOptions = micMute.querySelectorAll('input[type="radio"]');
+  const micMissing = mic => !!mic && !audio?.devices.some(d=>d.kind===1 && d.id===mic);
   function chooseMic() {
-    micMute.disabled = !mode() || !$("#in-device").value || $("#audio-save").hidden;
-    if (!$("#in-device").value) micMuteOptions[0].checked = true;
+    const mic = $("#in-device").value;
+    const missing = micMissing(mic);
+    $("#audio-save").disabled = !!missing;
+    micMute.disabled = !mode() || !mic || !!missing || $("#audio-save").hidden;
+    if (audio) $("#audio-note").textContent = missing ?
+      "Saved microphone disconnected. Reconnect it and refresh, or choose another input before saving." :
+      "Current output volume "+(audio.volume ?? "—")+"%. Lanes restores previous settings when the mode ends. Manual adjustments take priority.";
   }
   $("#in-device").onchange = () => {
     // Mute and gain consent is specific to the previously selected endpoint.
@@ -1584,7 +1590,6 @@ function wireControls() {
       }
       audio = a;
       $("#audio-undo").hidden=!audio.pending;
-      $("#audio-note").textContent = "Current output volume "+(audio.volume ?? "—")+"%. Lanes restores previous settings when the mode ends. Manual adjustments take priority.";
       chooseAudio();
     } catch { if (mine === audioRev) $("#audio-note").textContent="Audio controls unavailable. Check Windows sound settings."; }
   }
@@ -1935,6 +1940,7 @@ function wireControls() {
     await call("power_save",m,v); plans.selected[m]=v; toast("Power plan saved for "+m);
   });
   add("#audio-save",async()=>{
+    if (!audio || micMissing($("#in-device").value)) return;
     const m=mode(), fields=["#out-vol","#profile-gain","#profile-ceiling"].map(id=>$(id));
     if(!fields.every(field=>field.reportValidity()))return;
     const [vol,gain,ceiling]=fields.map(field=>field.value===""?null:Number(field.value));

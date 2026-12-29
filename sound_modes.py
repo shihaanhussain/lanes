@@ -10,6 +10,7 @@ if not getattr(sys,"frozen",False):
         sys.path.append(str(vendor))
 
 _LOCK = threading.RLock()
+MUTE_UNSPECIFIED = object()  # Legacy callers omit this field. Explicit None clears it.
 
 @contextmanager
 def audio():
@@ -73,7 +74,7 @@ def peak():
         return round(value*100,1)
 
 
-def save(mode, output, mic, volume, gain=None, calls=False, ceiling=None, mic_mute=None):
+def save(mode, output, mic, volume, gain=None, calls=False, ceiling=None, mic_mute=MUTE_UNSPECIFIED):
     import lanes
     if type(mode) is not str or len(mode) > 4096 or mode not in lanes.profiles():
         raise ValueError("Unknown mode")
@@ -86,7 +87,7 @@ def save(mode, output, mic, volume, gain=None, calls=False, ceiling=None, mic_mu
         raise ValueError("Choose a playback device or microphone for calls.")
     if gain is not None and not mic:
         raise ValueError("Choose a specific microphone before saving its gain.")
-    if mic_mute is not None and (type(mic_mute) is not bool or not mic):
+    if mic_mute is not MUTE_UNSPECIFIED and mic_mute is not None and (type(mic_mute) is not bool or not mic):
         raise ValueError("Choose a specific microphone and a mute setting.")
     with _LOCK, audio() as A:
         available = {(d["kind"],d["id"]) for d in devices(A)}
@@ -94,6 +95,10 @@ def save(mode, output, mic, volume, gain=None, calls=False, ceiling=None, mic_mu
             if key and (kind,key) not in available:
                 raise ValueError("The selected audio device disconnected.")
         profiles = store.get("sound_profiles",{})
+        if mic_mute is MUTE_UNSPECIFIED:
+            previous = profiles.get(mode, {})
+            prior = previous.get("mic_mute")
+            mic_mute = prior if mic and previous.get("input") == mic and type(prior) is bool else None
         if output or mic or volume is not None or ceiling is not None:
             profile = dict(output=output,input=mic,volume=volume,gain=gain,calls=calls,ceiling=ceiling)
             if mic_mute is not None:

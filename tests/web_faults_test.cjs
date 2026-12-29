@@ -1536,6 +1536,7 @@ async function runAll() {
     for (const id of ["#out-device", "#in-device"]) {
       const field = $(id), replace = field.replaceChildren.bind(field);
       field.replaceChildren = (...nodes) => { replace(...nodes); field.options = [...nodes]; };
+      field.add = node => field.options.push(node);
     }
     for (const id of ["#out-vol", "#profile-gain", "#profile-ceiling"]) $(id).reportValidity = () => true;
     const data = {
@@ -1575,6 +1576,21 @@ async function runAll() {
     assert.equal(group.disabled, false);
     const selection = () => radios.find(radio => radio.checked).value;
     const select = value => { for (const radio of radios) radio.checked = radio.value === value; };
+    assert.equal(selection(), "mute");
+
+    const devices = data.devices;
+    data.devices = [];
+    await $("#audio-refresh").onclick();
+    assert.equal($("#in-device").value, "mic");
+    assert.equal(selection(), "mute");
+    assert.equal(group.disabled, true);
+    assert.equal(save.disabled, true);
+    $("#out-vol").value = "40";
+    await save.onclick();
+    assert.deepEqual(saves, []);
+    data.devices = devices;
+    await $("#audio-refresh").onclick();
+    assert.equal(save.disabled, false);
     assert.equal(selection(), "mute");
 
     select("unmute");
