@@ -13,6 +13,10 @@ base, key, todo = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 here = Path(sys.argv[4]).parent
 sys.path[:0] = [str(here), str(here.parent)]  # as setup_window.py does
 import install_runtime as rt
+# Never remove the real user's PATH entry or browser registration during a trial.
+import cli, browserlink
+cli._path = lambda add: None
+browserlink.unhook = lambda: None
 rt.UNINSTALL_KEY, rt.OLD_RUNTIME_KEY = key, key + "Old"
 rt.desktop_dir = lambda: base / "Desktop"
 rt.refresh_helper, rt.remove_helper = lambda py, repair=False: "current", lambda: True
@@ -36,7 +40,7 @@ def main(zip_path, report=None):
         inner.write_text(INNER, encoding="utf-8")
         windir = os.environ["SystemRoot"]
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
-        env.update(LOCALAPPDATA=str(base / "Local"), APPDATA=str(base / "Roaming"), LANES_HOME=str(base / "home"),
+        env.update(LOCALAPPDATA=str(base / "Local"), APPDATA=str(base / "Roaming"), LANES_HOME=str(base / "home"), LANES_DB=str(base / "home/lanes.db"),
                    PATH=f"{windir}\\System32;{windir};{windir}\\System32\\WindowsPowerShell\\v1.0")  # no Python here
 
         def run(py, todo, script):

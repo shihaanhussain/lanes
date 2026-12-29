@@ -52,6 +52,19 @@ jobs:
           python -B build/make_bundle.py dist-out
           python -B tests/bundle_trial.py (Get-ChildItem dist-out\Lanes-Setup-*.exe).FullName
 
+          python -B tests/bundle_trial.py (Get-ChildItem dist-out/Lanes-*-win64.zip).FullName
+
+      # The update key stays on the release machine. Sign the ZIP there before publication.
+      - name: Keep the ZIP and its checksum alongside the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanes-update
+          if-no-files-found: error
+          path: |
+            dist-out/Lanes-*-win64.zip
+            dist-out/Lanes-*-win64.zip.sha256
+            dist-out/Lanes-Setup-*.exe.sha256
+
       - name: Upload unsigned artifact for SignPath Foundation ($0 OSS code signing)
         id: upload
         uses: actions/upload-artifact@v4
@@ -85,6 +98,18 @@ jobs:
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$hash  $($_.Name)" | Set-Content "$($_.FullName).sha256" -Encoding ascii
           }
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: lanes-update
+          path: update-files
+
+      - name: Include the tested ZIP and verify its checksum
+        run: |
+          $zip = Get-Item update-files/Lanes-*-win64.zip
+          $expected = (Get-Content "$($zip.FullName).sha256" -Raw).Split(" ")[0]
+          if ((Get-FileHash -LiteralPath $zip.FullName).Hash -ne $expected) { throw "ZIP checksum mismatch" }
+          Copy-Item update-files/*.zip* signed-out/
 
       - name: Upload signed release artifacts
         uses: actions/upload-artifact@v4

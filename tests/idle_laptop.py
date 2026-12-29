@@ -1,0 +1,95 @@
+"""Run the real window, tray, main loop and idle workers in a disposable profile.
+No hotkey registration, automatic hardware changes, recovery or user integrations.
+Usage: python -B tests/idle_laptop.py [source] [--quick]
+"""
+import os, sys, runpy, tempfile, threading, time, traceback, json, socket
+from pathlib import Path
+import psutil
+
+root = Path(sys.argv[1]).resolve() if len(sys.argv)>1 and not sys.argv[1].startswith("--") else Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(root),str(root/"audio_vendor")]
+quick = "--quick" in sys.argv
+def read():
+    proc=psutil.Process()
+    rss=private=cpu=0
+    for p in [proc]+proc.children(recursive=True):
+        try:
+            mem=p.memory_info()
+            times=p.cpu_times()
+        except psutil.Error:
+            continue
+        rss+=mem.rss
+        private+=mem.private
+        cpu+=times.user+times.system
+    return time.monotonic(),cpu,round(private/1e6,2),round(rss/1e6,2)
+
+def measure(name, seconds):
+    a=read()
+    time.sleep(seconds)
+    b=read()
+    print(name,dict(core_pct=round(100*(b[1]-a[1])/(b[0]-a[0]),3),private_MB=b[2],rss_MB=b[3]),flush=True)
+
+def until(f, timeout=25):
+    end=time.monotonic()+timeout
+    while not f():
+        if time.monotonic()>end: raise TimeoutError(str(f))
+        time.sleep(.1)
+
+def drive():
+    try:
+        until(lambda: getattr(api, "_page", None) and api._window.events.loaded.is_set() and g["TRAY"])
+        page=api._page
+        if quick: page.seconds=11
+        time.sleep(15)
+        print("Home",page.send("[document.hidden,tab,!!S,Look.mood(),window.lanesCanRest()]"),"engine",api.running(),flush=True)
+        assert api.running() and page.send("!!S && !document.hidden && tab==='overview'")
+        measure("Home",8 if quick else 45)
+        g["hide_window"]()
+        time.sleep(6)
+        print("Tray",page.phase,flush=True)
+        measure("Suspended",3 if quick else 590)
+        assert not page.closed
+        until(lambda:page.closed)
+        time.sleep(6)
+        assert api.running()
+        measure("Released",4 if quick else 35)
+        t=time.monotonic()
+        g["ACTIONS"].put(("show",None))
+        until(lambda:not page.closed and api._window.events.loaded.is_set())
+        until(lambda:page.send("!!S && !!document.querySelector('#tiles .tile')"))
+        print("Reopened",round(time.monotonic()-t,2),flush=True)
+        assert api.running()
+    except Exception:
+        traceback.print_exc()
+        errors.append(1)
+    finally:
+        g["QUITTING"][0]=True
+        lanes.STOP.set()
+        if g["TRAY"]: g["TRAY"][0].stop()
+        if getattr(api,"_page",None): api._page.stop()
+        if getattr(api,"_window",None): api._window.destroy()
+
+errors=[]
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    os.environ.update(LANES_HOME=tmp,LANES_DB=str(Path(tmp)/"test.db"),LOCALAPPDATA=tmp,APPDATA=tmp)
+    g=runpy.run_path(str(root/"lanes_app.pyw"))["main"].__globals__
+    api,lanes=g["API"],g["lanes"]
+    api.guide(True)
+    noop=lambda *a,**kw:None
+    for name in ("screen_thread","show_in_tray","hotkey_thread","tidy_install","update_thread","ram_thread","keep_index","keep_tidy","keep_boxes"):
+        g[name]=noop
+    g["TOLD"][0]=True
+    lanes.ACTIVE=None
+    lanes.mouse=lanes.mode_changed=lanes.spawn_watcher=lanes.keep_watched=noop
+    lanes.recover=lambda old:dict(paused=[],calmed={},boosted={})
+    lanes.vibrance_loop=noop
+    g["proxies"].start=noop
+    g["phone"].start=noop
+    g["tweaks"].admin=noop
+    g["page_port"]=lambda preferred:port
+    with socket.socket() as s:
+        s.bind(("127.0.0.1",0))
+        port=s.getsockname()[1]
+    threading.Thread(target=drive,daemon=True).start()
+    g["main"]()
+    if errors: sys.exit(1)
