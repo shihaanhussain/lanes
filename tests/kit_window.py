@@ -21,6 +21,9 @@ probe="""
             until(lambda:page.send("document.getElementById('kit-cancel').hidden"))
             return page.send("document.getElementById('kit-output').value")
         assert run("Uppercase","hello")=="HELLO"
+        assert run("CONSTANT_CASE","Master Plan")=="MASTER_PLAN"
+        assert run("Bump semantic version","1.2.3 patch")=="1.2.4"
+        assert "rgb(255 0 0)" in run("Hex to RGB","#ff0000")
         assert run("Regional number format","de-DE\\n1234.50")=="1.234,50"
         assert run("ISO week number","2021-01-01")=="2020-W53"
         assert page.send("!window.lanesCanRest()")

@@ -4,6 +4,9 @@ const catalog = [];
 const modules = {
   text: ["kit_text.js","kit_tables.js"],
   region: ["kit_text.js","kit_region.js"],
+  design: ["kit_design.js"],
+  developer: ["kit_dev.js"],
+  writing: ["kit_writing.js"],
   everyday: ["kit_daily.js"],
   documents: ["kit_docs.js"],
   files: ["kit_files.js","kit_photo.js"]
