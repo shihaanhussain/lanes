@@ -4,6 +4,32 @@ from ctypes import wintypes
 import store,lanes,explorer_buttons
 EXPLORER=None
 
+SEARCH_REQUEST = object()
+SEARCH_ID = 90
+SEARCH_BOUND = False
+
+
+def search_binding(user, enabled, *, persist=True):
+    global SEARCH_BOUND
+    if type(enabled) is not bool:
+        raise ValueError("Choose whether to enable Quick Search.")
+    previous = SEARCH_BOUND
+    if enabled != SEARCH_BOUND:
+        if enabled:
+            if not user.RegisterHotKey(None, SEARCH_ID, 0x4003, ord("K")):
+                raise ValueError("Ctrl+Alt+K is unavailable. Ctrl+K still works in Lanes.")
+        elif not user.UnregisterHotKey(None, SEARCH_ID):
+            raise RuntimeError("Windows could not release Ctrl+Alt+K.")
+        SEARCH_BOUND = enabled
+    if persist:
+        try:
+            store.put("quick_search_hotkey", enabled)
+        except Exception:
+            search_binding(user, previous, persist=False)
+            raise
+    return SEARCH_BOUND
+
+
 REFRESH=0x8055
 REQUESTS=queue.SimpleQueue()
 THREAD=0
@@ -117,7 +143,7 @@ def process(user):
         slot,steps,f=REQUESTS.get()
         if f.set_running_or_notify_cancel():
             try:
-                f.set_result(change(user,slot,steps))
+                f.set_result(search_binding(user,steps) if slot is SEARCH_REQUEST else change(user,slot,steps))
             except Exception as exc:
                 f.set_exception(exc)
 

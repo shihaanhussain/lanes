@@ -140,11 +140,20 @@
           status.textContent=r.text.length.toLocaleString()+" characters";
         }
         stop();
+        if(r.list)openPending();
       };
       worker.postMessage(data);
     } catch {fail("Could not start the local worker.");}
   }
-  window.openToolbox=()=>{if(!tools.length) start({list:true});};
+  function openPending(){
+    const id=window.pendingTool;
+    if(!id||!tools.length)return;
+    window.pendingTool=null;
+    const tool=tools.find(t=>identity(t)===id);
+    if(worker||saving){toast("Finish the current tool first.");return;}
+    if(tool)choose(tool);
+  }
+  window.openToolbox=()=>{if(!tools.length)start({list:true});else openPending();};
   file.onchange=input.oninput=guard;
   el("run").onclick=()=>{
     const tool=selected;

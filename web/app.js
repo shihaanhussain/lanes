@@ -363,6 +363,9 @@ async function tick() {
   }
   if (NOW && !renderNow.ready) { renderNow.ready = true; renderNow(); }
   window.Workspace?.start(S.prior_home);
+  if(pendingQuickSearch){pendingQuickSearch=false;window.requestQuickSearch();}
+  const globalSearch=$("#qs-global");
+  if(!globalSearch.disabled)globalSearch.checked=!!S.quick_bound;
   renderHeader(); renderKpis(); window.Workspace?.readings(); Dashboard.chart(); renderVram();
   if (tab === "modes" || !tick.ready) { renderTiles(); renderOptimized(); renderJobs(); }
   if (tab === "settings" || !tick.ready) renderSettings();
@@ -3323,6 +3326,7 @@ function searchItems() {
     $$(`#v-${v} .card-head h2`).forEach(h => out.push({ label: h.textContent.trim(), kind: name, run: () => goTab(v, h.closest(".card")) }));
   }
   const acts = [
+    ["Quick Search layout and global shortcut", "Settings", () => {shellGo("settings");openSection("Page layouts");$("#qs-global").focus();}],
     ["Free RAM on its own when it runs low", "Settings", () => goTab("settings", "#rk-on")],
     ["Free RAM now", "Action", () => $("#free-ram").click()],
     ["Disk space", "Clean up", () => goTab("clean", "#st-card")],
@@ -3370,44 +3374,140 @@ function searchItems() {
   (NOW?.looks || []).forEach(l => out.push({ label: `${l} look`, kind: "Every screen", run: async () => { const r = await call("now_look", l); toast(`${l} on ${r.ok} of ${r.of} screens.`); loadNow(); } }));
   return out;
 }
-function showSearch() {
-  if (!S || $(".modal-bg")) return;
-  const all = searchItems();
-  const bg = document.createElement("div");
-  bg.className = "modal-bg srch-bg";
-  bg.innerHTML = `<div class="srch-box"><div class="srch-in"><svg class="i"><use href="#search"/></svg><input placeholder="Search settings and actions" aria-label="Search settings and actions" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="srch-list" spellcheck="false"><kbd>Esc</kbd></div><div class="srch-list" id="srch-list" role="listbox" aria-label="Search results"></div></div>`;
-  const inp = $("input", bg), list = $(".srch-list", bg);
-  let hits = [], at = 0;
-  const score = (it, q) => { const l = it.label.toLowerCase(), k = it.kind.toLowerCase(); return l.startsWith(q) ? 3 : l.split(/\s+/).some(w => w.startsWith(q)) ? 2 : l.includes(q) || k.includes(q) ? 1 : 0; };
-  const draw = () => {
-    const q = inp.value.trim().toLowerCase();
-    hits = (q ? all.map(it => [score(it, q), it]).filter(x => x[0]).sort((a, b) => b[0] - a[0]).map(x => x[1]) : all.filter(it => it.kind === "Tab" || it.kind === "Action")).slice(0, 12);
-    at = Math.min(at, Math.max(0, hits.length - 1));
-    inp.setAttribute("aria-expanded", String(hits.length > 0));
-    if (hits.length) inp.setAttribute("aria-activedescendant", "srch-opt-" + at); else inp.removeAttribute("aria-activedescendant");
-    list.innerHTML = hits.length ? hits.map((h, i) => `<button id="srch-opt-${i}" role="option" aria-selected="${i === at}" data-i="${i}"${i === at ? ` class="on"` : ""}><span>${esc(h.label)}</span><small>${esc(h.kind)}</small></button>`).join("") : `<div class="muted small srch-none">Nothing matches</div>`;
-  };
-  const close = mountModal(bg, () => close(), inp);
-  const go = i => { const h = hits[i]; if (h) { close(); h.run(); } };
-  inp.addEventListener("input", () => { at = 0; draw(); });
-  inp.addEventListener("keydown", e => {
-    if (e.isComposing) return;
-    if (e.key === "Enter") return go(at);
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
-    if (!hits.length) return;
-    const buttons = $$("button", list);
-    buttons[at].classList.remove("on"); buttons[at].setAttribute("aria-selected", "false");
-    at = Math.max(0, Math.min(hits.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)));
-    buttons[at].classList.add("on"); buttons[at].setAttribute("aria-selected", "true");
-    inp.setAttribute("aria-activedescendant", "srch-opt-" + at);
-    buttons[at].scrollIntoView({ block: "nearest" });
-  });
-  list.onclick = e => { const b = e.target.closest("button[data-i]"); if (b) go(+b.dataset.i); };
-  bg.addEventListener("pointerdown", e => { if (e.target === bg) close(); });
-  draw(); inp.focus();
-}
+let pendingQuickSearch=false;
+window.requestQuickSearch=()=>{
+  if(!S){pendingQuickSearch=true;return;}
+  const current=$(".srch-bg input");
+  if(current)current.focus();
+  else showSearch();
+};
 
+function showSearch() {
+  if (!S || $(".modal-bg,dialog[open]")) return;
+  const layout=$("#search-choices [aria-pressed=true]")?.dataset.searchLayout || "filters";
+  const categories=["All","Apps","Files","Modes","Settings","Toolbox"];
+  let source=searchItems().map(h=>({...h,group:h.kind==="Turn on"?"Modes":"Settings"}));
+  const bg=document.createElement("div");
+  bg.className="modal-bg srch-bg";
+  bg.innerHTML=`<div class="srch-box" data-layout="${layout}">
+    <div class="srch-in">${icon("search")}<input placeholder="Search apps, files, modes and tools" aria-label="Quick Search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="srch-list" maxlength="160" spellcheck="false" autocomplete="off"><kbd>Esc</kbd></div>
+    <div class="qs-filters" role="group" aria-label="Search in">${categories.map(c=>`<button aria-pressed="${c==="All"}">${c}</button>`).join("")}</div>
+    <div class="qs-body"><div class="srch-list" id="srch-list" role="listbox" aria-label="Search results"></div><div class="qs-preview"></div></div>
+    <div class="qs-foot"><span>↑ ↓ Navigate · Enter to select</span><span role="status"></span></div></div>`;
+  const inp=$("input",bg), list=$(".srch-list",bg), preview=$(".qs-preview",bg);
+  const labels={Apps:"apps",Files:"file",Modes:"zap",Settings:"sliders",Toolbox:"layers"};
+  let hits=[],at=0,category="All",files=[],revision=0,timer,worker,workerTimer,closed=false,moved=false;
+  const pending=new Set(),failed=new Set();
+  const query=()=>inp.value.trim().toLowerCase();
+  const score=(h,q)=>{
+    const label=h.label.toLowerCase();
+    const word=label.split(/\s+/).includes(q);
+    const rank=label===q?8:word?6:label.startsWith(q)?5:label.split(/\s+/).some(w=>w.startsWith(q))?4:
+      label.includes(q)?3:h.group==="Files"?2:h.kind.toLowerCase().includes(q)?1:0;
+    return rank && rank+(h.group==="Apps"?0.5:h.group==="Modes"?0.25:0);
+  };
+  function render(){
+    inp.setAttribute("aria-expanded",String(!!hits.length));
+    if(hits.length)inp.setAttribute("aria-activedescendant","srch-opt-"+at);
+    else inp.removeAttribute("aria-activedescendant");
+    list.innerHTML=hits.map((h,i)=>`<button id="srch-opt-${i}" role="option" tabindex="-1" data-i="${i}" aria-selected="${i===at}" class="${i===at?"on":""}">
+      ${icon(labels[h.group])}<span>${esc(h.label)}${layout==="filters"&&h.path?`<small>${esc(h.folder)}</small>`:""}</span><small>${esc(h.kind)}</small></button>`).join("") ||
+      `<div class="muted small srch-none">${pending.size?"Searching…":"No matches"}</div>`;
+    const h=hits[at];
+    preview.innerHTML=h&&layout==="preview"?`${icon(labels[h.group])}<b>${esc(h.label)}</b><small>${esc(h.path||h.kind)}</small>
+      <button class="btn primary" data-action="open">${esc(h.verb||(h.group==="Modes"?"Turn on":"Open"))}</button>
+      ${h.path&&!h.reveal?'<button class="btn ghost" data-action="folder">Show in folder</button>':""}`:"";
+    $(".qs-foot [role=status]",bg).textContent=failed.size?[...failed].join(", ")+" unavailable":pending.size?"Searching…":hits.length+" results";
+    list.children[at]?.scrollIntoView({block:"nearest"});
+    if(layout==="preview")preview.scrollTop=0;
+  }
+  function draw(reset=false){
+    if(closed)return;
+    const q=query(), keep=!reset&&moved?hits[at]:null;
+    const pool=source.concat(files).filter(h=>category==="All"||category===h.group);
+    hits=q?pool.map(h=>[score(h,q),h]).filter(([s])=>s).sort((a,b)=>b[0]-a[0]).map(x=>x[1]):
+      pool.filter(h=>category!=="All"||["Tab","Action"].includes(h.kind));
+    hits=hits.slice(0,30);
+    if(keep&&!hits.includes(keep))hits.splice(Math.min(at,29),0,keep);
+    at=keep?hits.indexOf(keep):0;
+    render();
+    if(category==="Files"&&q.length<2)list.innerHTML='<div class="muted srch-none">Type at least two characters to search indexed files.</div>';
+  }
+  function finish(){closed=true;clearTimeout(timer);clearTimeout(workerTimer);worker?.terminate();unmount();}
+  const unmount=mountModal(bg,finish,inp);
+  const go=async(i,folder=false)=>{
+    const h=hits[i];
+    if(!h||closed)return;
+    finish();
+    try{
+      if(folder){if(!await call("find_reveal",h.path))toast("File is no longer available.");}
+      else await h.run();
+    }catch{/* call reports the failure */}
+  };
+  function filter(){
+    moved=false;files=[];clearTimeout(timer);
+    const q=query(),mine=++revision;
+    pending.delete("Files");failed.delete("Files");
+    if(q.length>=2 && (category==="All"||category==="Files")){
+      pending.add("Files");
+      timer=setTimeout(async()=>{
+        try{
+          const rows=await api.quick_files(q);
+          if(closed||mine!==revision)return;
+          files=rows.map(f=>({...f,label:f.name,kind:"File",group:"Files",verb:f.reveal?"Show in folder":"Open file",
+            run:async()=>{const msg=await call("find_open",f.path);if(msg)toast(msg);}}));
+        }catch{if(mine===revision)failed.add("Files");}
+        if(mine===revision){pending.delete("Files");draw();}
+      },180);
+    }
+    draw(true);
+  }
+  $(".qs-filters",bg).onclick=e=>{
+    const button=e.target.closest("button");if(!button)return;
+    category=button.textContent;
+    for(const b of button.parentNode.children)b.setAttribute("aria-pressed",String(b===button));
+    filter();inp.focus();
+  };
+  inp.oninput=filter;
+  inp.onkeydown=e=>{
+    if(e.isComposing)return;
+    if(e.key==="Enter"){e.preventDefault();return go(at);}
+    if(!["ArrowDown","ArrowUp"].includes(e.key)||!hits.length)return;
+    e.preventDefault();moved=true;at=Math.max(0,Math.min(hits.length-1,at+(e.key==="ArrowDown"?1:-1)));render();
+  };
+  list.onpointerdown=e=>{
+    const b=e.target.closest("[data-i]");
+    if(b){at=+b.dataset.i;moved=true;}
+  };
+  list.onclick=e=>{const b=e.target.closest("[data-i]");if(b)go(+b.dataset.i);};
+  preview.onclick=e=>{const b=e.target.closest("[data-action]");if(b)go(at,b.dataset.action==="folder");};
+  bg.onpointerdown=e=>{if(e.target===bg)finish();};
+  pending.add("Apps");pending.add("Toolbox");filter();
+  (async()=>{
+    try{
+      const apps=await api.quick_apps();
+      if(closed)return;
+      source.push(...apps.map(a=>({label:a.name,kind:"App",group:"Apps",verb:"Open app",
+        run:async()=>{const msg=await call("quick_launch",a.id);if(msg)toast(msg);}})));
+    }catch{failed.add("Apps");}
+    pending.delete("Apps");draw();
+  })();
+  function toolsReady(rows){
+    clearTimeout(workerTimer);worker?.terminate();
+    if(closed)return;
+    if(!Array.isArray(rows))failed.add("Toolbox");
+    else source.push(...rows.map(t=>({label:t.name,kind:t.category+" · Toolbox",group:"Toolbox",
+      run:()=>{window.pendingTool=t.category+"/"+t.name;shellGo("toolbox");}})));
+    pending.delete("Toolbox");draw();
+  }
+  try{
+    worker=new Worker("kit_worker.js");
+    worker.onmessage=e=>toolsReady(e.data.list);
+    worker.onerror=e=>{e.preventDefault();toolsReady();};
+    workerTimer=setTimeout(()=>toolsReady(),5000);
+    worker.postMessage({list:true});
+  }catch{toolsReady();}
+}
 let actionKeys;
 function paintKeys(){
   const slot=$("#key-slot").value, steps=actionKeys.saved[slot]||[];

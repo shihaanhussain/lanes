@@ -153,6 +153,10 @@ function setup(instrument,examiner) {
     check_update:null, backup_export:"", pick_folder:"", startup_set:false, hogs:[], mode_looks:{looks:["Demo"]}, apps:{apps:[],system:[]}, procs:[], services:{list:[]}, shots_take:{error:"Unavailable"}, guide:true, weather:null, pick_program:"", add_game:"", free_ram:0
   };
   w.curve=()=>{ fixtures.mouse.spec={kind:"formula",mode:"natural",params:{},sens:1,gain:true}; fixtures.mouse_curve={pts:[[0,1],[40,1]]}; };
+  fixtures.quick_apps=[{name:"Visual Studio Code",id:"sample-code"},{name:"Notepad",id:"sample-note"}];
+  fixtures.quick_files=[];
+  fixtures.quick_launch="";
+  fixtures.quick_hotkey=true;
   fixtures.vpn_snapshot={profiles:[],retry:{},preferred:""};
   fixtures.vpn_relays=[{code:"JP",name:"vpn123.opengw.net:443",id:"a".repeat(64)}];
   fixtures.vpn_add={ok:true,message:"Added test profile"};
@@ -549,6 +553,46 @@ async function roadTest(){
   await check("Idle page never released","lanesCanRest()");
   await send("Emulation.setFocusEmulationEnabled",{enabled:false});
 }
+async function quickSearchTest(){
+  const query=async q=>js(`$(".srch-in input").value=${JSON.stringify(q)};$(".srch-in input").dispatchEvent(new Event("input"));void 0`);
+  const open=async()=>{
+    await js('walk.data.quick_files=[{name:"Code notes.md",folder:"Documents",path:"Documents/Code notes.md",reveal:false}];window.requestQuickSearch();void 0');
+    await query("code");await wait(420);
+  };
+  await visit("index.html");
+  await check("Search started without a request",'!walk.calls.includes("quick_apps")&&!walk.calls.includes("quick_files")');
+  await check("Default layout must be B",'$("[data-search-layout=filters]").ariaPressed==="true"');
+  for(const layout of ["compact","preview","filters"]){
+    await js(`shellGo("settings");openSection("Page layouts");$("[data-search-layout=${layout}]").click();void 0`);
+    await visit("index.html");
+    await size(1440,"dark");
+    await open();
+    await check(layout+" not restored",`$(".srch-box").dataset.layout==="${layout}"`);
+    await check(layout+" lost apps or files",'$(".srch-list").innerText.includes("Visual Studio Code") && $(".srch-list").innerText.includes("Code notes.md")');
+    await check(layout+" overflow",'$(".srch-box").scrollWidth<=$(".srch-box").clientWidth+1');
+    if(layout==="preview")await check("Missing actions",'!!$(".qs-preview button")?.offsetWidth');
+    await key("ArrowDown");
+    await check("Keyboard selection",'$(".srch-in input").getAttribute("aria-activedescendant")==="srch-opt-1"');
+    await key("Escape");
+    await check("Escape leaked search",'!$(".srch-bg")');
+  }
+  await open();
+  await js('$$(".qs-filters button")[1].click()');
+  await check("App filter leaked other results",'$$(".srch-list button").length===1');
+  await key("Enter");
+  await check("App not launched",'walk.calls.includes("quick_launch")');
+  await open();
+  await js('walk.faults.quick_files=q=>q==="slow"?new Promise(r=>window.respondSlow=r):Promise.resolve([{name:"fresh.txt",path:"fresh.txt",folder:"Docs"}]);$$(".qs-filters button")[2].click()');
+  await query("slow");await wait(280);await query("fresh");await wait(280);
+  await js('respondSlow([{name:"stale.txt",path:"stale.txt"}]);delete walk.faults.quick_files;void 0');
+  await check("Late response overwrote newer matches",'$(".srch-list").innerText.includes("fresh.txt")&&!$(".srch-list").innerText.includes("stale")');
+  await js('$$(".qs-filters button")[5].click()');
+  await query("Format JSON");await wait(280);
+  await key("Enter");
+  for(let i=0;i<75&&!await js('$("#kit-editor").open');i++)await wait(60);
+  await check("Toolbox deep link failed",'$("#kit-editor").open && $("#kit-name").textContent==="Format JSON"');
+  await js('localStorage.removeItem("lanes-search-layout");void 0');
+}
 async function toolboxTest(){
   async function load(){
     await visit("index.html");
@@ -704,11 +748,12 @@ async function workspaceTest(){
 }
 
 async function run(){
+  if (process.argv.includes("--quick-search")) return quickSearchTest();
   if (process.argv.includes("--toolbox")) return toolboxTest();
   if (process.argv.includes("--workspace")) return workspaceTest();
   if (process.argv.includes("--vpn")) return vpnTest();
   if (process.argv.includes("--road")) return roadTest();
-  await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
+  await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
   await roadTest(); await vpnTest(); await visit("index.html");
   for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
     await visit("index.html");

@@ -73,7 +73,7 @@ window.Workspace = (() => {
   $("#dash-bluetooth").after(vpn);
   const say=(e,t)=>{if(e.textContent!==t)e.textContent=t;};
   const heading=(title,action)=>`<div class="ws-heading"><h2>${title}</h2>${action?`<button>${action} ${icon("chev")}</button>`:'<small>Recent readings</small>'}</div>`;
-  $("#top-l").insertAdjacentHTML("beforebegin",`<span id="ws-place">Home</span><button id="ws-search">${icon("search")}<span>Find a setting or tool</span><kbd>Ctrl K</kbd></button>`);
+  $("#top-l").insertAdjacentHTML("beforebegin",`<span id="ws-place">Home</span><button id="ws-search">${icon("search")}<span>Search apps, files and tools</span><kbd>Ctrl K</kbd></button>`);
   $("#ws-search").onclick=()=>$("#srch-btn").click();
   $("#header-quit").insertAdjacentHTML("afterbegin",icon("power"));
   $("#h-ctl").insertAdjacentHTML("afterbegin",heading("Quick controls","All controls"));
@@ -256,6 +256,25 @@ window.Workspace = (() => {
   try{savedKit=localStorage.getItem(kitKey);}catch{}
   toolboxLayout(savedKit);
   for(const b of kitButtons)b.onclick=()=>toolboxLayout(b.dataset.kitLayout,true);
+  const qsKey="lanes-search-layout", searchButtons=$$("[data-search-layout]");
+  function searchLayout(name){
+    const picked=searchButtons.some(b=>b.dataset.searchLayout===name)?name:"filters";
+    for(const b of searchButtons)b.setAttribute("aria-pressed",String(b.dataset.searchLayout===picked));
+  }
+  let savedSearch;
+  try{savedSearch=localStorage.getItem(qsKey);}catch{}
+  searchLayout(savedSearch);
+  for(const b of searchButtons)b.onclick=()=>{
+    searchLayout(b.dataset.searchLayout);
+    try{localStorage.setItem(qsKey,b.dataset.searchLayout);}catch{toast("This choice will last until Lanes closes.");}
+  };
+  $("#qs-global").onchange=async e=>{
+    const box=e.target,enabled=box.checked;
+    box.disabled=true;
+    try{S.quick_bound=box.checked=await call("quick_hotkey",enabled);}
+    catch{box.checked=!enabled;}
+    finally{box.disabled=false;}
+  };
   let initial;
   try{initial=localStorage.getItem(key);savedClassic=localStorage.getItem(classicKey);legacyLook=localStorage.getItem("lanes-ui-look")!==null;}catch{}
   apply(initial);

@@ -31,7 +31,7 @@ import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies,
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy, native_tray
 from tray_page import TrayPage
-VERSION = "1.76.1"
+VERSION = "1.77.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -536,7 +536,7 @@ class Api(controls.Controls):
             "optimized": optimized(st if on else lanes.load(lanes.STATE, {}), on),
             "jobs": jobs, "admin": tweaks.admin_ready(), "boot": STARTUP_LNK.exists(),
             "focus": lanes.FOCUS.is_set(), "update": self._update, "update_msg": self._update_msg, "admin_old": tweaks.admin_old(),
-            "admin_can": tweaks.can_admin(), "hotkeys_off": HOTKEYS_OFF, "shift_keys":HOTKEYS_SHIFT,
+            "quick_bound": action_keys.SEARCH_BOUND, "admin_can": tweaks.can_admin(), "hotkeys_off": HOTKEYS_OFF, "shift_keys":HOTKEYS_SHIFT,
             "theme": lanes.load(UI_PREFS, {}).get("theme", "auto"),
             "heat": hw.heat(g), "pomo": pomo_state(), "vram": hw.vram_pressure(g),
         }
@@ -862,6 +862,25 @@ class Api(controls.Controls):
     def find_state(self):
         finder.update()  # at most every half hour
         return finder.state()
+
+    def quick_apps(self):
+        import quick_search
+        return quick_search.apps()
+
+    def quick_launch(self, token):
+        import quick_search
+        return quick_search.launch(token)
+
+    def quick_files(self, text):
+        if not isinstance(text, str) or not 2 <= len(text.strip()) <= 160:
+            return []
+        return [{"name": r["name"], "path": r["path"], "folder": r["folder"],
+                 "reveal": finder.runs(r["path"])} for r in finder.search(text, limit=15)["items"]]
+
+    def quick_hotkey(self, enabled):
+        if enabled and _types_a_letter(ord("K")):
+            raise ValueError("Your keyboard uses Ctrl+Alt+K for typing. Use Ctrl+K in Lanes.")
+        return action_keys.save(action_keys.SEARCH_REQUEST, enabled)
 
     def find(self, q):
         return finder.search(str(q))
@@ -2942,6 +2961,14 @@ def hotkey_thread():
             HOTKEYS_OFF.append({"key": f"Ctrl+Alt+{k}", "why": "taken"})
     HOTKEYS_TAKEN.extend(taken)
     action_keys.initialize(u,lambda slot:ACTIONS.put(("sequence",slot)))
+    if store.get("quick_search_hotkey") is True:
+        try:
+            if _types_a_letter(ord("K")):
+                HOTKEYS_OFF.append({"key":"Ctrl+Alt+K","why":"letter"})
+            else:
+                action_keys.search_binding(u,True,persist=False)
+        except ValueError:
+            HOTKEYS_OFF.append({"key":"Ctrl+Alt+K","why":"taken"})
     msg = wintypes.MSG()
     while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
         if msg.message==action_keys.REFRESH:
@@ -2954,6 +2981,8 @@ def hotkey_thread():
                     API.shot_key()
                 else:
                     ACTIONS.put(("hotkey",keys[msg.wParam-1]))
+            elif msg.wParam == action_keys.SEARCH_ID and action_keys.SEARCH_BOUND:
+                ACTIONS.put(("quick_search",None))
             elif msg.wParam-action_keys.ID_BASE in action_keys.BOUND:
                 ACTIONS.put(("sequence",msg.wParam-action_keys.ID_BASE))
 
@@ -2995,6 +3024,9 @@ def action_thread():
                 show_window()
             elif kind == "ram" or target == "ram":
                 notify(ramkeep.free())
+            elif kind == "quick_search":
+                show_window()
+                API._page.send("window.requestQuickSearch()")
             elif kind == "quick":
                 show_window()
                 API._page.send("window.openQuick()")
