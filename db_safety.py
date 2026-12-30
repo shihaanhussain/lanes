@@ -1,6 +1,7 @@
 """Verify a self-contained snapshot before any upgrade touches an existing database."""
 import os
 import sqlite3
+import shutil
 import tempfile
 import time
 from contextlib import closing
@@ -16,11 +17,11 @@ def check_version(con):
     return version
 
 
-def before_upgrade(db=None):
+def before_upgrade(db=None, *, cancelled=None, publish=None):
     if db is None:
         home = Path(os.environ.get("LANES_HOME") or Path.home()/".lanes")
         db = Path(os.environ.get("LANES_DB") or home/"lanes.db")
-    if not db.exists() or not db.stat().st_size:
+    if (cancelled and cancelled()) or not db.exists() or not db.stat().st_size:
         return None
     directory = db.parent/"backups"
     directory.mkdir(exist_ok=True)
@@ -30,18 +31,46 @@ def before_upgrade(db=None):
     dest = part.with_suffix(".db")
     try:
         deadline = time.monotonic() + 45
-        def progress(status, left, total):
+        def check_deadline():
+            if cancelled and cancelled():
+                raise InterruptedError("Backup stopped.")
             if time.monotonic() > deadline:
                 raise TimeoutError("The database is busy. Close Lanes and try again.")
         with closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro", uri=True)) as src, closing(sqlite3.connect(part)) as out:
             check_version(src)
+            def progress(status, remaining, total):
+                check_deadline()
+                if publish and (remaining == 0 or remaining // 4096 != progress.last):
+                    progress.last = remaining // 4096
+                    check_space(remaining)
+
+            # Daily copies may grow indefinitely. Always reserve at least
+            # 1 GiB or another full database, whichever is larger.
+            if publish:
+                page_size = src.execute("PRAGMA page_size").fetchone()[0]
+                pages = src.execute("PRAGMA page_count").fetchone()[0]
+                reserve = max(1 << 30, page_size * pages)
+                def check_space(left):
+                    if shutil.disk_usage(directory).free < reserve + page_size * left:
+                        raise OSError("Not enough space for daily backup.")
+                check_space(pages)
+                progress.last = None
             src.backup(out, pages=256, progress=progress)
             out.execute("PRAGMA journal_mode=DELETE")
+            if cancelled:
+                def stop_verification():
+                    return int(cancelled() or time.monotonic() > deadline)
+                out.set_progress_handler(stop_verification, 1000)
             if out.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                 raise ValueError("Backup verification failed. The update was stopped.")
             out.execute("SELECT key,value,updated FROM settings LIMIT 0")
             out.execute("SELECT start,end,profile,game,data FROM sessions LIMIT 0")
-        part.rename(dest)
+        if cancelled:
+            check_deadline()
+        if publish:
+            publish(part, dest)
+        else:
+            part.rename(dest)
         return dest
     except sqlite3.Error as exc:
         raise ValueError("The Lanes database could not be backed up. The update was stopped.") from exc

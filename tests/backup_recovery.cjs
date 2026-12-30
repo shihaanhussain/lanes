@@ -4,10 +4,23 @@ const elements = {};
 const $ = id => elements[id] ??= {};
 const status = $("#bk-recover-status");
 const limit = $("#bk-limit");
-let list = null, choice = null, writes = 0;
+let list = null, choice = null, writes = 0, polling = false, fail = false;
+let deferToggle, deferStatus;
+let schedule = {on:false, available:true, message:"Daily backups are off."};
+const pagePoll = () => Object.assign(() => { polling = true; }, {stop() { polling = false; }});
+const document = {activeElement:null, body:{}};
 async function call(name, value) {
   if (name === "history_backups") return list;
-  if (name === "backup_status") return {limit:0, count:10, backups:1};
+  if (name === "backup_status" && deferStatus) return deferStatus;
+  if (name === "backup_status") return {limit:0, count:10, backups:1, schedule};
+  if (name === "backup_schedule_set") {
+    assert.equal(typeof value, "boolean");
+    if (fail === "null") return null;
+    if (deferToggle) return deferToggle;
+    if (fail) throw new Error("Cannot save");
+    schedule = {on:value, available:true, message:value ? "Next backup tomorrow." : "Daily backups are off."};
+    return schedule;
+  }
   assert.equal(name, "recover_history");
   assert.equal(value, "sample.db");
   writes++;
@@ -18,7 +31,10 @@ async function modal(config) {
   assert.deepEqual(config.fields[0].options, ["sample.db"]);
   return choice;
 }
-const recovery = new Function("$","call","modal",app.slice(app.indexOf("async function loadBackupStatus("), app.indexOf("function renderSettings()")) + "return recoverSessionHistory;")($,call,modal);
+const setup = app.slice(app.indexOf("let backupScheduleRevision"), app.indexOf("function renderSettings()"));
+const {recoverSessionHistory: recovery, loadBackupStatus: load, changeBackupSchedule: change} =
+  new Function("$", "call", "modal", "pagePoll", "document",
+    setup + "return {recoverSessionHistory, loadBackupStatus, changeBackupSchedule};")($, call, modal, pagePoll, document);
 (async () => {
   assert.ok(app.includes('role="dialog" aria-label="${esc(title)}"'));
   await recovery();
@@ -35,5 +51,51 @@ const recovery = new Function("$","call","modal",app.slice(app.indexOf("async fu
   assert.equal(writes, 1);
   assert.equal(limit.value, "500");
   assert.equal(status.textContent, "Recovered 1 session.");
-  console.log("PASS backup recovery picker, cancellation, errors and pending limit");
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "../web/index.html"), "utf8");
+  assert.match(html, /<label for="bk-daily">Daily backup<\/label>/);
+  assert.match(html, /type="checkbox" id="bk-daily" aria-describedby="bk-daily-help bk-daily-status" disabled/);
+  assert.match(html, /role="status" id="bk-daily-status"/);
+  await load(true);
+  const daily = $("#bk-daily");
+  assert.equal(daily.checked, false);
+  assert.equal(daily.disabled, false);
+  assert.equal(polling, false);
+  daily.checked = true;
+  await change({currentTarget:daily});
+  assert.equal(daily.checked, true);
+  assert.equal(polling, true);
+  assert.match($("#bk-daily-status").textContent, /Next backup/);
+  daily.checked = false;
+  fail = true;
+  await change({currentTarget:daily});
+  assert.equal(daily.checked, true);
+  assert.equal(daily.disabled, false);
+  assert.match($("#bk-daily-status").textContent, /Could not change/);
+  daily.checked = false;
+  fail = false;
+  await change({currentTarget:daily});
+  assert.equal(polling, false);
+  assert.equal(daily.checked, false);
+  assert.equal(limit.value, "500");
+  fail = "null";
+  daily.checked = true;
+  await change({currentTarget:daily});
+  assert.equal(daily.disabled, false);
+  assert.equal(daily.checked, false);
+  fail = false;
+  daily.checked = true;
+  await change({currentTarget:daily});
+  let endToggle, endStatus;
+  deferToggle = new Promise(done => { endToggle = done; });
+  deferStatus = new Promise(done => { endStatus = done; });
+  daily.checked = false;
+  const toggling = change({currentTarget:daily});
+  const stale = load();
+  endToggle({on:false,available:true,message:"Off"});
+  await toggling;
+  endStatus({limit:0, count:10, backups:1, schedule});
+  await stale;
+  assert.equal(daily.checked,false);
+  assert.equal($("#bk-daily-status").textContent,"Off");
+  console.log("PASS backup recovery and daily backup controls");
 })().catch(error => { console.error(error); process.exitCode = 1; });
