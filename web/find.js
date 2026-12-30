@@ -202,7 +202,8 @@ function renderDl() {
       : j.state === "done" ? (j.gone ? "Moved or deleted since" : `${fmtB(j.size)} · ${j.folder}`) : j.state === "failed" ? j.error : word[j.state];
     return `<div class="dl-row"><div class="fd-n"><div class="nm">${esc(j.title)}</div><div class="nt${j.state === "failed" ? " bad" : ""}">${esc(`${dlWhat(j)} · ${line}`)}</div>${j.state === "running" ? `<div class="st-track"><i style="width:${j.pct || 0}%"></i></div>` : ""}</div>
       ${j.state === "running" || (j.state === "waiting" && !later) ? `<button class="btn sm ghost" data-dl-pause="${id}"${dis}>Pause</button>` : ""}${j.state === "paused" || later ? `<button class="btn sm ghost" data-dl-go="${id}"${dis}>${later ? "Start now" : "Resume"}</button>` : ""}
-      ${j.state === "done" && !j.gone ? `<button class="btn sm ghost" data-dl-show="${id}"${dis}>Show</button><button class="btn sm ghost" data-dl-sum="${id}"${dis} title="Compare the file with the checksum its site gives">Check</button>` : ""}${j.kind === "file" && ["paused", "failed"].includes(j.state) ? `<button class="btn sm ghost" data-dl-link="${id}"${dis} title="When the old link has run out: carries on with what is already here">New link</button>` : ""}${j.state === "failed" || j.state === "cancelled" ? `<button class="btn sm ghost" data-dl-go="${id}"${dis}>Try again</button>` : ""}
+      ${j.state === "done" && !j.gone ? `<button class="btn sm ghost" data-dl-show="${id}"${dis}>Show</button><button class="btn sm ghost" data-dl-sum="${id}"${dis} title="Compare the file with the checksum its site gives">Check</button>` : ""}${j.kind === "file" && ["paused", "failed"].includes(j.state) ? `<button class="btn sm ghost" data-dl-link="${id}"${dis} title="Check a replacement link for this download">New link</button>` : ""}${j.state === "failed" || j.state === "cancelled" ? `<button class="btn sm ghost" data-dl-go="${id}"${dis}>Try again</button>` : ""}
+      ${j.fresh_copy ? `<button class="btn sm ghost" data-dl-fresh="${id}"${dis}>Start a fresh copy</button>` : ""}
       <button class="btn sm ghost" ${live ? `data-dl-stop="${id}"${dis}>Cancel` : `data-dl-rm="${id}"${dis}>Remove`}</button></div>`;
   }).join("") || `<div class="muted small">Nothing downloaded yet.</div>`);
   if (action && !focus.isConnected) {
@@ -318,8 +319,9 @@ function wireDl() {
   });
   $("#dl-list").addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
-    const d = b.dataset, jobId = d.dlStop || d.dlRm || d.dlShow || d.dlSum || d.dlLink || d.dlPause || d.dlGo;
+    const d = b.dataset, jobId = d.dlStop || d.dlRm || d.dlShow || d.dlSum || d.dlLink || d.dlPause || d.dlGo || d.dlFresh;
     if (jobId && DL.act.has(jobId)) return;
+    const restoreFreshFocus = d.dlFresh && document.activeElement === b;
     busy(b, async () => {
       if (jobId) { DL.act.add(jobId); renderDl(); }
       try {
@@ -335,14 +337,22 @@ function wireDl() {
           finally { at.textContent = label; }
           await modal({ title: r.ok ? "The file is good" : "Not confirmed", body: r.said, cancel: "" });
         } else if (d.dlLink) {
-          const v = await modal({ title: "Carry on from a new link", body: "Get a fresh link to the same file from the site and paste it here. What is already downloaded is kept.", fields: [{ label: "New link", placeholder: "https://…" }], ok: "Carry on" });
+          const v = await modal({ title: "Carry on from a new link", body: "Paste a fresh link to the same file. Lanes keeps the saved bytes and resumes only if it can verify the match.", fields: [{ label: "New link", placeholder: "https://…" }], ok: "Carry on" });
           if (!v || !v[0].trim()) return;
           const why = await call("dl_relink", d.dlLink, v[0]); if (why) toast(why, 7000);
+        }
+        else if (d.dlFresh) {
+          const why = await call("dl_fresh_copy", d.dlFresh);
+          if (why) toast(why, 7000);
         }
         else if (d.dlPause) await call("dl_pause", d.dlPause);
         else if (d.dlGo) await call("dl_resume", d.dlGo);
       } finally {
         if (jobId) DL.act.delete(jobId);
+        if (restoreFreshFocus && tab === "downloads" && document.activeElement === document.body) {
+          renderDl();
+          $$("#dl-list [data-dl-fresh]").find(button => button.dataset.dlFresh === jobId)?.focus({ preventScroll: true });
+        }
         dlPoll();
       }
     });

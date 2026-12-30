@@ -589,7 +589,7 @@ async function runAll() {
     assert.equal(doc.activeElement.dataset.now, "mode", "focus must stay on Mode chip when network rate redraws #now");
   });
 
-  await test("F07", "Downloads shutdown countdown (#dl-power) preserves focus on Cancel button", async () => {
+  await test("F07", "Downloads countdown and recovery buttons support focus across redraws", async () => {
     const doc = new FakeDoc();
     doc.body.innerHTML = `<div id="v-search"><input id="fd-q"><div id="fd-list"></div><button id="fd-add"></button><div id="fd-roots"></div><input id="fd-pics"><button id="fd-update"></button><button id="fd-clear"></button><div id="fd-sub"></div><div id="fd-now"></div><div id="fd-size"></div></div>
       <div id="v-downloads"><input id="dl-url"><button id="dl-look"></button><button id="dl-page"></button><div id="dl-got"></div><span id="dl-folder"></span><button id="dl-pick"></button><div id="dl-tools"></div><span id="dl-ver"></span><button id="dl-update"></button><button id="dl-all"></button><select id="dl-limit"></select><select id="dl-game"></select><select id="dl-after"></select><div id="dl-power"></div><div id="dl-list"></div></div>`;
@@ -612,6 +612,32 @@ async function runAll() {
     ctx.DL.s.power.left = 49;
     ctx.renderDl();
     assert.equal(doc.activeElement.id, "dl-stay", "focus must stay on Cancel shutdown button as countdown ticks");
+
+    const recovery = { id: "a1", title: "Report", kind: "file", state: "failed", error: "Saved bytes could not be verified." };
+    ctx.DL.s.jobs = [recovery];
+    ctx.renderDl();
+    const freshButton = () => doc.querySelector("#dl-list [data-dl-fresh]");
+    assert.equal(freshButton(), null);
+    recovery.fresh_copy = true;
+    ctx.renderDl();
+    const fresh = freshButton();
+    assert.equal(fresh.tagName, "BUTTON");
+    assert.equal(fresh.textContent, "Start a fresh copy");
+    let finish;
+    const requested = [];
+    ctx.call = (...args) => {
+      requested.push(args);
+      return new Promise(resolve => { finish = resolve; });
+    };
+    fresh.focus();
+    fresh.click();
+    assert.equal(freshButton().disabled, true);
+    freshButton().click();
+    assert.deepEqual(requested, [["dl_fresh_copy", "a1"]]);
+    finish("");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(doc.activeElement === freshButton(), "focus returns to Start a fresh copy");
+    assert.equal(freshButton().disabled, false);
   });
 
   await test("F08", "Clean > Project junk checkbox keeps focus after toggling", async () => {

@@ -1,5 +1,5 @@
 """Recovery and file failures with fake devices, fake processes and local files only."""
-import os, sys, threading, time, unittest, zipfile
+import os, shutil, sys, threading, time, unittest, zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -125,17 +125,159 @@ class Faults(unittest.TestCase):
         import filedl, io
         work = root/"range"
         work.mkdir()
-        response = io.BytesIO(b"abc")
-        response.status, response.headers = 206, {"Content-Range":"bytes 0-2/4"}
-        info = dict(url="https://example.org/a", page=False, ranges=True, total=3, same="", name="a")
-        with patch.object(filedl,"sniff",return_value=info), patch.object(filedl,"_open",return_value=response):
-            with self.assertRaises(filedl.Changed):
-                filedl.run(info["url"],work,Mock(),filedl.Pace())
-        response = io.BytesIO(b"abc")
-        response.status, response.headers = 206, {"Content-Range":"bytes 0-2/*"}  # allowed: the total isn't said
-        with patch.object(filedl,"sniff",return_value=info), patch.object(filedl,"_open",return_value=response):
-            part, _ = filedl.run(info["url"],work,Mock(),filedl.Pace())
-        self.assertEqual(Path(part).read_bytes(),b"abc")
+        from email.message import Message
+
+        info = dict(url="https://example.org/a", page=False, ranges=True, total=3, same='"v1"', marks=[], name="a")
+        headers = {"Content-Range": "bytes 0-2/3", "Content-Length": "3", "ETag": '"v1"'}
+
+        def response(status=206, url=info["url"], fields=headers, extra=()):
+            r = io.BytesIO(b"abc")
+            r.status, r.url, r.headers = status, url, Message()
+            for name, value in [*fields.items(), *extra]:
+                r.headers[name] = value
+            return r
+
+        def again(r):  # the site gives the same answer each time it is asked
+            def answer(*_):
+                one = io.BytesIO(b"abc")
+                one.status, one.url, one.headers = r.status, r.url, r.headers
+                return one
+            return answer
+
+        with patch.object(filedl, "sniff", return_value=info):
+            invalid = [
+                response(url="https://other.example/a"),
+                response(fields={**headers, "Content-Range": "bytes 0-2/4"}),
+                response(fields={**headers, "Content-Range": "bytes 1-3/3"}),
+                response(fields={**headers, "Content-Length": "4"}),
+                response(fields={**headers, "ETag": '"v2"'}),
+                response(fields={**headers, "ETag": 'W/"v1"'}),
+                response(fields={k: v for k, v in headers.items() if k != "ETag"}),
+                response(fields={**headers, "Content-Type": "multipart/byteranges; boundary=parts"}),
+                response(fields={**headers, "Transfer-Encoding": "chunked"}),
+                response(fields={**{k: v for k, v in headers.items() if k != "Content-Length"}, "Transfer-Encoding": "chunked "}),
+                response(extra=[("ETag", '"v2"')]),
+                response(extra=[("Content-Type", "application/octet-stream"), ("Content-Type", "multipart/byteranges; boundary=x")]),
+            ]
+            for r in invalid:
+                with patch.object(filedl, "_open", side_effect=again(r)), self.assertRaises(filedl.Changed):
+                    filedl.run(info["url"], work, Mock(), filedl.Pace())
+                self.assertEqual((work / "data.part").stat().st_size, 0)
+                shutil.rmtree(work)
+                work.mkdir()
+            chunked = {**{k: v for k, v in headers.items() if k != "Content-Length"}, "Transfer-Encoding": "chunked"}
+            for fields in (headers, chunked, {**headers, "Content-Range": "Bytes 0-2/3"},
+                           {**headers, "Content-Range": "bytes 0-2/*"}, {**headers, "Content-Encoding": "x-gzip"}):
+                shutil.rmtree(work)
+                work.mkdir()
+                with patch.object(filedl, "_open", return_value=response(fields=fields)):
+                    part, _ = filedl.run(info["url"], work, Mock(), filedl.Pace())
+                self.assertEqual(Path(part).read_bytes(), b"abc")
+
+            twice = response(extra=[("Content-Type", "application/zip"), ("Content-Type", "application/zip")])
+            dated = {k: v for k, v in headers.items() if k != "ETag"}
+            date = "Mon, 28 Dec 2026 10:00:00 GMT"
+            for r, version in ((twice, '"v1"'), (response(fields=dated), date), (response(fields={**dated, "Last-Modified": date}), date), (response(fields=dated), "")):
+                shutil.rmtree(work)
+                work.mkdir()
+                with patch.object(filedl, "sniff", return_value={**info, "same": version}), patch.object(filedl, "_open", return_value=r):
+                    part, _ = filedl.run(info["url"], work, Mock(), filedl.Pace())
+                self.assertEqual(Path(part).read_bytes(), b"abc")
+            with patch.object(filedl, "sniff", return_value={**info, "same": date}), \
+                    patch.object(filedl, "_open", side_effect=again(response(fields={**dated, "Last-Modified": "Tue, 29 Dec 2026 10:00:00 GMT"}))):
+                shutil.rmtree(work)
+                work.mkdir()
+                with self.assertRaises(filedl.Changed):
+                    filedl.run(info["url"], work, Mock(), filedl.Pace())
+            # No marker good enough to resume by, but it changes between two pieces: never join the two.
+            for name, old, new in (("Last-Modified", date, "Tue, 29 Dec 2026 10:00:00 GMT"), ("ETag", 'W/"1"', 'W/"2"')):
+                shutil.rmtree(work)
+                work.mkdir()
+                marks = [old, None] if name == "ETag" else [None, old]
+
+                def piece(url, span=None, same=None):
+                    if not span:
+                        one = io.BytesIO(b"abcdef")
+                        one.status, one.url, one.headers = 200, url, Message()
+                        one.headers["Content-Length"] = "6"
+                        return one
+                    return response(fields={"Content-Range": f"bytes {span[0]}-{span[1]}/6", "Content-Length": "3", name: old if span[0] == 0 else new})
+
+                with patch.object(filedl, "sniff", return_value={**info, "same": "", "total": 6, "marks": marks}), \
+                        patch.object(filedl, "PIECE", 3), patch.object(filedl, "LINKS", 1), patch.object(filedl, "_open", side_effect=piece):
+                    part, _ = filedl.run(info["url"], work, Mock(), filedl.Pace())
+                self.assertEqual(Path(part).read_bytes(), b"abcdef")  # one answer, never "abcabc"
+            shutil.rmtree(work)
+            work.mkdir()
+            # A site that refuses one part and is then busy: the refusal is what counts, so take it whole.
+            refused = threading.Event()
+
+            def busy(url, span=None, same=None):
+                if not span:
+                    return response(status=200, fields={"Content-Length": "3"})
+                if span[0] == 0:
+                    refused.set()
+                    return response(status=200, fields={"Content-Length": "3"})
+                refused.wait(5)
+                time.sleep(.2)
+                raise OSError("busy")
+
+            with patch.object(filedl, "PIECE", 1), patch.object(filedl, "_open", side_effect=busy):
+                part, _ = filedl.run(info["url"], work, Mock(), filedl.Pace())
+            self.assertEqual(Path(part).read_bytes(), b"abc")
+            # A site that promises parts and then sends the lot: take the lot.
+            with patch.object(filedl, "_open", side_effect=lambda url, span=None, same=None: response(status=200, fields={"Content-Length": "3"})):
+                part, _ = filedl.run(info["url"], work, Mock(), filedl.Pace())
+            self.assertEqual(Path(part).read_bytes(), b"abc")
+
+    def test_download_save_failure_is_told(self):
+        """A site that never answers can't hold back the reason a download stopped."""
+        import filedl
+        work, stuck = root/"stuck", threading.Event()
+        work.mkdir()
+        info = dict(url="https://example.org/a", page=False, ranges=True, total=3, same='"v1"', marks=[], name="a")
+        replace, calls = os.replace, []
+
+        def fail(a, b):
+            calls.append(1)
+            if len(calls) > 1:
+                raise OSError(28, "No space left on the drive")
+            return replace(a, b)
+
+        join = threading.Thread.join
+        with patch.object(filedl, "sniff", return_value=info), patch.object(filedl, "_open", side_effect=lambda *a: stuck.wait(60)), \
+                patch.object(filedl.os, "replace", fail), patch.object(filedl.threading.Thread, "join", lambda t, timeout=None: join(t, timeout and .1)):
+            began = time.monotonic()
+            with self.assertRaises(OSError):
+                filedl.run(info["url"], work, Mock(), filedl.Pace())
+        self.assertLess(time.monotonic() - began, 20)
+        stuck.set()
+
+    def test_download_probe(self):
+        """Odd answers to the first question only mean the file has to come whole."""
+        import filedl, io
+        from email.message import Message
+
+        def probe(status, **fields):
+            r = io.BytesIO(b"a")
+            r.status, r.url, r.headers = status, "https://example.org/a.bin", Message()
+            for name, value in fields.items():
+                r.headers[name.replace("_", "-")] = value
+            with patch.object(filedl, "_open", return_value=r):
+                i = filedl.sniff(r.url)
+            return i["ranges"], i["total"], i["same"]
+
+        ask = {"Content_Range": "bytes 0-0/9", "Content_Length": "1"}
+        self.assertEqual(probe(206, **ask, ETag='"v"'), (True, 9, '"v"'))
+        self.assertEqual(probe(206, **ask, ETag='"caf\xe9"'), (True, 9, '"caf\xe9"'))
+        self.assertEqual(probe(206, Content_Range="bytes 0-0/9", Transfer_Encoding="chunked"), (True, 9, ""))
+        self.assertEqual(probe(206), (False, None, ""))
+        self.assertEqual(probe(206, Content_Range="bytes 0-0/*"), (False, None, ""))
+        self.assertEqual(probe(200, Content_Length="9", Content_Encoding="gzip"), (False, 9, ""))
+        old, now = "Mon, 28 Dec 2026 10:00:00 GMT", "Tue, 29 Dec 2026 10:00:00 GMT"
+        self.assertEqual(probe(206, **ask, ETag='W/"v"', Last_Modified=old, Date=now), (True, 9, old))
+        self.assertEqual(probe(206, **ask, Last_Modified=now, Date=now), (True, 9, ""))
+        self.assertEqual(probe(206, **ask, Last_Modified="soon", Date=now), (True, 9, ""))
 
     def test_download_thread(self):
         import fetch

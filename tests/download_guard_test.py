@@ -36,6 +36,61 @@ class Checks(unittest.TestCase):
                 with self.assertRaises(OSError):
                     audit("socket.connect", (None, (address, 443)))
 
+    def test_fresh_copy_retains_recovery_job(self):
+        url = "https://site.example/file"
+        with patch.object(fetch, "JOBS", []), patch.object(fetch, "_RUN", dict(fetch._RUN, loaded=True)), \
+                patch.object(fetch, "KEEP", 0), patch.object(fetch, "_manage"), patch.object(fetch, "_save"), \
+                patch.object(fetch, "tools", return_value={"ffmpeg": None}):
+            self.assertEqual(fetch.add(url, "file", "Test", destination=str(work)), "")
+            original = fetch.JOBS[0]
+            self.assertTrue(fetch.fresh_copy(original["id"]))
+            original.update(state="failed", error=fetch.plain_error(fetch.filedl.RecoveryBlocked()))
+            partial = Path(fetch._work(original), "data.part")
+            partial.parent.mkdir()
+            partial.write_bytes(b"saved bytes")
+            Path(partial.parent, "data.json").write_text("{}")
+
+            self.assertEqual(fetch.fresh_copy(original["id"]), "")
+            self.assertTrue(fetch.fresh_copy(original["id"]))
+            kept, fresh = fetch.JOBS
+            self.assertIs(kept, original)
+            self.assertEqual(partial.read_bytes(), b"saved bytes")
+            self.assertEqual((fresh["url"], fresh["folder"], fresh["state"]), (url, str(work), "waiting"))
+            self.assertNotEqual(fetch._work(original), fetch._work(fresh))
+
+            # A plain network failure with saved bytes outlives the history limit; one without doesn't.
+            fresh.update(state="failed", error="No connection")
+            original.update(error="No connection")
+            self.assertEqual(fetch.add(url + "2", "file", "Next", destination=str(work)), "")
+            self.assertIn(original, fetch.JOBS)
+            self.assertNotIn(fresh, fetch.JOBS)
+            self.assertEqual(partial.read_bytes(), b"saved bytes")
+            self.assertTrue(fetch._saved(dict(original, folder=str(work / "drive that is away"))))
+
+    def test_fresh_copy_uses_the_renewed_link(self):
+        keep_save = fetch._save
+        old, new = "https://site.example/file?token=old", "https://site.example/file?token=new"
+        with patch.object(fetch, "JOBS", []), patch.object(fetch, "_RUN", dict(fetch._RUN, loaded=True)), \
+                patch.object(fetch, "_manage"), patch.object(fetch, "_save"), patch.object(fetch, "tools", return_value={"ffmpeg": None}), \
+                patch.object(fetch, "_ask", return_value={"ok": True, "same": False}):
+            fetch.add(old, "file", "Test", destination=str(work))
+            job = fetch.JOBS[0]
+            job["state"] = "paused"
+            self.assertTrue(fetch.fresh_copy(job["id"]))
+            self.assertIn("fresh copy", fetch.relink(job["id"], new))
+            self.assertEqual(job["url"], old)
+            rows = []
+            job.update(size=0, pct=None)
+            with patch.object(fetch.store, "put", side_effect=lambda k, v: rows.extend(v)):
+                keep_save()
+            with patch.object(fetch, "JOBS", []), patch.object(fetch, "_RUN", dict(fetch._RUN, loaded=False)), \
+                    patch.object(fetch.store, "get", return_value=rows):
+                fetch._load()
+                self.assertEqual(fetch.JOBS[0]["renewed"], new)
+                self.assertTrue(fetch._fresh_copy_available(fetch.JOBS[0]))
+            self.assertEqual(fetch.fresh_copy(job["id"]), "")
+            self.assertEqual([j["url"] for j in fetch.JOBS], [old, new])
+
     def test_media_mark(self):
         job = dict(id="123456abcdef", state="running", folder=str(work), kind="best",
                    fmt="original", title="A video", tags=False, ref="", auto=False,
