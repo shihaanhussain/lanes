@@ -96,9 +96,17 @@ const Productivity = (() => {
       } else body.append(data.dir ? "Folder" : "No local preview available for this file.");
     } catch { if (box.open) body.textContent = "Preview unavailable."; }
   }
+  const validShortcut = (key, text) => typeof key === "string" && key.length <= 48 && key.trim() &&
+    typeof text === "string" && text.length <= 8192 && text.trim();
   function records(rows) {
-    return Array.isArray(rows) ? rows.filter(r => typeof r?.key === "string" && r.key.length<=48 && r.key.trim() &&
-      typeof r.text === "string" && r.text.length<=8192 && r.text.trim()).slice(0,100) : [];
+    const valid = [];
+    if (!Array.isArray(rows)) return valid;
+    for (const row of rows) {
+      if (!validShortcut(row?.key, row?.text)) continue;
+      valid.push({key: row.key, text: row.text});
+      if (valid.length === 100) break;
+    }
+    return valid;
   }
   function shortcuts() {
     const box = dialog("Text shortcuts"), body = $(".pd-content",box);
@@ -106,16 +114,42 @@ const Productivity = (() => {
       <input class="field" placeholder="Type a shortcut and press Enter to copy" aria-label="Find a shortcut">
       <div class="pd-list"></div><label>Shortcut<input class="field" maxlength="48" placeholder="e.g. thanks"></label>
       <label>Expanded text<textarea class="field" maxlength="8192" spellcheck="false"></textarea></label>
-      <div role="status"></div><div class="acts"><button class="btn ghost" data-remove hidden>Remove</button><button class="btn ghost" data-new>New</button><button class="btn primary" data-save>Save</button></div>`;
+      <div role="status"></div><div class="acts"><button class="btn ghost" data-undo hidden>Undo</button><button class="btn ghost" data-remove hidden>Remove</button><button class="btn ghost" data-new>New</button><button class="btn primary" data-save hidden>Save</button></div>`;
     const [query,key] = $$("input",body), field = $("textarea",body), list = $(".pd-list",body);
     const status = $("[role=status]",body), remove = $("[data-remove]",body);
-    let rows = records(read(textKey, [])), editing = null;
+    const undo = $("[data-undo]",body), save = $("[data-save]",body);
+    // Allow the existing limits even when every saved character needs a JSON escape.
+    const maxStoredLength = 100 * (6 * (48 + 8192) + 24) + 2;
+    let stored, rows = [], editing = null, previous = null;
+    try {
+      const raw = localStorage.getItem(textKey);
+      if (raw === null) stored = null;  // No key on first use.
+      else if (raw.length <= maxStoredLength) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          rows = records(parsed);
+          stored = raw;
+        }
+      }
+    } catch { /* Keep writes disabled if the stored shortcuts are unreadable. */ }
+    const readError = "Saved shortcuts could not be read. Reopen Text shortcuts to try again.";
+    if (stored === undefined) status.textContent = readError;
     const norm = str => str.trim().toLowerCase();
+    function syncActions() {
+      remove.hidden = !editing;
+      undo.hidden = !previous || !!editing || !!key.value || !!field.value;
+      save.hidden = stored === undefined || !validShortcut(key.value, field.value);
+    }
     function edit(row) {
       editing = row; key.value = row?.key || ""; field.value = row?.text || "";
-      remove.hidden = !row; key.focus(); status.textContent = "";
+      syncActions(); key.focus(); status.textContent = stored === undefined ? readError : "";
     }
-    const matches = () => rows.filter(r => norm(r.key).includes(norm(query.value)));
+    const matches = () => {
+      const term = query.value.trim();
+      if (term.length > 256) return [];
+      const needle = term.toLowerCase();
+      return rows.filter(r => norm(r.key).includes(needle));
+    };
     function draw() {
       list.replaceChildren();
       for (const row of matches()) {
@@ -123,33 +157,54 @@ const Productivity = (() => {
         line.innerHTML = '<button class="btn ghost"></button><button class="btn">Copy</button>';
         const [select, use] = $$("button",line);
         select.textContent = row.key; select.title = "Edit shortcut";
+        use.setAttribute("aria-label", "Copy " + row.key);
         select.onclick = () => edit(row);
         use.onclick = () => copy(row.text,status);
         list.append(line);
       }
-      if (!list.children.length) list.textContent = rows.length ? "No match" : "Add your first shortcut below.";
+      if (!list.children.length) list.textContent = stored === undefined ? "" : rows.length ? "No match" : "Add your first shortcut below.";
     }
-    function save(next, message) {
-      if (!write(textKey,next)) return;
-      rows = next; query.value = ""; edit(null); draw(); status.textContent = message; query.focus();
+    function commit(next, message, restore = false) {
+      try {
+        if (stored === undefined || localStorage.getItem(textKey) !== stored) {
+          status.textContent = "Reopen Text shortcuts to load saved shortcuts before changing them.";
+          return;
+        }
+        const raw = JSON.stringify(next);
+        localStorage.setItem(textKey, raw);
+        stored = raw;
+      } catch {
+        status.textContent = "This choice could not be saved on this PC.";
+        return;
+      }
+      previous = restore ? null : rows;
+      rows = next;
+      query.value = "";
+      edit(null);
+      draw();
+      status.textContent = message;
+      query.focus();
     }
     query.oninput = draw;
     query.onkeydown = e => {
-      if (e.key !== "Enter" || e.isComposing) return;
+      if (e.key !== "Enter" || e.isComposing || e.repeat) return;
       e.preventDefault();
+      if (stored === undefined) { status.textContent = readError; return; }
       const hits = matches(), exact = hits.find(r => norm(r.key) === norm(query.value));
-      if (query.value.trim() && (exact || hits.length===1)) copy((exact || hits[0]).text,status);
+      if ((exact || hits.length === 1) && query.value.trim()) copy((exact || hits[0]).text,status);
       else status.textContent = "Type a unique shortcut.";
     };
+    key.oninput = field.oninput = syncActions;
+    undo.onclick = () => { if (!undo.hidden) commit(previous, "Shortcut change undone.", true); };
     $("[data-new]",body).onclick = () => edit(null);
-    $("[data-save]",body).onclick = () => {
-      if (!key.value.trim() || !field.value.trim()) { status.textContent = "Enter a shortcut and its text."; return; }
+    save.onclick = () => {
+      if (!validShortcut(key.value, field.value)) { status.textContent = "Enter a shortcut of up to 48 characters and text of up to 8192 characters."; return; }
       if (rows.some(r => r!==editing && norm(r.key)===norm(key.value))) { status.textContent = "That shortcut already exists."; return; }
       if (!editing && rows.length>=100) { status.textContent = "Limit of 100 shortcuts reached."; return; }
-      save([{key:key.value.trim(),text:field.value},...rows.filter(r=>r!==editing)], "Shortcut saved.");
+      commit([{key:key.value.trim(),text:field.value},...rows.filter(r=>r!==editing)], "Shortcut saved.");
     };
-    remove.onclick = () => { if (editing) save(rows.filter(r=>r!==editing),"Shortcut removed."); };
-    draw(); box.showModal(); query.focus();
+    remove.onclick = () => { if (editing) commit(rows.filter(r=>r!==editing),"Shortcut removed."); };
+    syncActions(); draw(); box.showModal(); query.focus();
   }
   return {period, schedule, mountSchedule, words, shortcuts, preview, records};
 })();
