@@ -1017,6 +1017,59 @@ async function runAll() {
         await flush();
         assert.equal(btn.disabled, false, `Monitors button ${sel} must not stay disabled after API failure`);
       }
+      assert.equal(doc2.querySelector("[data-profile]"), null, "profile controls start hidden");
+      const calls = [], notices = [];
+      let profileRows = [{ name: "Evening", connected: 0, total: 2 }];
+      ctx2.call = async (method, value) => {
+        calls.push([method, value]);
+        if (method === "mon_profile_state") return { screens: ctx2.MON.list, profiles: profileRows, can_save: true };
+        if (method === "mon_profile_apply") return { applied: 1, partial: 0, failed: 0, missing: 1 };
+        return true;
+      };
+      ctx2.toast = msg => notices.push(msg);
+      ctx2.MON.profiles = profileRows;
+      ctx2.MON.canSave = true;
+      ctx2.renderMonitors();
+      assert.equal(doc2.querySelector('[data-profile="apply"]'), null, "no Apply without an available display");
+      doc2.querySelector('[data-profile="remove"]').click();
+      await flush();
+      assert.deepEqual(calls, [], "Cancel keeps the profile");
+
+      ctx2.modal = async ({ fields }) => { assert.equal(fields[0].label, "Name"); return ["  Desk  "]; };
+      profileRows = [{ name: "Desk", connected: 1, total: 2 }];
+      doc2.querySelector('[data-profile="save"]').click();
+      await flush();
+      assert.deepEqual(calls[0], ["mon_profile_save", "Desk"]);
+      const apply = doc2.querySelector('[data-profile="apply"]');
+      assert.equal(apply.getAttribute("aria-label"), "Apply profile Desk");
+      apply.click();
+      await flush();
+      assert.deepEqual(calls[2], ["mon_profile_apply", "Desk"]);
+      assert.match(notices.at(-1), /1 applied.*1 unavailable/);
+
+      ctx2.modal = async () => [];
+      const remove = deferred(), stale = deferred();
+      const screens = ctx2.MON.list;
+      let statusCalls = 0;
+      ctx2.call = async (method, value) => {
+        calls.push([method, value]);
+        if (method === "mon_profile_remove") return remove.promise;
+        assert.equal(method, "mon_profile_state");
+        return ++statusCalls === 1 ? stale.promise : {screens, profiles: [], can_save: true};
+      };
+      doc2.querySelector('[data-profile="remove"]').click();
+      await flush();
+      assert.deepEqual(calls[4], ["mon_profile_remove", "Desk"]);
+      doc2.querySelector("#mon-again").click();
+      await flush();
+      assert.equal(statusCalls, 1);
+      remove.resolve(true);
+      await flush();
+      stale.resolve({screens, profiles: profileRows, can_save: true});
+      await flush();
+      assert.equal(doc2.querySelector('[data-profile="remove"]') === null, true, "stale refresh must not resurrect a removed profile");
+      assert.equal(statusCalls, 2);
+      assert.equal(notices.at(-1), "Monitor profile removed.");
       assert.equal(unhandled.length, 0, "failed API calls must not leave unhandled rejections");
     } finally {
       process.off("unhandledRejection", onRej);

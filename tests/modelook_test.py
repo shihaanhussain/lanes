@@ -76,7 +76,8 @@ check("to a mode without a look: the screens go back", SCREEN["A"] == "Reading" 
 modelook.put("Gaming", None)
 check("a look can be taken off a mode", modelook.get("Gaming") is None)
 
-store.put("mon_looks", {"A": {"Late film": {"brightness": 20}, "Gaming": {"brightness": 90}}, "B": {"Old": "junk"}})
+store.put("mon_looks", {"A": {"Late film": {"brightness": 20}, "Gaming": {"brightness": 90}}, "B": {"Old": "junk"},
+                        monitors.PROFILE_GROUP: {"Desk profile": {}}})
 check("the user's own looks can be picked", modelook.names() == ["Gaming", "Night", "Reading", "Late film"], modelook.names())
 
 # the engine's hook runs off the loop's thread, and a failing hook does not stop the others
@@ -98,19 +99,30 @@ spec = importlib.util.spec_from_loader("lanes_app", importlib.machinery.SourceFi
 app = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(app)
 api = app.Api()
+from types import SimpleNamespace
 from unittest.mock import patch, Mock
 with patch.object(app.threading,"Thread") as thread, patch.object(lanes,"daemon"), patch.object(lanes,"MODE_HOOKS",[]), \
-        patch.object(app.temps,"start"), patch.object(app.fetch,"start"), patch.object(store,"get",return_value=None):
+        patch.object(app.temps,"start"), patch.object(app.fetch,"start"), patch.object(store,"get",return_value=None), \
+        patch.object(app.proxies,"start",return_value=None), patch.object(app.torrents,"start"), patch.object(app.phone,"start"):
     api._daemon()
     api._daemon()
     for target in (app.keep_index,app.keep_tidy):
         check("no duplicate "+target.__name__,sum(c.kwargs.get("target") == target for c in thread.call_args_list) <= 1)
+def page_state():
+    with patch.object(app.psutil, "virtual_memory", return_value=SimpleNamespace(percent=40, available=8 << 30, total=16 << 30)), \
+         patch.object(app.psutil, "cpu_count", return_value=4), patch.object(app.hw, "cpu", return_value=0), \
+         patch.object(app.hw, "gpu", return_value={}), patch.object(app.hw, "heat", return_value={}), \
+         patch.object(app.hw, "vram_pressure", return_value={}), patch.object(app.tweaks, "admin_ready", return_value=False), \
+         patch.object(app.tweaks, "can_admin", return_value=False), patch.object(app, "STARTUP_LNK", WORK / "stand-in.lnk"):
+        return api.state()
+
+
 with patch.object(lanes,"QUEUE",WORK/"queue"):
     lanes.QUEUE.mkdir(parents=True,exist_ok=True)
     (lanes.QUEUE/"broken.json").write_text('{"id":"broken"}')
     (lanes.QUEUE/"ok.json").write_text('{"id":"ok","created":1,"cmd":["app"],"kind":"app"}')
     try:
-        check("only valid jobs reach the page", [j["id"] for j in api.state()["jobs"]] == ["ok"])
+        check("only valid jobs reach the page", [j["id"] for j in page_state()["jobs"]] == ["ok"])
     except KeyError:
         check("only valid jobs reach the page",False)
 with patch.object(app.finder,"roots",side_effect=[OSError("drive gone"),["example"]]), \
@@ -150,7 +162,7 @@ lanes.mode_changed = lambda o, n, wait=False: calls.append((o, n))
 lanes.ON_MODE[0] = mode
 api.mode_look(mode, "Reading")
 check("changing the look of the mode that is on puts it on now", calls == [(mode, mode)], calls)
-check("the page sees each mode's look", any(m["look"] == "Reading" for m in api.state()["modes"]))
+check("the page sees each mode's look", any(m["look"] == "Reading" for m in page_state()["modes"]))
 api._daemon.__func__  # the hook is added when the engine starts
 check("the engine's hook is the look hook", "_look_hook" in (SRC / "lanes_app.pyw").read_text(encoding="utf-8"))
 

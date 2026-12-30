@@ -4,6 +4,7 @@ Usage: py monitors_test.py <lanes dir> <work dir>
 No real screen is changed: the module's BACKEND is replaced by stand-ins that record every write."""
 import os, shutil, sys
 from pathlib import Path
+from unittest.mock import Mock
 
 SRC = Path(sys.argv[1]).resolve()
 WORK = Path(sys.argv[2]) / "montest"
@@ -308,6 +309,106 @@ check("mode loads its own brightness during restore", monitors.restore(a.id)["ok
 
 monitors.BACKEND = lambda: []
 check("no screen at all is not an error", monitors.list_monitors() == [] and monitors.keep_layers(first=True) == 0)
+
+# ---- monitor profiles
+a, b, c = fresh()
+monitors.save_look(a.id, "Own look")
+monitors.set_layer(c.id, "warmth", 4200)
+saved_curve = list(c.ramp)
+old_looks = store.get("mon_looks")
+old_undo = store.get("mon_ramp_before")
+name = 'Evening <&"'
+check("profile capture records separate screens without writing hardware or replacing existing looks and undo",
+      monitors.save_profile(name) and not a.writes and not b.writes and c.ramps == 1 and
+      store.get("mon_looks")[a.id] == old_looks[a.id] and store.get("mon_ramp_before") == old_undo)
+check("duplicate and invalid names are refused", not any(monitors.save_profile(n) for n in
+      (name.lower(), None, {}, "", "a\n", "x" * 25)))
+check("the old remove-look entry point cannot delete a profile", not monitors.delete_look(monitors.PROFILE_GROUP, name))
+monitors.set_value(a.id, "brightness", 20)
+b.v[0x10] = 25  # the monitor's own menu changed brightness after capture
+monitors.set_layer(c.id, "warmth", 5100)
+a.v[0x62] = 12
+a.writes.clear()
+extra = Fake("NEW0000-0", "Unrelated", FULL, {0x10: 22})
+monitors.BACKEND = lambda: [c, extra, a]
+check("availability counts only matching targets", monitors.profile_state()["profiles"] ==
+      [{"name": name, "connected": 2, "total": 3}])
+check("profile applies different snapshots in a new enumeration order and skips missing or unrelated screens",
+      monitors.apply_profile(name) == {"applied": 2, "partial": 0, "failed": 0, "missing": 1} and
+      a.writes == [(0x10, 70)] and not extra.writes and not extra.ramps and a.v[0x62] == 12 and c.ramp == saved_curve)
+monitors.BACKEND = lambda: [b, c, a]
+check("reapplying after reconnect restores the missing screen's own saved values", monitors.apply_profile(name)["applied"] == 3
+      and b.v[0x10] == 50 and store.get("mon_before")[b.id]["brightness"] == 25)
+check("Put back on a screen first changed by a profile restores its prior brightness",
+      monitors.restore(b.id)["ok"] and b.v[0x10] == 25)
+check("Put back still restores the original calibration", monitors.restore(c.id)["ok"] and c.ramp == CAL)
+c.limit = 0
+a.v[0x10] = 20
+a.refuse = (0x10,)
+check("refused controls and curves report partial or failed and leave no deferred curve",
+      monitors.apply_profile(name) == {"applied": 1, "partial": 1, "failed": 1, "missing": 0} and
+      c.id not in store.get("mon_layer") and c.id not in store.get("mon_ramp_before"))
+a.gdi = c.gdi = "DISPLAY1"
+check("shared outputs do not receive individual picture curves", monitors.profile_state()["profiles"][0]["connected"] == 2)
+a.profile_identity = c.profile_identity = "Ambiguous"
+check("ambiguous monitors are skipped", monitors.apply_profile(name)["missing"] == 2)
+saved = store.get("mon_looks")
+profile = saved[monitors.PROFILE_GROUP][name]
+next(iter(profile.values()))["volume"] = 70
+store.put("mon_looks", saved)
+monitors.BACKEND = Mock(side_effect=AssertionError("invalid profiles must not enumerate monitors"))
+check("invalid stored controls are refused before enumerating", monitors.apply_profile(name) is None)
+check("removing a profile leaves single-screen looks and existing undo intact", monitors.remove_profile(name) and
+      store.get("mon_looks")[a.id] == old_looks[a.id] and store.get("mon_before")[a.id]["brightness"] == 70)
+
+
+# The Windows device paths can be distinct even when EDID-based undo keys collide.
+a, b, c = fresh()
+a.profile_identity, b.profile_identity = "path-a", "path-b"
+a.gdi, b.gdi = "DISPLAY1", "DISPLAY2"
+monitors.BACKEND = lambda: [a, b]
+assert monitors.save_profile("Pair")
+a.v[0x10], b.v[0x10] = 10, 20
+b.id = a.id
+check("profiles skip displays sharing an undo ID despite separate instance paths",
+      not monitors.profile_state()["can_save"] and not monitors.save_profile("Unsafe") and
+      monitors.apply_profile("Pair")["missing"] == 2 and not a.writes and not b.writes and
+      not store.get("mon_before"))
+# Windows enumeration can append an order-dependent GDI suffix to a duplicate EDID.
+a.profile_base_id = b.profile_base_id = a.id
+b.id += "@DISPLAY2"
+check("display suffixes do not turn duplicate EDIDs into stable undo keys",
+      not monitors.profile_state()["can_save"] and monitors.apply_profile("Pair")["missing"] == 2)
+
+a, b, c = fresh()
+assert monitors.save_profile("Sample")
+example = store.get("mon_looks")[monitors.PROFILE_GROUP]["Sample"]
+many = {f"Desk {n}": example for n in range(20)}
+store.put("mon_looks", {monitors.PROFILE_GROUP: {"Invalid": None, **many}})
+status = monitors.profile_state()
+check("an extra invalid entry does not hide the twenty usable profiles",
+      len(status["profiles"]) == 20 and not status["can_save"] and not monitors.save_profile("Overflow"))
+check("a valid profile can be removed and replaced without deleting malformed records",
+      monitors.remove_profile("Desk 0") and monitors.save_profile("Replacement") and
+      "Invalid" in store.get("mon_looks")[monitors.PROFILE_GROUP])
+
+# Windows limits the ramp while HDR is active. Stored sliders still show the full request.
+a, b, c = fresh()
+assert monitors.set_layer(c.id, "dim", 50)["strength"] == 1
+full = list(c.ramp)
+assert monitors.save_profile("Contrast") and monitors.restore(c.id)["ok"]
+c.hdr, c.limit = (True, True), 14000
+limited = monitors.apply_profile("Contrast")
+check("a limited HDR curve is reported as partial on first apply",
+      limited["partial"] == 1 and c.ramp != full and 0 < by(c.name)["layer"]["strength"] < 1)
+check("unchanged Picture sliders do not make a partial HDR curve a full success",
+      monitors.apply_profile("Contrast")["partial"] == 1)
+c.hdr, c.limit = (True, False), None
+count = c.ramps
+applied = monitors.apply_profile("Contrast")
+check("explicit reapply after HDR switches off retries the full curve",
+      applied["applied"] == 3 and c.ramps > count and c.ramp == full and by(c.name)["layer"]["strength"] == 1)
+check("HDR retry keeps the original calibration for Put back", monitors.restore(c.id)["ok"] and c.ramp == CAL)
 
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
