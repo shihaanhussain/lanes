@@ -1,6 +1,8 @@
 """Exercise disposable copies, interrupted writes and the OS lock query."""
 from pathlib import Path
+import errno
 import os
+import stat
 import sys
 import time
 from unittest.mock import patch
@@ -99,6 +101,176 @@ with open(str(small) + ":Zone.Identifier", "wb") as f:
     f.write(b"[ZoneTransfer]\r\nZoneId=3")
 assert run(small, dest)["copied"] == 1
 assert fp._zone(small) == fp._zone(dest / small.name)
+
+# Recover a selected historical version from a real File Power folder backup.
+restored = work / "recovered"
+restored.mkdir()
+r = run(src, dest, True)
+version = next((dest / "photos").glob("a (Lanes *).txt"))
+backup = dest / "photos" / small.name
+timer = fp._timer
+with patch.object(fp.store, "put", side_effect=AssertionError("recovery wrote settings")):
+    got = fp.recover(str(version), str(restored))
+    assert got == {"message": "Recovered the selected file."}, got
+    assert fp.recover(str(backup), str(restored)) == {"message": "Recovered the selected file."}
+assert fp._timer is timer and fp.state()["hourly"] and not fp.busy()
+fp.pause()
+assert fp._timer is None
+assert (restored / version.name).is_file(), list(restored.iterdir())
+assert (restored / version.name).read_bytes() == b"beta"
+assert (dest / "photos/a.txt").read_bytes() == b"alpha"
+assert p.read_bytes() == b"beta"
+assert fp._zone(restored / small.name) == fp._zone(backup)
+assert (restored / small.name).stat().st_mtime_ns == backup.stat().st_mtime_ns
+
+existing = restored / version.name
+existing.write_bytes(b"keep this")
+assert "already" in fp.recover(str(version), str(restored))["message"]
+assert existing.read_bytes() == b"keep this"
+original_backup = dest / "photos/a.txt"
+(restored / "A.TXT").mkdir()
+assert "already" in fp.recover(str(original_backup), str(restored))["message"]
+assert (restored / "A.TXT").is_dir()
+
+unused = work / "unused"
+unused.mkdir()
+publish = fp._publish_recovery
+
+
+def race(handle, target):
+    with target.open("xb") as competing:
+        competing.write(b"concurrent")
+    return publish(handle, target)
+
+
+with patch.object(fp, "_publish_recovery", race):
+    assert "already" in fp.recover(str(version), str(unused))["message"]
+assert list(unused.iterdir()) == [unused / version.name]
+assert (unused / version.name).read_bytes() == b"concurrent"
+
+with patch.object(fp, "_digest", return_value="mismatch"):
+    assert "verification" in fp.recover(str(original_backup), str(unused))["error"]
+assert list(unused.iterdir()) == [unused / version.name]
+assert original_backup.read_bytes() == b"alpha"
+with patch.object(fp, "RESERVE", 10**20):
+    assert "space" in fp.recover(str(original_backup), str(unused))["error"]
+with patch.object(fp, "_worker", object()):
+    assert "current copy" in fp.recover(str(original_backup), str(unused))["error"]
+with patch.object(fp.filer, "_into", return_value="This folder is protected."):
+    assert "protected" in fp.recover(str(original_backup), str(unused))["error"]
+
+# An interrupted backup is never offered as a complete recovery source.
+for bad in (str(partial), str(dest / "photos"), str(dest / "missing.txt"),
+            str(original_backup) + ":Zone.Identifier", str(dest / ".." / "other"),
+            "X" * 1025, None, {}, r"\\server\share\file"):
+    assert fp.recover(bad, str(unused)).get("error"), bad
+(dest / "photos/other").mkdir()
+(dest / "documents").mkdir()
+assert "whole drive" in fp.recover(str(original_backup), Path(work.anchor).as_posix())["error"]
+for invalid in (original_backup.parent, original_backup.parent / "empty", dest / "photos/other", dest / "documents", work / "missing"):
+    assert fp.recover(str(original_backup), str(invalid)).get("error"), invalid
+
+other = work / "other backup"
+other.mkdir()
+run(small, other)  # a different copy ran last; the first backup is still known
+assert "outside the backup" in fp.recover(str(original_backup), str(dest / "documents"))["error"]
+
+# Recovering beside the backup, into the folder that holds it, is allowed.
+assert fp.recover(str(original_backup), str(work)) == {"message": "Recovered the selected file."}
+assert (work / "a.txt").read_bytes() == b"alpha"
+
+# A name that only looks like a partial is a file like any other.
+odd = dest / "photos/.lanes-notes.part"
+odd.write_bytes(b"notes")
+assert "message" in fp.recover(str(odd), str(unused)) and (unused / odd.name).read_bytes() == b"notes"
+odd.unlink()
+(unused / odd.name).unlink()
+
+seen = {}
+copying = fp._digest
+
+
+def during(stream, check):
+    stage = next(unused.glob(".lanes-*.part"))
+    assert len(stage.name) <= 20
+    for action in (lambda: stage.read_bytes(), lambda: unused.rename(work / "moved"), lambda: work.rename(str(work) + "x")):
+        try:
+            action()
+        except PermissionError:
+            continue
+        raise AssertionError("the copy or its folder was open to change")
+    seen["checked"] = True
+    return copying(stream, check)
+
+
+with patch.object(fp, "_digest", during):
+    assert "message" in fp.recover(str(original_backup), str(unused))
+assert seen and (unused / "a.txt").read_bytes() == b"alpha"
+(unused / "a.txt").unlink()
+
+
+def stopped(stream, check):
+    fp.stop_recovery()
+    return copying(stream, check)
+
+
+with patch.object(fp, "_digest", stopped):
+    assert "stopped" in fp.recover(str(original_backup), str(unused))["error"]
+assert not list(unused.glob(".lanes-*")) and not (unused / "a.txt").exists()
+
+# Drives that can't keep the marker, or a file that large.
+marked = dest / "photos" / small.name
+# A backup drive whose format has no marker names, and a folder near the old path limit.
+real_open = open
+def fat(path, *args):
+    if str(path).endswith(":Zone.Identifier"):
+        raise OSError(errno.EINVAL, "Invalid argument")
+    return real_open(path, *args)
+with patch.object(fp, "open", fat, create=True):
+    assert fp.recover(str(original_backup), str(unused)) == {"message": "Recovered the selected file."}
+(unused / "a.txt").unlink()
+deep = unused / "d"
+deep = deep.with_name("d" * (252 - len(str(unused))))
+os.mkdir("\\\\?\\" + str(deep))
+got = fp.recover(str(original_backup), str(deep))
+assert got == {"message": "Recovered the selected file."}, got
+with open("\\\\?\\" + str(deep / "a.txt"), "rb") as f:
+    assert f.read() == b"alpha"
+os.unlink("\\\\?\\" + str(deep / "a.txt"))
+os.rmdir("\\\\?\\" + str(deep))
+real_attributes, encrypted = fp._attributes, stat.FILE_ATTRIBUTE_ENCRYPTED
+folder_only = lambda h: real_attributes(h) | (encrypted if real_attributes(h) & stat.FILE_ATTRIBUTE_DIRECTORY else 0)
+with patch.object(fp, "_attributes", folder_only):  # the destination itself, as for a backup
+    assert "encryption" in fp.recover(str(original_backup), str(unused))["error"]
+with fp._pin_folder(unused), patch.object(fp, "_attributes", folder_only), fp._pin_folder(work):
+    pass  # an encrypted folder further up is fine
+with patch.object(fp, "_volume", return_value=("exFAT", False)):
+    assert "can't keep Windows' download marker" in fp.recover(str(marked), str(unused))["message"]
+assert (unused / small.name).read_bytes() == marked.read_bytes() and fp._zone(unused / small.name) is None
+with patch.object(fp, "_written", return_value=1):  # FAT keeps even seconds only
+    assert "can't keep the exact time" in fp.recover(str(original_backup), str(unused))["message"]
+(unused / "a.txt").unlink()
+before = set(unused.iterdir())
+real_fd = fp.msvcrt.open_osfhandle
+with patch.object(fp.msvcrt, "open_osfhandle", side_effect=lambda h, flags: real_fd(h, flags) if not flags & os.O_RDWR else (_ for _ in ()).throw(OSError(24, "Too many open files"))):
+    assert fp.recover(str(original_backup), str(unused)).get("error")
+assert set(unused.iterdir()) == before
+huge = dest / "photos/huge.bin"
+with huge.open("wb") as f:
+    os.system(f'fsutil sparse setflag "{huge}" >nul')
+    f.truncate(4 * 1024**3)
+with patch.object(fp, "_volume", return_value=("FAT32", False)):
+    assert "4 GB" in fp.recover(str(huge), str(unused))["error"]
+huge.unlink()
+
+link = unused / "link"
+try:
+    link.symlink_to(restored, target_is_directory=True)
+except OSError:
+    # Symbolic links require Developer Mode or a privilege on some test hosts.
+    pass
+else:
+    assert fp.recover(str(original_backup), str(link)).get("error")
 
 # A swapped backup volume must not receive any files.
 plan = fp._pair(src, dest)

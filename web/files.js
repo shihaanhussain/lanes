@@ -483,14 +483,16 @@ async function fxPower(initial="", inspect=false) {
     <div id="fp-progress" role="status"></div>
     <progress hidden max="100" value="0" aria-label="Current file"></progress>
     <div id="fp-result"></div>
-    <div class="acts"><button class="btn ghost" data-fp="locks">Who is using this file?</button>
+    <div class="acts"><button class="btn ghost" data-fp="recover" hidden>Recover from backup…</button>
+    <button class="btn ghost" data-fp="locks">Who is using this file?</button>
     <button class="btn" data-fp="show">Show backup</button>
     <button class="btn" data-fp="stop">Pause</button>
     <button class="btn primary" data-fp="run">Copy now</button></div>`;
   document.body.append(dialog);
   const q=s=>dialog.querySelector(s), button=s=>q('[data-fp="'+s+'"]');
-  let source="", folder="", running=false, scheduled=false, pending=false, timer;
+  let source="", folder="", running=false, scheduled=false, pending=false, available=false, timer;
   const hourly=q("#fp-hourly"), result=q("#fp-result"), bar=q("progress");
+  button("recover").onclick=()=>fxRecover();
   function controls(){
     q("#fp-source").textContent=source||"Choose a file or folder";
     q("#fp-folder").textContent=folder||"Choose a destination";
@@ -503,10 +505,13 @@ async function fxPower(initial="", inspect=false) {
     button("run").textContent=scheduled?"Sync now":hourly.checked?"Start hourly backup":"Copy / resume";
     button("show").disabled=pending||!folder;
     button("locks").disabled=pending||!source;
+    button("recover").hidden=!available||running;
+    button("recover").disabled=pending;
   }
   function render(r,first=false){
     if(!dialog.open)return;
     if(r.error&&!r.state){result.textContent=r.error;return;}
+    available=true;
     scheduled=!!r.hourly;
     running=!!r.busy;
     if(first){
@@ -537,7 +542,7 @@ async function fxPower(initial="", inspect=false) {
   dialog.addEventListener("click",async e=>{
     const action=e.target.closest("[data-fp]")?.dataset.fp;
     if(action==="close")return dialog.close();
-    if(!action||pending)return;
+    if(!action||action==="recover"||pending)return;
     pending=true;
     controls();
     result.textContent="";
@@ -566,5 +571,73 @@ async function fxPower(initial="", inspect=false) {
     if(inspect&&initial)await locks(initial);
   }catch{result.textContent="File Power is unavailable.";}
   finally{pending=false;controls();}
+}
+
+function fxRecover() {
+  if ($("#fx-recovery-panel")) return;
+  const dialog=document.createElement("dialog");
+  dialog.id="fx-recovery-panel";
+  dialog.className="modal";
+  dialog.setAttribute("aria-labelledby","fx-recovery-title");
+  dialog.innerHTML=`<div class="card-head"><h3 id="fx-recovery-title">Recover from folder backup</h3></div>
+    <p>Choose the backup version you want to recover and a separate destination. Recovery uses the selected file's name and leaves existing files in place.</p>
+    <p><button class="btn" data-recovery="source" aria-describedby="fx-recovery-source" autofocus>Choose backup file…</button></p>
+    <div><output id="fx-recovery-source" aria-label="Selected backup file"></output></div>
+    <p><button class="btn" data-recovery="folder" aria-describedby="fx-recovery-folder">Choose destination folder…</button></p>
+    <div><output id="fx-recovery-folder" aria-label="Selected destination folder"></output></div>
+    <p role="status"></p>
+    <div class="acts"><button class="btn ghost" data-recovery="close">Close</button>
+    <button class="btn primary" data-recovery="run" hidden>Recover file</button></div>`;
+  const q=selector=>dialog.querySelector(selector);
+  const button=name=>q('[data-recovery="'+name+'"]');
+  const source=q("#fx-recovery-source"), folder=q("#fx-recovery-folder"), status=q('[role="status"]');
+  let pending=false, copying=false;
+
+  function controls() {
+    button("run").hidden=!source.value||!folder.value;
+    button("run").textContent=copying?"Stop":"Recover file";
+    for (const item of dialog.querySelectorAll("button")) item.disabled=pending;
+    if(copying) button("run").disabled=button("close").disabled=false;  // a long copy can be stopped, or left to finish
+  }
+
+  async function pick(method, output) {
+    const path=await call(method);
+    if(path) output.value=path;
+  }
+
+  dialog.addEventListener("cancel",event=>{if(pending&&!copying)event.preventDefault();});
+  dialog.addEventListener("close",()=>dialog.remove());
+  dialog.addEventListener("click",async event=>{
+    const action=event.target.closest("[data-recovery]")?.dataset.recovery;
+    if(!action)return;
+    if(action==="close"&&(!pending||copying))return dialog.close();
+    if(action==="run"&&copying){
+      button("run").disabled=true;
+      status.textContent="Stopping…";
+      return call("power_recover_stop");
+    }
+    if(pending||action==="run"&&(!source.value||!folder.value))return;
+    pending=true;
+    copying=action==="run";
+    controls();
+    status.textContent=action==="run"?"Recovering the selected file…":"";
+    try {
+      if(action==="source")await pick("power_pick",source);
+      if(action==="folder")await pick("pick_folder",folder);
+      if(action==="run") {
+        const result=await call("power_recover",source.value,folder.value);
+        status.textContent=result?.error||result?.message||"Could not recover the file.";
+        if(!dialog.open)toast(status.textContent,7000);
+      }
+    } catch {
+      status.textContent="The action could not be completed.";
+    } finally {
+      pending=copying=false;
+      controls();
+      if(dialog.open)button(action).focus();
+    }
+  });
+  document.body.append(dialog);
+  dialog.showModal();
 }
 $("#fx-power")?.addEventListener("click",()=>fxPower());
