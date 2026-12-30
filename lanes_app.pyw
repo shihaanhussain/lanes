@@ -1199,6 +1199,14 @@ class Api(controls.Controls):
         import file_power
         return file_power.start(source, folder, hourly)
 
+    def power_recover(self, source, folder):
+        import file_power
+        return file_power.recover(source, folder)
+
+    def power_recover_stop(self):
+        import file_power
+        return file_power.stop_recovery()
+
     def power_pause(self):
         import file_power
         return file_power.pause()

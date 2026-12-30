@@ -24,7 +24,18 @@ changes mid-copy, a partial file may remain beside the backup for manual inspect
   files intact. A different folder or replacement drive requires a new selection.
 - This is additive one-way sync. New files use their original names. Changed content gets
   a separate filename containing a content identifier. Existing files are never overwritten
-  or deleted. Restore by copying the wanted version back using Files. No automatic pruning.
+  or deleted. No automatic pruning.
+- To recover from an existing folder backup, open **Files > File Power > Recover from backup…**.
+  Choose one completed backup file, choose a separate local or USB destination folder, and
+  select **Recover file**. Select the exact version you want. Recovery keeps its filename,
+  including any ` (Lanes …)` suffix. If a file or folder already occupies that name, choose
+  another destination. The original backup file stays in place. Recovery verifies the data
+  before making the new file visible. It preserves the modification time and Windows download
+  marker where the destination drive can keep them. You can stop a copy or close the window
+  and let it finish. It handles files up to 16 GiB and rejects incomplete Lanes copies, protected locations,
+  links, junctions, cloud placeholders, and encrypted files. Recovery runs on demand and leaves
+  hourly backup, the resume journal, and Undo records intact. For session history recovery,
+  use **Settings > Backup**.
 - **Who is using this file?** asks Windows Restart Manager about one file. It lists reported
   applications and process IDs without closing apps or forcing locks open. Windows cannot
   identify every handle.

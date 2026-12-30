@@ -1413,3 +1413,8 @@ main > header { flex: none; min-height: 68px; height: auto; padding: 0 28px; dis
 #fx-power-panel .acts{flex-wrap:wrap}
 #fx-power-panel progress{width:100%}
 #fx-power-panel::backdrop{background:#05091466}
+#fx-recovery-panel{border:1px solid var(--line);color:var(--ink)}
+#fx-recovery-panel::backdrop{background:#05091466}
+#fx-recovery-panel :is(output,[role="status"]){overflow-wrap:anywhere}
+#fx-recovery-panel output:not(:empty){display:block;margin-bottom:12px;color:var(--muted)}
+#fx-recovery-panel [role="status"]:empty{margin:0}

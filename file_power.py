@@ -4,14 +4,18 @@ Do not move, overwrite or remove anything the user already has. A partial
 file belongs to Lanes only while the local journal and file identity agree.
 """
 import ctypes as ct
+import errno
 from ctypes import wintypes as wt
 import hashlib
+import msvcrt
 import os
+import re
 from pathlib import Path
 import shutil
 import stat
 import threading
 import uuid
+from contextlib import ExitStack, contextmanager
 
 import filer
 import store
@@ -21,9 +25,12 @@ RESERVE = 256 * BLOCK
 PLAN = "file_power_plan"
 LAST = "file_power_last"
 PART = "file_power_part"
+FOLDERS = "file_power_folders"  # where copies have gone, so recovery never lands inside one
 _lock = threading.RLock()
 _stop = threading.Event()
 _worker = _timer = None
+_recovery = None
+_recovery_stop = threading.Event()
 _closing = False
 _job = {}
 
@@ -81,23 +88,27 @@ def _stamp(s):
     return _id(s) + [s.st_size, s.st_mtime_ns]
 
 
-def _digest(stream):
+def _digest(stream, check=_check):
     h = hashlib.sha256()
     while data := stream.read(BLOCK):
-        _check()
+        check()
         h.update(data)
     return h.hexdigest()
 
 
 def _zone(p):
     try:
-        with open(str(p) + ":Zone.Identifier", "rb") as f:
+        with open("\\\\?\\" + str(p) + ":Zone.Identifier", "rb") as f:
             data = f.read(65537)
             if len(data) > 65536:
                 raise ValueError("Cannot preserve this file's Windows security marker.")
             return data
     except FileNotFoundError:
         return None
+    except OSError as exc:  # FAT and exFAT have no such names at all
+        if exc.errno == errno.EINVAL:
+            return None
+        raise
 
 
 def _same(dest, size, digest, zone):
@@ -190,7 +201,7 @@ def _copy(src, dest, info):
     if _id(part.stat()) != identity or part.stat().st_nlink != 1:
         raise ValueError("The partial file was replaced.")
     if zone is not None and _zone(part) != zone:
-        with open(str(part) + ":Zone.Identifier", "xb") as stream:
+        with open("\\\\?\\" + str(part) + ":Zone.Identifier", "xb") as stream:
             stream.write(zone)
     os.utime(part, ns=(stamp[3], stamp[3]))
     # Windows rename fails if another program won the race for this name.
@@ -245,12 +256,12 @@ def _execute(plan):
 
 
 def busy():
-    return _worker is not None
+    return _worker is not None or _recovery is not None
 
 
 def state():
     with _lock:
-        return dict(_job or store.get(LAST) or {}, busy=busy(), hourly=bool(store.get(PLAN)))
+        return dict(_job or store.get(LAST) or {}, busy=_worker is not None, hourly=bool(store.get(PLAN)))
 
 
 def _start(plan):
@@ -259,6 +270,9 @@ def _start(plan):
     _job = dict(source=plan["source"], folder=plan["folder"], state="Starting",
                 copied=0, unchanged=0, skipped=0, resumed=0)
     store.put(LAST, dict(_job, state="Interrupted"))
+    folders = store.get(FOLDERS) or []
+    if plan["folder"] not in folders:
+        store.put(FOLDERS, [plan["folder"], *folders][:50])
     _worker = threading.Thread(target=_execute, args=(plan,), daemon=True, name="Lanes backup")
     _worker.start()
 
@@ -322,9 +336,240 @@ def shutdown():
         _stop.set()
         if _timer:
             _timer.cancel()
-        worker = _worker
+        worker = _worker or _recovery
     if worker:
         worker.join(timeout=2)
+
+
+_kernel = ct.WinDLL("kernel32", use_last_error=True)
+_kernel.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, wt.LPVOID, wt.DWORD, wt.DWORD, wt.HANDLE]
+_kernel.CreateFileW.restype = wt.HANDLE
+_kernel.CloseHandle.argtypes = [wt.HANDLE]
+_kernel.GetFileInformationByHandleEx.argtypes = [wt.HANDLE, ct.c_int, wt.LPVOID, wt.DWORD]
+_kernel.SetFileInformationByHandle.argtypes = [wt.HANDLE, ct.c_int, wt.LPVOID, wt.DWORD]
+_kernel.SetFileTime.argtypes = [wt.HANDLE, ct.POINTER(wt.FILETIME), ct.POINTER(wt.FILETIME), ct.POINTER(wt.FILETIME)]
+_kernel.GetFileTime.argtypes = _kernel.SetFileTime.argtypes
+_READ, _WRITE, _DELETE, _LIST = 0x80000000, 0x40000000, 0x10000, 1
+_STREAMS = 0x40000  # FILE_NAMED_STREAMS
+_PARTIAL = re.compile(r"\.lanes-[0-9a-f]{8,32}\.part", re.I)
+_OPEN_EXISTING, _CREATE_NEW = 3, 1
+_OPEN_REPARSE_POINT, _BACKUP_SEMANTICS = 0x200000, 0x02000000
+_FILE_RENAME_INFO, _FILE_DISPOSITION_INFO, _FILE_ATTRIBUTE_TAG_INFO = 3, 4, 9
+_UNSUPPORTED_ATTRIBUTES = stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_ENCRYPTED
+
+
+def _open_handle(path, access, share, disposition, flags=_OPEN_REPARSE_POINT):
+    # The prefix lifts the 260 character limit. These paths are already absolute and checked.
+    handle = _kernel.CreateFileW("\\\\?\\" + str(path), access, share, None, disposition, flags, None)
+    if handle == ct.c_void_p(-1).value:
+        raise ct.WinError(ct.get_last_error())
+    return handle
+
+
+def _attributes(handle):
+    data = (wt.DWORD * 2)()  # FILE_ATTRIBUTE_TAG_INFO has attributes followed by the reparse tag.
+    if not _kernel.GetFileInformationByHandleEx(handle, _FILE_ATTRIBUTE_TAG_INFO, data, ct.sizeof(data)):
+        raise ct.WinError(ct.get_last_error())
+    return data[0]
+
+
+@contextmanager
+def _pin_folder(path, refuse=stat.FILE_ATTRIBUTE_REPARSE_POINT):
+    # Each ancestor stays in place while its children are checked and used. Windows applies
+    # sharing only to handles that ask for some access, so ask to list the folder.
+    handle = _open_handle(path, _LIST, 3, _OPEN_EXISTING, _OPEN_REPARSE_POINT | _BACKUP_SEMANTICS)
+    try:
+        attrs = _attributes(handle)
+        if not attrs & stat.FILE_ATTRIBUTE_DIRECTORY or attrs & refuse:
+            raise ValueError("Recovery requires ordinary local folders without links or encryption.")
+        yield
+    finally:
+        _kernel.CloseHandle(handle)
+
+
+def _discard(handle):
+    """Mark our own open file for deletion without following a pathname."""
+    yes = ct.c_ubyte(1)
+    return _kernel.SetFileInformationByHandle(handle, _FILE_DISPOSITION_INFO, ct.byref(yes), ct.sizeof(yes))
+
+
+def _file_stream(path, access, share, disposition, mode):
+    handle = _open_handle(path, access, share, disposition)
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_BINARY | (os.O_RDWR if "+" in mode else 0))
+    except OSError:
+        if access & _DELETE:
+            _discard(handle)  # a file this call just made
+        _kernel.CloseHandle(handle)
+        raise
+    return os.fdopen(fd, mode)
+
+
+def _recovery_path(raw):
+    if type(raw) is not str or not 3 <= len(raw) <= 1024 or ".." in raw.replace("/", "\\").split("\\"):
+        raise ValueError("Choose a local backup file and a separate destination folder.")
+    path = Path(raw)
+    if path.is_absolute() and not path.name:
+        raise ValueError("Choose a folder on that drive, not the whole drive.")
+    if (len(path.drive) != 2 or not path.is_absolute() or not path.name or len(path.parts) > 64
+            or any(filer._name_ok(name) for name in path.parts[1:])
+            or ct.windll.kernel32.GetDriveTypeW(path.anchor) not in (2, 3)):
+        raise ValueError("Choose a file or folder on a local disk or USB drive.")
+    return path
+
+
+class _RenameInfo(ct.Structure):
+    _fields_ = [("replace", wt.DWORD), ("root", wt.HANDLE), ("length", wt.DWORD), ("name", wt.WCHAR)]
+
+
+def _publish_recovery(handle, target):
+    name = ("\\\\?\\" + str(target)).encode("utf-16-le")
+    size = _RenameInfo.name.offset + len(name) + ct.sizeof(wt.WCHAR)
+    buffer = ct.create_string_buffer(max(size, ct.sizeof(_RenameInfo)))
+    info = _RenameInfo.from_buffer(buffer)
+    info.length = len(name)
+    ct.memmove(ct.addressof(buffer) + _RenameInfo.name.offset, name, len(name))
+    # FileRenameInfo with ReplaceIfExists left false atomically claims the name.
+    if not _kernel.SetFileInformationByHandle(handle, _FILE_RENAME_INFO, buffer, len(buffer)):
+        if ct.get_last_error() in (80, 183) or os.path.lexists(target):
+            return False
+        raise OSError("Could not publish the recovered file.")
+    return True
+
+
+def _written(handle):
+    """The modification time the drive really kept, in Windows' own ticks."""
+    when = wt.FILETIME()
+    if not _kernel.GetFileTime(handle, None, None, ct.byref(when)):
+        raise ct.WinError(ct.get_last_error())
+    return when.dwHighDateTime << 32 | when.dwLowDateTime
+
+
+def _volume(folder):
+    """(format, whether it can keep a file's Windows download marker)"""
+    flags, name = wt.DWORD(), ct.create_unicode_buffer(32)
+    if not ct.windll.kernel32.GetVolumeInformationW(Path(folder).anchor, None, 0, None, None, ct.byref(flags), name, len(name)):
+        raise OSError("Could not read the destination drive.")
+    return name.value, bool(flags.value & _STREAMS)
+
+
+def _recovery_check():
+    if _closing or _recovery_stop.is_set():
+        raise Paused
+
+
+def _recover_copy(src, target):
+    with _file_stream(src, _READ, 1, _OPEN_EXISTING, "rb") as inp:
+        if _attributes(msvcrt.get_osfhandle(inp.fileno())) & _UNSUPPORTED_ATTRIBUTES:
+            raise ValueError("Choose an ordinary backup file without links or encryption.")
+        s = os.fstat(inp.fileno())
+        if not stat.S_ISREG(s.st_mode):
+            raise ValueError("Choose a regular backup file.")
+        _safe(src)
+        if s.st_size > 16 * 1024**3:
+            raise ValueError("Recovery supports files up to 16 GiB.")
+        kind, streams = _volume(target)
+        if kind.upper() in ("FAT", "FAT32") and s.st_size >= 4 * 1024**3:
+            raise ValueError("That drive's format can't hold a file of 4 GB or more. Choose another destination.")
+        zone, lost = _zone(src), []
+        if zone is not None and not streams:  # Explorer drops the marker on such a drive too
+            zone = None
+            lost.append("Windows' download marker")
+        _space(target.parent, s.st_size)
+        stage = target.with_name(".lanes-" + uuid.uuid4().hex[:8] + ".part")  # short, for folders near the path limit
+        # No sharing: nobody else can read the bytes before they are checked and named.
+        with _file_stream(stage, _READ | _WRITE | _DELETE, 0, _CREATE_NEW, "r+b") as out:
+            handle = msvcrt.get_osfhandle(out.fileno())
+            published = False
+            try:
+                digest = hashlib.sha256()
+                remaining = s.st_size
+                while data := inp.read(BLOCK):
+                    _recovery_check()
+                    remaining -= len(data)
+                    if remaining < 0:
+                        raise ValueError("The backup file changed during recovery.")
+                    _space(target.parent, len(data))
+                    digest.update(data)
+                    out.write(data)
+                out.flush()
+                os.fsync(out.fileno())
+                out.seek(0)
+                if (remaining or _digest(out, _recovery_check) != digest.hexdigest()
+                        or _stamp(os.fstat(inp.fileno())) != _stamp(s)):
+                    raise ValueError("The backup file changed or verification failed.")
+                if zone is not None:
+                    with _file_stream(str(stage) + ":Zone.Identifier", _WRITE, 7, _CREATE_NEW, "wb") as marker:
+                        marker.write(zone)
+                        marker.flush()
+                        os.fsync(marker.fileno())
+                ticks = s.st_mtime_ns // 100 + 116444736000000000
+                mtime = wt.FILETIME(ticks & 0xffffffff, ticks >> 32)
+                if not _kernel.SetFileTime(handle, None, None, ct.byref(mtime)):
+                    raise ct.WinError(ct.get_last_error())
+                if _written(handle) != ticks:
+                    lost.append("the exact time")
+                _recovery_check()
+                published = _publish_recovery(handle, target)
+                return lost if published else None
+            finally:
+                if not published and not _discard(handle):
+                    raise ValueError("Recovery stopped and left a partial file in the destination.")
+
+
+def _backup_roots(src):
+    """The folder a backup file is in, and the whole backup folder when Lanes made it."""
+    roots = [src.parent.resolve()]
+    known = [saved.get("folder") for saved in (store.get(PLAN), store.get(LAST)) if isinstance(saved, dict)]
+    for folder in [*known, *(store.get(FOLDERS) or [])]:
+        if isinstance(folder, str):
+            top = Path(folder).resolve()
+            if src.resolve().is_relative_to(top):
+                roots.append(top)
+    return roots
+
+
+def stop_recovery():
+    with _lock:
+        if _recovery is not None:
+            _recovery_stop.set()
+    return True
+
+
+def recover(source, folder):
+    """Recover one selected version without changing the backup plan, journal or Undo."""
+    global _recovery
+    with _lock:
+        if _closing or busy():
+            return {"error": "Wait for the current copy to finish."}
+        _recovery = threading.current_thread()
+        _recovery_stop.clear()
+    try:
+        src, dest = _recovery_path(source), _recovery_path(folder)
+        if _PARTIAL.fullmatch(src.name):
+            raise ValueError("Choose a completed backup file.")
+        with ExitStack() as stack:
+            for p in dict.fromkeys((*reversed(src.parents), *reversed(dest.parents), dest)):
+                stack.enter_context(_pin_folder(p, _UNSUPPORTED_ATTRIBUTES) if p == dest else _pin_folder(p))
+            if why := filer._into(dest):
+                raise ValueError(why)
+            real = dest.resolve()
+            if any(real.is_relative_to(root) for root in _backup_roots(src)):
+                raise ValueError("Choose a separate destination outside the backup folder.")
+            target = dest / src.name
+            lost = None if os.path.lexists(target) else _recover_copy(src, target)
+            if lost is None:
+                return {"message": "A file or folder already uses that name. Choose another destination."}
+        return {"message": "Recovered the selected file." + (f" That drive can't keep {' or '.join(lost)}." if lost else "")}
+    except ValueError as exc:
+        return {"error": str(exc)}
+    except OSError:
+        return {"error": "Could not recover the file. Check that the backup and destination are available."}
+    except Paused:
+        return {"error": "Recovery stopped. Nothing was added to the destination."}
+    finally:
+        with _lock:
+            _recovery = None
 
 
 def lockers(path):
