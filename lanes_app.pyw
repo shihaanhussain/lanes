@@ -1791,6 +1791,9 @@ class Api(controls.Controls):
     def tune_open(self, page):
         return tune.show(str(page))
 
+    def home_display_count(self):
+        return len(boxes.screens())
+
     def boxes(self):
         return boxes.status()
 

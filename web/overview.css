@@ -191,3 +191,37 @@
 
 .app.classic-home #h :is(#ws-memory,#ws-stats,#ws-links,#ws-status,.ws-detail,.ws-all,.ws-road,#ws-vpn,#h-ctl>.ws-heading) {display:none!important}
 .app.classic-home #h-alt .row-tile {order:0!important}
+
+/* The footer keeps both telemetry groups readable while narrowing the actions. */
+#ws-links .ws-running {flex:1;display:flex;align-items:center;justify-content:flex-end;gap:12px;min-width:0;text-align:right}
+#ws-links .ws-running #ws-engine {margin-left:0}
+#ws-links .ws-running span:empty {display:none}
+#home-extras {display:flex;align-items:center;justify-content:center;min-width:0;max-width:54%}
+#home-extras button {position:relative;display:flex;align-items:center;justify-content:center;gap:9px;min-height:36px;min-width:0;padding:6px clamp(9px,1.2vw,24px);border:0;border-radius:5px;background:none;color:inherit;font:inherit;cursor:pointer}
+#home-extras button:hover {color:var(--ink);background:var(--soft)}
+#home-extras button+button:before {content:"";position:absolute;left:0;height:18px;border-left:1px solid var(--line)}
+#home-extras .i {flex:none;width:18px;height:18px}
+#home-extras span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+@media(max-width:1450px){
+ #home-extras button {padding-inline:9px;gap:6px}
+ #ws-links .ws-running {flex-wrap:wrap;gap:2px 8px}
+}
+@media(max-width:1250px){
+ #home-extras button {padding-inline:11px}
+ #home-extras:not([data-mode=status]) span {display:none}
+ #home-extras[data-mode=status] .i {display:none}
+}
+@media(max-width:890px){
+ #ws-links #home-extras {order:1;max-width:none;width:100%;flex-wrap:wrap}
+ #ws-links #home-extras button span {display:block}
+}
+/* Fit the 18 sidebar actions and three group labels on shorter laptop screens. */
+@media(max-height:900px){
+ .app[data-workspace=sidebar] #workspace-nav #logo { min-height:54px }
+ .app[data-workspace=sidebar] #workspace-nav [data-ws] { min-height:clamp(28px,calc((100vh - 162px) / 18),40px);padding-block:3px }
+ .app[data-workspace=sidebar] #workspace-nav summary { padding-block:6px 3px }
+ .app[data-workspace=sidebar] #workspace-nav .ws-end { padding-top:5px }
+}
+/* Home owns the footer. Other pages keep the scrolling sheet's end spacing. */
+.app.row[data-view=overview]:not(.classic-home):not(.look-on):not([data-workspace=dock]) #sheet { margin-bottom:0 }
+.app.row[data-view=overview]:not(.classic-home):not(.look-on) #sheet > .scroll { padding-bottom:0 }

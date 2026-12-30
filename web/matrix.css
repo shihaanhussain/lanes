@@ -89,3 +89,8 @@
   [data-style=Matrix] #workspace-nav #logo img{display:block}
   [data-style=Matrix] .app[data-workspace=sidebar] #workspace-nav [data-ws][aria-current=page]{background:var(--soft-2)}
 }
+@media (min-width:1101px){
+ [data-style=Matrix] .app[data-workspace=sidebar]{--rail:168px}
+ [data-style=Matrix] .app[data-workspace=sidebar] #workspace-nav{padding-inline:8px}
+ [data-style=Matrix] .app[data-workspace=sidebar] #workspace-nav :is([data-ws],#logo,summary){padding-inline:7px;gap:8px}
+}
