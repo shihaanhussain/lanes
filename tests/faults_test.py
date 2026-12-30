@@ -177,7 +177,7 @@ class Faults(unittest.TestCase):
             twice = response(extra=[("Content-Type", "application/zip"), ("Content-Type", "application/zip")])
             dated = {k: v for k, v in headers.items() if k != "ETag"}
             date = "Mon, 28 Dec 2026 10:00:00 GMT"
-            for r, version in ((twice, '"v1"'), (response(fields=dated), date), (response(fields={**dated, "Last-Modified": date}), date), (response(fields=dated), "")):
+            for r, version in ((twice, '"v1"'), (response(fields=dated), date), (response(fields={**dated, "Last-Modified": date}), date), (response(status=200, fields={"Content-Length": "3"}), "")):
                 shutil.rmtree(work)
                 work.mkdir()
                 with patch.object(filedl, "sniff", return_value={**info, "same": version}), patch.object(filedl, "_open", return_value=r):

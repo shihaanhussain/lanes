@@ -79,7 +79,10 @@ class Site(http.server.BaseHTTPRequestHandler):
             if not first and cut:
                 self.wfile.write(DATA[a:a + (b - a) // 2]); self.wfile.flush(); self.close_connection = True; return
             for k in range(a, b + 1, 65536):
-                self.wfile.write(DATA[k:min(k + 65536, b + 1)])
+                block = DATA[k:min(k + 65536, b + 1)]
+                if path == "/set.exe?id=different" and not first and k == 0:
+                    block = bytes([block[0] ^ 1]) + block[1:]
+                self.wfile.write(block)
                 time.sleep(S["slow"])
         except OSError:
             pass
@@ -206,7 +209,11 @@ check("bytes no site can vouch for are simply fetched again", same(part) and len
 (w / "data.json").write_bytes(checkpoint)
 S["seen"].clear()
 run("/set.exe?token=new", "f")
-check("a job whose link was renewed fetches nothing twice", S["seen"] == [] and same(w / "data.part"))
+check("a renewed link revalidates stored bytes", len(S["seen"]) == 6 and same(w / "data.part"))
+before = (w / "data.json").read_bytes()
+check("a different resource reusing the validator and size cannot reuse our partial",
+      isinstance(fails(run, "/set.exe?id=different", "f"), filedl.RecoveryBlocked)
+      and same(w / "data.part") and (w / "data.json").read_bytes() == before)
 target = WORK / "elsewhere.txt"
 target.write_text("keep")
 (w / "data.new").unlink(missing_ok=True)
@@ -229,7 +236,13 @@ filedl.shutil.disk_usage = free
 (w / "data.json").write_text(json.dumps({"same": '"one"', "total": len(DATA), "piece": filedl.PIECE, "got": note["got"]}))
 S["seen"].clear()
 run("/set.exe", "f")
-check("a note from before 1.92 still carries on", S["seen"] == [])
+check("a note from before 1.92 is compared with the server", len(S["seen"]) == 6)
+(w / "data.json").write_text(json.dumps({**note, "crc": None}))
+(w / "data.part").write_bytes(damaged)
+check("damaged bytes with missing checksums cannot be published",
+      isinstance(fails(run, "/set.exe", "f"), filedl.RecoveryBlocked)
+      and (w / "data.part").read_bytes() == damaged)
+(w / "data.part").write_bytes(DATA)
 (w / "data.json").write_text(json.dumps({**note, "got": [5] * 6, "crc": None}))
 part = (w / "data.part").read_bytes()
 opened = filedl._open
@@ -249,11 +262,9 @@ check("a part file shorter than its note is preserved",
 for tag in ("", 'W/"one"', "unquoted"):
     S["etag"] = tag
     part, _ = run("/set.exe", "no-validator-" + str(len(tag)))
-    check("with nothing to tell versions apart it still comes in parts, without a note",
-          same(part) and len(S["seen"]) == 6 and says[0]["resume"] is False and not Path(part).with_name("data.json").exists())
-S["drop"] = 1
+    check("with nothing to tell versions apart it comes whole, without a note",
+          same(part) and not S["seen"] and says[0]["resume"] is False and not Path(part).with_name("data.json").exists())
 part, _ = run("/set.exe", "no-validator-dropped")
-check("a dropped piece is tried again there too", same(part) and len(S["seen"]) == 7, S["seen"])
 Path(part).write_bytes(DATA[:3_000_000])
 free, filedl.shutil.disk_usage = filedl.shutil.disk_usage, lambda d: type("U", (), {"free": len(DATA) + 1000 - Path(part).stat().st_size})
 part, _ = run("/set.exe", "no-validator-dropped")

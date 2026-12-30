@@ -400,12 +400,12 @@ def _name_ok(name):
     return ""
 
 
-def _into(folder):
+def _into(folder, *, extended=False):
     """Why nothing may be put into this folder, or ""."""
     if why := _allowed(folder):
         return why
     p = os.path.abspath(str(folder))
-    if not os.path.isdir(p):
+    if not os.path.isdir(_long(p) if extended else p):
         return "That folder isn't there any more."
     for n in {tobin.norm(p), tobin.norm(os.path.realpath(p))}:
         first = n.split("\\")[1] if n.count("\\") else ""

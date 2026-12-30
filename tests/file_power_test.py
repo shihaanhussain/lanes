@@ -132,6 +132,29 @@ original_backup = dest / "photos/a.txt"
 assert "already" in fp.recover(str(original_backup), str(restored))["message"]
 assert (restored / "A.TXT").is_dir()
 
+# Create and inspect extended paths even when Windows LongPathsEnabled is off.
+# The UI supplies normal local paths, without the extended prefix.
+deep = Path(*(["subfolder" * 5] * 6))
+deep_src = dest / deep / "archive.bin"
+deep_out = work / "deep-restore" / deep
+deep_target = Path(fp.filer._long(deep_out / deep_src.name))
+long_src = Path(fp.filer._long(deep_src))
+long_out = Path(fp.filer._long(deep_out))
+long_src.parent.mkdir(parents=True)
+long_out.mkdir(parents=True)
+try:
+    long_src.write_bytes(b"backup")
+    assert len(str(deep_out)) > 260
+    assert fp.recover(str(deep_src), str(deep_out)) == {"message": "Recovered the selected file."}
+    assert deep_target.read_bytes() == b"backup"
+    deep_target.write_bytes(b"existing")
+    assert "already" in fp.recover(str(deep_src), str(deep_out))["message"]
+    assert deep_target.read_bytes() == b"existing" and long_src.read_bytes() == b"backup"
+finally:
+    import shutil
+    shutil.rmtree(fp.filer._long(dest / deep.parts[0]))
+    shutil.rmtree(fp.filer._long(work / "deep-restore"))
+
 unused = work / "unused"
 unused.mkdir()
 publish = fp._publish_recovery
@@ -174,6 +197,26 @@ other = work / "other backup"
 other.mkdir()
 run(small, other)  # a different copy ran last; the first backup is still known
 assert "outside the backup" in fp.recover(str(original_backup), str(dest / "documents"))["error"]
+assert "outside the backup" in fp.recover(str(original_backup), str(other))["error"]
+assert "outside the backup" in fp.recover(str(other / small.name), str(dest / "documents"))["error"]
+assert not (other / original_backup.name).exists() and not (dest / "documents" / small.name).exists()
+
+# A remembered drive may be inaccessible. Keep its literal path protected without
+# failing unrelated restores or losing other remembered backup roots.
+resolve_path = Path.resolve
+
+
+def inaccessible(path, *args, **kwargs):
+    if path == other:
+        raise PermissionError("Backup drive unavailable")
+    return resolve_path(path, *args, **kwargs)
+
+
+with patch.object(Path, "resolve", inaccessible):
+    assert other in fp._backup_roots(original_backup)
+    assert fp.recover(str(original_backup), str(unused)) == {"message": "Recovered the selected file."}
+assert (unused / original_backup.name).read_bytes() == b"alpha"
+(unused / original_backup.name).unlink()
 
 # Recovering beside the backup, into the folder that holds it, is allowed.
 assert fp.recover(str(original_backup), str(work)) == {"message": "Recovered the selected file."}

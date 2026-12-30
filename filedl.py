@@ -3,7 +3,7 @@
 Runs inside a download's own process (fetch.worker_main). The file is fetched in pieces, taken in order, into one part
 file; a note beside it says how far each piece got. A later run carries on only when the site can send parts of a file
 and says it is still the same file. Redirects are checked like the link itself."""
-import collections, email.utils, json, mimetypes, os, re, shutil, threading, time, urllib.error, urllib.request, zlib
+import collections, email.utils, hashlib, json, mimetypes, os, re, shutil, threading, time, urllib.error, urllib.request, zlib
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, unquote, urldefrag, urljoin, urlsplit, urlunsplit
@@ -243,6 +243,11 @@ def _pieces(total):
     return piece, [min(piece, total - a) for a in range(0, total, piece)]
 
 
+def _source(info):
+    # Validators are scoped to a resource. Never store signed URLs in a checkpoint.
+    return hashlib.sha256(info["url"].encode("utf-8")).hexdigest()
+
+
 def _checkpoint(info, work, size, piece, want):
     if not (info["ranges"] and info["same"]) or info["page"] or size > info["total"]:
         return None
@@ -258,7 +263,9 @@ def _checkpoint(info, work, size, piece, want):
                 and all(type(g) is int and 0 <= g <= w for g, w in zip(got, want))
                 and max((k * piece + g for k, g in enumerate(got) if g), default=0) <= size):
             crc = old.get("crc")  # notes from before 1.92 have none
-            return got, crc if isinstance(crc, list) and len(crc) == len(want) else None
+            trusted = (isinstance(crc, list) and len(crc) == len(want)
+                       and all(type(c) is int and 0 <= c <= 0xffffffff for c in crc))
+            return got, crc if trusted else None, trusted and old.get("source") == _source(info)
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     return None
@@ -365,8 +372,15 @@ def run(url, work, say, pace):
             raise ConnectionError("connection closed early")
         return str(part), i["name"]
 
-    if not i["ranges"]:
+    if not resume:  # Without a validator, even concurrent responses can describe different files.
         return whole()
+
+    def validate(r, a, end):
+        _header(r.headers, "Content-Type")  # said twice, it could hide a multipart answer
+        span = _span(r.headers)
+        if (r.status != 206 or r.url not in (i["url"], _quoted(i["url"])) or span[:2] != (a, end) or span[2] not in (None, total)
+                or _length(r.headers) not in (None, end - a + 1) or not _same(r.headers, i["same"], i["marks"]) or _page(r.headers)):
+            raise Changed()
 
     fresh = saved is None
     if fresh:
@@ -376,7 +390,34 @@ def run(url, work, say, pace):
         mark = [(0, 0)] * len(want)
     else:
         _room(work, total - _held(part))
-        mark = _checked(part, piece, *saved, tell)
+        counts, checksums, trusted = saved
+        mark = _checked(part, piece, counts, checksums, tell)
+        if not trusted:
+            # A different link can reuse the same ETag and length. Compare every retained byte
+            # before writing anything. This also checks old notes that predate piece checksums.
+            try:
+                with part.open("rb") as f:
+                    for k, (n, _) in enumerate(mark):
+                        if not n:
+                            continue
+                        a = k * piece
+                        end = a + n - 1
+                        f.seek(a)
+                        with _open(i["url"], (a, end), i["same"]) as r:
+                            validate(r, a, end)
+                            while n:
+                                b = r.read1(min(1 << 17, n))
+                                if not b or b != f.read(len(b)):
+                                    raise RecoveryBlocked()
+                                n -= len(b)
+                                pace.take(len(b))
+            except Changed:
+                raise RecoveryBlocked() from None
+            except urllib.error.HTTPError as e:
+                if e.code != 416:
+                    raise
+                e.close()
+                raise RecoveryBlocked() from None
         seen.clear()  # reading the drive says nothing about the connection
     got = [n for n, _ in mark]
     lock, halt, taken, bad = threading.Lock(), threading.Event(), [False] * len(want), [None]
@@ -385,11 +426,7 @@ def run(url, work, say, pace):
     def one(k):
         a, end = k * piece + got[k], k * piece + want[k] - 1
         with _open(i["url"], (a, end), i["same"]) as r, part.open("r+b", buffering=0) as f:
-            _header(r.headers, "Content-Type")  # said twice, it could hide a multipart answer
-            span = _span(r.headers)
-            if (r.status != 206 or r.url not in (i["url"], _quoted(i["url"])) or span[:2] != (a, end) or span[2] not in (None, total)
-                    or _length(r.headers) not in (None, end - a + 1) or not _same(r.headers, i["same"], i["marks"]) or _page(r.headers)):
-                raise Changed()
+            validate(r, a, end)
             f.seek(a)
             while got[k] < want[k] and not halt.is_set():
                 b = r.read1(min(1 << 17, want[k] - got[k]))
@@ -443,7 +480,7 @@ def run(url, work, say, pace):
         tmp = note.with_suffix(".new")
         tmp.unlink(missing_ok=True)  # never write through a link left in its place
         with tmp.open("x", encoding="utf-8") as f:
-            json.dump({"same": i["same"], "total": total, "piece": piece, "got": [n for n, _ in now], "crc": [c for _, c in now]}, f)
+            json.dump({"source": _source(i), "same": i["same"], "total": total, "piece": piece, "got": [n for n, _ in now], "crc": [c for _, c in now]}, f)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, note)

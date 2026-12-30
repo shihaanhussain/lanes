@@ -44,7 +44,7 @@ def _check():
         raise Paused
 
 
-def _safe(path):
+def _safe(path, *, extended=False):
     raw = str(path)
     if why := filer._allowed(raw):
         raise ValueError(why)
@@ -57,7 +57,7 @@ def _safe(path):
     if ct.windll.kernel32.GetDriveTypeW(p.anchor) not in (2, 3):
         raise ValueError("Choose a local disk or USB drive.")
     for item in (*reversed(p.parents), p):
-        s = item.lstat()
+        s = os.lstat(filer._long(item) if extended else item)
         if s.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise ValueError("Links, junctions and cloud placeholders are not supported.")
     if s.st_file_attributes & stat.FILE_ATTRIBUTE_ENCRYPTED:
@@ -431,7 +431,7 @@ def _publish_recovery(handle, target):
     ct.memmove(ct.addressof(buffer) + _RenameInfo.name.offset, name, len(name))
     # FileRenameInfo with ReplaceIfExists left false atomically claims the name.
     if not _kernel.SetFileInformationByHandle(handle, _FILE_RENAME_INFO, buffer, len(buffer)):
-        if ct.get_last_error() in (80, 183) or os.path.lexists(target):
+        if ct.get_last_error() in (80, 183) or os.path.lexists(filer._long(target)):
             return False
         raise OSError("Could not publish the recovered file.")
     return True
@@ -465,7 +465,7 @@ def _recover_copy(src, target):
         s = os.fstat(inp.fileno())
         if not stat.S_ISREG(s.st_mode):
             raise ValueError("Choose a regular backup file.")
-        _safe(src)
+        _safe(src, extended=True)
         if s.st_size > 16 * 1024**3:
             raise ValueError("Recovery supports files up to 16 GiB.")
         kind, streams = _volume(target)
@@ -475,7 +475,7 @@ def _recover_copy(src, target):
         if zone is not None and not streams:  # Explorer drops the marker on such a drive too
             zone = None
             lost.append("Windows' download marker")
-        _space(target.parent, s.st_size)
+        _space(filer._long(target.parent), s.st_size)
         stage = target.with_name(".lanes-" + uuid.uuid4().hex[:8] + ".part")  # short, for folders near the path limit
         # No sharing: nobody else can read the bytes before they are checked and named.
         with _file_stream(stage, _READ | _WRITE | _DELETE, 0, _CREATE_NEW, "r+b") as out:
@@ -489,7 +489,7 @@ def _recover_copy(src, target):
                     remaining -= len(data)
                     if remaining < 0:
                         raise ValueError("The backup file changed during recovery.")
-                    _space(target.parent, len(data))
+                    _space(filer._long(target.parent), len(data))
                     digest.update(data)
                     out.write(data)
                 out.flush()
@@ -518,14 +518,20 @@ def _recover_copy(src, target):
 
 
 def _backup_roots(src):
-    """The folder a backup file is in, and the whole backup folder when Lanes made it."""
-    roots = [src.parent.resolve()]
+    """Protect the selected file's folder and every known backup tree."""
+    roots = {src.parent.resolve()}
     known = [saved.get("folder") for saved in (store.get(PLAN), store.get(LAST)) if isinstance(saved, dict)]
     for folder in [*known, *(store.get(FOLDERS) or [])]:
         if isinstance(folder, str):
-            top = Path(folder).resolve()
-            if src.resolve().is_relative_to(top):
-                roots.append(top)
+            top = Path(folder)
+            if not top.is_absolute() or len(top.drive) != 2 or not top.name or top in roots:
+                continue
+            roots.add(top)
+            try:
+                roots.add(top.resolve())
+            except (OSError, RuntimeError, ValueError):
+                # A disconnected or inaccessible drive still has a protected path.
+                pass
     return roots
 
 
@@ -551,13 +557,13 @@ def recover(source, folder):
         with ExitStack() as stack:
             for p in dict.fromkeys((*reversed(src.parents), *reversed(dest.parents), dest)):
                 stack.enter_context(_pin_folder(p, _UNSUPPORTED_ATTRIBUTES) if p == dest else _pin_folder(p))
-            if why := filer._into(dest):
+            if why := filer._into(dest, extended=True):
                 raise ValueError(why)
             real = dest.resolve()
             if any(real.is_relative_to(root) for root in _backup_roots(src)):
                 raise ValueError("Choose a separate destination outside the backup folder.")
             target = dest / src.name
-            lost = None if os.path.lexists(target) else _recover_copy(src, target)
+            lost = None if os.path.lexists(filer._long(target)) else _recover_copy(src, target)
             if lost is None:
                 return {"message": "A file or folder already uses that name. Choose another destination."}
         return {"message": "Recovered the selected file." + (f" That drive can't keep {' or '.join(lost)}." if lost else "")}

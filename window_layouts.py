@@ -247,6 +247,7 @@ def save(data):
             raise ValueError("Select between 1 and 40 windows.")
         existing = {r["window"]: r for r in old["rules"]} if old else {}
         rules = []
+        occupied = set()
         for row in rows:
             if not isinstance(row, dict):
                 raise ValueError("Choose valid window rules.")
@@ -257,12 +258,15 @@ def save(data):
             win = (_candidate(prior, windows) if prior else
                    next((w for w in windows if w["id"] == token), None))
             screen = next((d for d in screens if d["id"] == device), None)
-            if any(r["window"] in (token, win["id"] if win else token) for r in rules):
+            identities = {token, win["id"] if win else token}
+            if occupied.intersection(identities):
                 raise ValueError("Choose just one position per window.")
+            occupied.update(identities)
+            # A metadata edit must not promote a same-app match to the saved original.
+            if prior and device == prior["device"] and zone == prior["zone"]:
+                rules.append(prior)
+                continue
             if not win or not screen:
-                if prior and device == prior["device"] and zone == prior["zone"]:
-                    rules.append(prior)
-                    continue
                 raise ValueError("A window or monitor is unavailable. Refresh the list.")
             if zone == "saved":
                 if not prior:

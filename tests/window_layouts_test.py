@@ -229,4 +229,24 @@ with patch.object(mod, "_snapshot", snapshot), patch.object(mod, "_move", move),
     assert mod._reachable([-8, -8, 900, 700], screen) and mod._reachable([1860, 10, 2300, 500], screen)
     for box in ([100, -300, 500, 10], [1900, 10, 2300, 500], [100, 1035, 500, 1400]):
         assert not mod._reachable(box, screen)
+
+    # Editing metadata must never promote a same-app replacement to the original.
+    screens[0]["area"] = [0, 0, 3840, 1080]
+    windows[:] = [dict(initial[0], box=[3648, 108, 4800, 648])]
+    edge_id = mod.save(dict(name="Edge", rules=[rule("w1", "A", "capture")]))
+    screens[0]["area"] = [0, 0, 1920, 1080]
+    windows[0].update(id="other", box=[50, 50, 400, 500])
+    n = len(moves)
+    mod.apply(edge_id)
+    assert len(moves) == n
+    for changes in (dict(name="Renamed"), dict(mode="Work", enabled=True)):
+        draft = next(l for l in mod.state()["layouts"] if l["id"] == edge_id)
+        assert draft["rules"][0]["live"] == "other"
+        invalid(dict(draft, rules=draft["rules"] + [rule("other", "A", "left")]))
+        mod.save(dict(draft, **changes))
+        mod.apply(edge_id)
+        assert len(moves) == n, "Metadata edit moved another window"
+        assert data[mod.SAVED][-1]["rules"][0]["window"] == "w1"
+    mod.switch(None, "Work")
+    assert len(moves) == n
 print("PASS synthetic layout capture, display changes, safe fallback, automatic restore and undo")
