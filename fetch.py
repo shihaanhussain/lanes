@@ -47,6 +47,7 @@ warn = [lambda: None]  # set by lanes_app: show the window, as the countdown has
 AFTER = ("", "sleep", "off")  # once everything has finished
 GRACE = 60  # seconds to say no
 SUMS = {32: "md5", 40: "sha1", 64: "sha256", 96: "sha384", 128: "sha512"}  # by how many digits a checksum has
+SUM_TEXT_MAX = 65536
 
 
 def check_url(url):
@@ -765,23 +766,57 @@ def stay_on():
             _RUN["power"]["no"].set()
 
 
+def _expected_sum(text, filename):
+    invalid = "That isn't a checksum. Paste one digest or a list with a checksum and filename on each line."
+    if not isinstance(text, str):
+        raise ValueError(invalid)
+    if len(text) > SUM_TEXT_MAX:
+        raise ValueError("The checksum text is too long. Paste up to 65,536 characters.")
+
+    # Only CR and LF separate rows. Other Unicode separators can be part of a filename.
+    lines = [line.lstrip(" \t") for line in re.split(r"[\r\n]", text) if line.strip(" \t")]
+    if len(lines) == 1:
+        digest = lines[0].rstrip(" \t")
+        if len(digest) in SUMS and re.fullmatch(r"[0-9A-Fa-f]+", digest):
+            return digest.lower()
+
+    # Even a single named row must match the selected download exactly.
+    found = None
+    for line in lines:
+        row = re.fullmatch(r"([0-9A-Fa-f]{32,128}) [ *](.+)", line)
+        if not row or len(row[1]) not in SUMS:
+            raise ValueError(invalid)
+        # The name is only compared as text. The selected download supplies the path to read.
+        if row[2] == filename:
+            if found is not None:
+                raise ValueError("The checksum list has more than one entry for this filename.")
+            found = row[1].lower()
+    if found is None:
+        raise ValueError("The checksum list has no entry for this filename." if lines else invalid)
+    return found
+
+
 def verify(job_id, text):
     """Does a finished file match the checksum its site gives? {"ok", "said"}"""
-    j = next((x for x in JOBS if x["id"] == job_id), None)
-    if not j or j["state"] != "done" or not os.path.isfile(j["file"] or ""):
+    if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{12}", job_id):
         return {"ok": False, "said": "That file isn't there any more."}
-    want = next((w.lower() for w in re.findall(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,128}(?![0-9A-Za-z])", str(text or "")) if len(w) in SUMS), "")
-    if not want:
-        return {"ok": False, "said": "That isn't a checksum. It is a line of 32 to 128 digits and letters from a to f."}
+    with _LOCK:
+        path = next((x["file"] for x in JOBS if x["id"] == job_id and x["state"] == "done"), None)
+    if not path or not os.path.isfile(path):
+        return {"ok": False, "said": "That file isn't there any more."}
     try:
-        with open(j["file"], "rb") as f:
+        want = _expected_sum(text, os.path.basename(path))
+    except ValueError as err:
+        return {"ok": False, "said": str(err)}
+    try:
+        with open(path, "rb") as f:
             got = hashlib.file_digest(f, SUMS[len(want)]).hexdigest()
     except OSError:
         return {"ok": False, "said": "Lanes couldn't read the file."}
     name = SUMS[len(want)].upper().replace("SHA", "SHA-")
     if got != want:
         return {"ok": False, "said": f"It does not match. The file is damaged, a different version, or not the one the site means. Its {name} is {got}."}
-    return {"ok": True, "said": f"It matches the {name}, so the file is whole." + (" This kind of checksum finds damage, but can be faked." if len(want) < 64 else "")}
+    return {"ok": True, "said": f"The file matches the supplied {name} checksum." + (" This kind of checksum finds damage, but can be faked." if len(want) < 64 else "")}
 
 
 def relink(job_id, url):

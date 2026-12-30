@@ -321,7 +321,7 @@ function wireDl() {
     const b = e.target.closest("button"); if (!b) return;
     const d = b.dataset, jobId = d.dlStop || d.dlRm || d.dlShow || d.dlSum || d.dlLink || d.dlPause || d.dlGo || d.dlFresh;
     if (jobId && DL.act.has(jobId)) return;
-    const restoreFreshFocus = d.dlFresh && document.activeElement === b;
+    const restoreFocus = (d.dlFresh || d.dlSum) && document.activeElement === b;
     busy(b, async () => {
       if (jobId) { DL.act.add(jobId); renderDl(); }
       try {
@@ -329,13 +329,20 @@ function wireDl() {
         else if (d.dlRm) await call("dl_forget", d.dlRm);
         else if (d.dlShow) { if (!(await call("dl_reveal", d.dlShow))) toast("That file isn't there any more."); }
         else if (d.dlSum) {
-          const v = await modal({ title: "Check this file", body: "Paste the checksum from the site you got it from: MD5, SHA-1, SHA-256, SHA-384 or SHA-512.", fields: [{ label: "Checksum" }], ok: "Check" });
+          const filename = DL.s.jobs.find(j => j.id === jobId)?.file?.split(/[\\/]/).at(-1);
+          const title = filename ? `Check ${filename}` : "Check this file";
+          const v = await modal({ title, body: "Paste a digest alone or a checksum list. A named entry must match the exact saved filename, even for a single line.", fields: [{ label: "Checksum or checksum list", type: "textarea" }], ok: "Check" });
           if (!v) return;
+          // Python counts code points. Avoid allocating an array for huge pastes.
+          if (v[0].length > 131072 || (v[0].length > 65536 && [...v[0]].length > 65536)) {
+            await modal({ title: "Not confirmed", body: "The checksum text is too long. Paste up to 65,536 characters.", cancel: "" });
+            return;
+          }
           const at = $(`[data-dl-sum="${CSS.escape(jobId)}"]`) || b, label = at.textContent;  // the list was drawn again
           let r;
           try { at.textContent = "Checking…"; r = await call("dl_check", d.dlSum, v[0]); }
           finally { at.textContent = label; }
-          await modal({ title: r.ok ? "The file is good" : "Not confirmed", body: r.said, cancel: "" });
+          await modal({ title: r.ok ? "Checksum matches" : "Not confirmed", body: r.said, cancel: "" });
         } else if (d.dlLink) {
           const v = await modal({ title: "Carry on from a new link", body: "Paste a fresh link to the same file. Lanes keeps the saved bytes and resumes only if it can verify the match.", fields: [{ label: "New link", placeholder: "https://…" }], ok: "Carry on" });
           if (!v || !v[0].trim()) return;
@@ -349,9 +356,10 @@ function wireDl() {
         else if (d.dlGo) await call("dl_resume", d.dlGo);
       } finally {
         if (jobId) DL.act.delete(jobId);
-        if (restoreFreshFocus && tab === "downloads" && document.activeElement === document.body) {
+        if (restoreFocus && tab === "downloads" && document.activeElement === document.body) {
           renderDl();
-          $$("#dl-list [data-dl-fresh]").find(button => button.dataset.dlFresh === jobId)?.focus({ preventScroll: true });
+          $$("#dl-list [data-dl-fresh], #dl-list [data-dl-sum]")
+            .find(button => (button.dataset.dlFresh || button.dataset.dlSum) === jobId)?.focus({ preventScroll: true });
         }
         dlPoll();
       }

@@ -11,6 +11,80 @@ import fetch
 
 
 class Checks(unittest.TestCase):
+    def test_checksum_list_checks_only_the_selected_download(self):
+        path = work / "Lanes copy.zip"
+        path.write_bytes(b"fixture download")
+        job = dict(id="123456abcdef", state="done", file=str(path))
+        digest = fetch.hashlib.sha256(b"fixture download").hexdigest()
+        wrong = "0" * 64
+        row = f"{digest.upper()} *{path.name}"
+        with patch.object(fetch, "JOBS", [job]), patch.object(fetch, "_save") as save, patch.object(fetch, "_manage") as manage:
+            self.assertTrue(fetch.verify(job["id"], f"{wrong}  another.zip\r\n\r\n{row}\r\n")["ok"])
+            result = fetch.verify(job["id"], f"{digest}  another.zip\n{wrong}  {path.name}")
+            self.assertFalse(result["ok"])
+            self.assertIn("does not match", result["said"])
+            for name in fetch.SUMS.values():
+                checksum = fetch.hashlib.new(name, b"fixture download").hexdigest()
+                self.assertTrue(fetch.verify(job["id"], checksum)["ok"])
+                self.assertTrue(fetch.verify(job["id"], f"  {checksum} *{path.name}")["ok"])
+            self.assertEqual(path.read_bytes(), b"fixture download")
+            self.assertEqual(job, dict(id="123456abcdef", state="done", file=str(path)))
+            save.assert_not_called()
+            manage.assert_not_called()
+
+    def test_single_rows_require_the_selected_name_and_a_valid_checksum_field(self):
+        digest = fetch.hashlib.sha256(b"published").hexdigest()
+        path = work / "selected.zip"
+        path.write_bytes(b"published")
+        job = dict(id="123456abcdef", state="done", file=str(path))
+        with patch.object(fetch, "JOBS", [job]):
+            for text in [f"bad *{digest}.zip", f"{digest}  other.zip", f"{digest} *Selected.zip",
+                         f"{digest} *../selected.zip", f"bad  {digest}"]:
+                with self.subTest(text=text), patch("builtins.open", side_effect=AssertionError("read a file before validating the row")) as read:
+                    self.assertFalse(fetch.verify(job["id"], text)["ok"])
+                    read.assert_not_called()
+            self.assertTrue(fetch.verify(job["id"], f"  {digest}\t\r\n")["ok"])
+            renamed = work / ("release-" + "a" * 40 + ".zip")
+            renamed.write_bytes(b"published")
+            job["file"] = str(renamed)
+            self.assertTrue(fetch.verify(job["id"], f"{digest}  {renamed.name}")["ok"])
+
+    def test_checksum_rows_only_split_on_cr_and_lf(self):
+        digest = "a" * 64
+        for separator in ("\r", "\n", "\r\n"):
+            name = "part\u2028one.zip"
+            text = f"{digest}  {name}{separator}{'0' * 64} *selected.zip"
+            with self.subTest(separator=separator):
+                self.assertEqual(fetch._expected_sum(text, name), digest)
+                self.assertEqual(fetch._expected_sum(text, "selected.zip"), "0" * 64)
+
+    def test_checksum_list_refuses_ambiguous_or_invalid_text_before_reading(self):
+        path = work / "selected.zip"
+        path.touch()
+        job = dict(id="abcdef123456", state="done", file=str(path))
+        digest = "0" * 64
+        row = f"{digest}  {path.name}"
+        other = f"{digest}  other.zip"
+        examples = [
+            (f"{row}\n{row}", "more than one entry"),
+            (f"{other}\n{digest}  ../{path.name}", "no entry"),
+            (f"{other}\n{digest}  {path.name.upper()}", "no entry"),
+            (f"{row}\ninvalid", "isn't a checksum"),
+            (f"{digest}\n{digest}", "isn't a checksum"),
+            ({"checksum": digest}, "isn't a checksum"),
+            (row.ljust(fetch.SUM_TEXT_MAX + 1), "too long"),
+        ]
+        with patch.object(fetch, "JOBS", [job]), patch("builtins.open", side_effect=AssertionError("read a file before validating the list")) as read:
+            for value, message in examples:
+                with self.subTest(message=message):
+                    result = fetch.verify(job["id"], value)
+                    self.assertFalse(result["ok"])
+                    self.assertIn(message, result["said"])
+            self.assertFalse(fetch.verify("../selected.zip", digest)["ok"])
+            job["state"] = "paused"
+            self.assertFalse(fetch.verify(job["id"], digest)["ok"])
+            read.assert_not_called()
+
     def test_full_address(self):
         for url in ["https://user@site.example/file", "https://site.example:0/file",
                     "http://site.example:bad/a", "http://some.local./file",

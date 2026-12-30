@@ -857,11 +857,12 @@ async function test(id, name, fn) {
 
     // 7e. find.js #dl-list live 700ms redraw keeps in-flight row button disabled
     const dDl = new FakeDoc();
-    dDl.body.innerHTML = `<input id="fd-q"><div id="fd-list"></div><div id="fd-roots"></div><button id="fd-add"></button><input type="checkbox" id="fd-pics"><button id="fd-update"></button><button id="fd-clear"></button><div id="fd-status"></div><div id="fd-note"></div>
+    dDl.body.innerHTML = `<div class="app"><input id="fd-q"><div id="fd-list"></div><div id="fd-roots"></div><button id="fd-add"></button><input type="checkbox" id="fd-pics"><button id="fd-update"></button><button id="fd-clear"></button><div id="fd-status"></div><div id="fd-note"></div>
       <input id="dl-url"><button id="dl-look"></button><button id="dl-page"></button><div id="dl-got"></div><div id="dl-list"></div><div id="dl-tools"></div><div id="dl-power"></div>
       <button id="dl-pick"></button><span id="dl-folder"></span><span id="dl-ver"></span><select id="dl-limit"><option value="0">0</option></select><select id="dl-game"><option value="slow">slow</option></select>
-      <select id="dl-after"><option value="">Nothing</option></select><button id="dl-all"></button><button id="dl-update"></button>`;
+      <select id="dl-after"><option value="">Nothing</option></select><button id="dl-all"></button><button id="dl-update"></button></div>`;
     let dlPauseCalls = 0; const dlPauseD = deferred();
+    const integrityCalls = [];
     const dlState = { folder: "C:\\DL", limit: 0, limits: [0, 5], game: "slow", after: "", ffmpeg: true, deno: true, ytdlp: true, js: true, held: false, helper: { busy: false }, power: null,
       jobs: [{ id: "j1", title: "Video.mp4", kind: "video", fmt: "mp4", state: "running", pct: 20, size: 1000, speed: 100, eta: 8, folder: "C:\\DL" }] };
     const cDl = {
@@ -869,10 +870,17 @@ async function test(id, name, fn) {
       $: (s, e = dDl) => e.querySelector(s), $$: (s, e = dDl) => [...e.querySelectorAll(s)],
       esc: escFn, icon: () => "", setVal: (e, v) => { if (e.dataset.v !== v) { e.dataset.v = v; e.innerHTML = v; } },
       fmtB: b => `${b} B`, secs: s => `${s}s`, pagePoll: (_v, _d, read, paint) => async () => { const v = await read(); paint(v); },
-      toast() {}, modal: async () => null, busy: busyFn(dDl), goTab() {}, setTimeout: () => 0, clearTimeout() {},
-      call: fn => fn === "dl_state" ? Promise.resolve(JSON.parse(JSON.stringify(dlState))) : (fn === "dl_pause" ? (dlPauseCalls++, dlPauseD.promise) : Promise.resolve("")),
+      toast() {}, busy: busyFn(dDl), goTab() {}, setTimeout: () => 0, clearTimeout() {}, CSS: { escape: String },
+      call: async (fn, ...args) => {
+        if (fn === "dl_state") return JSON.parse(JSON.stringify(dlState));
+        if (fn === "dl_pause") { dlPauseCalls++; return dlPauseD.promise; }
+        if (fn === "dl_check") { integrityCalls.push(args); return { ok: true, said: "The file matches." }; }
+        return "";
+      },
     };
     cDl.window = cDl; vm.createContext(cDl); vm.runInContext(readWeb("find.js"), cDl);
+    const app = readWeb("app.js");
+    vm.runInContext(app.slice(app.indexOf("function mountModal("), app.indexOf("function seg(")), cDl);
     const { loadDl } = vm.runInContext("({loadDl})", cDl);
     await loadDl();
     dDl.querySelector('#dl-list [data-dl-pause="j1"]').click();
@@ -883,6 +891,49 @@ async function test(id, name, fn) {
     assert.equal(redrawnDlPause.disabled, true, "redrawn #dl-list Pause button must stay disabled while dl_pause is in flight");
     dlPauseD.resolve("");
     await flush();
+
+    const checkButton = () => dDl.querySelector('#dl-list [data-dl-sum="j1"]');
+    assert.equal(checkButton(), null);
+    Object.assign(dlState.jobs[0], { state: "done", file: "C:\\DL\\Video.mp4", pct: 100 });
+    await loadDl();
+    checkButton().focus();
+    checkButton().click();
+    const checksum = dDl.querySelector(".modal-bg textarea");
+    assert.equal(dDl.activeElement, checksum);
+    assert.match(checksum.closest("label").textContent, /Checksum or checksum list/);
+    checksum.dispatchEvent({ type: "keydown", key: "Enter" });
+    assert.equal(integrityCalls.length, 0, "Enter in the textarea keeps the dialog open");
+    const list = `${"0".repeat(64)}  Other.mp4\n${"a".repeat(64)} *Video.mp4`;
+    checksum.value = list;
+    dDl.querySelector(".modal-bg [data-ok]").click();
+    await flush();
+    assert.deepEqual(integrityCalls, [["j1", list]]);
+    assert.equal(dDl.querySelector(".modal-bg textarea"), null);
+    assert.equal(dDl.querySelector(".modal-bg h3").textContent, "Checksum matches");
+    dDl.querySelector(".modal-bg [data-ok]").click();
+    await flush();
+    assert.equal(dDl.activeElement, checkButton());
+    checkButton().click();
+    const reopened = dDl.querySelector(".modal-bg textarea");
+    assert.equal(reopened.value, "");
+    reopened.dispatchEvent({ type: "keydown", key: "Escape" });
+    await flush();
+    assert.equal(dDl.querySelector(".modal-bg"), null);
+    assert.equal(integrityCalls.length, 1);
+    const unicodeList = Array.from({length:650}, (_, i) =>
+      "0".repeat(64) + "  " + i + "-" + "😀".repeat(16) + ".zip").concat(list).join("\n");
+    assert(unicodeList.length > 65536 && [...unicodeList].length < 65536);
+    for (const length of [65536, 65537]) {
+      checkButton().click();
+      const value = unicodeList + "\n".repeat(length - [...unicodeList].length);
+      dDl.querySelector(".modal-bg textarea").value = value;
+      dDl.querySelector(".modal-bg [data-ok]").click();
+      await flush();
+      assert.equal(dDl.querySelector(".modal-bg h3").textContent, length===65536 ? "Checksum matches" : "Not confirmed");
+      assert.equal(integrityCalls.length, 2);
+      dDl.querySelector(".modal-bg [data-ok]").click();
+      await flush();
+    }
   });
 
   // P08: Failed switches/toggles stay stuck & Network during games out-of-order race
