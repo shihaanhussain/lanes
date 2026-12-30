@@ -936,6 +936,34 @@ async function peripheralTest(){
   await wait(100);
   await check("Device and mapping required for undo", 'walk.undo?.[0]===83 && walk.undo[2]===true && walk.undo[3].device==="demo" && walk.undo[3].remap===84');
 }
+async function windowLayoutsTest(){
+  const fallback='[data-layout-do="apply-main"]', refresh='[data-layout-do="refresh"]';
+  await js(`(() => {
+    const data=walk.data.layouts_state;
+    data.screens.push({id:"dock",primary:false,area:[1920,0,3200,920]});
+    data.windows=[{id:"original",app:"Editor",device:"main",box:[20,20,500,500]}];
+    data.layouts=[{id:"saved",name:"Docked",mode:"",enabled:false,rules:[
+      {window:"original",live:"original",app:"Editor",device:"dock",zone:"left"}
+    ]}];
+    walk.faults.layouts_apply=(...args)=>{walk.layoutApply=args;return "Used the main display for 1 window.";};
+    return openUtility("windows");
+  })()`);
+  await check("Fallback hidden while docked",`!$(${quote(fallback)})`);
+  await js(`walk.data.layouts_state.screens.pop();$(${quote(refresh)}).click()`);
+  await focus(fallback);
+  await key("Enter");
+  await check("Keyboard fallback applies the saved layout",
+    `walk.layoutApply?.[0]==="saved" && walk.layoutApply[1]===true && document.activeElement===$(${quote(fallback)})`);
+  await check("Fallback announces its result",'$(".wl-feedback[role=status]").textContent.includes("main display")');
+  await js(`
+    walk.data.layouts_state.windows[0].id="replacement";
+    walk.data.layouts_state.layouts[0].rules[0].live="replacement";
+    $(${quote(refresh)}).click();
+  `);
+  await check("Fallback hidden for a replacement window",`!$(${quote(fallback)})`);
+  await js('$("[data-layout-do=close]").click()');
+}
+
 async function run(){
   if (process.argv.includes("--peripherals")) return peripheralTest();
   if(process.argv.includes("--hardware-review"))return hardwareReview();
@@ -946,10 +974,11 @@ async function run(){
   if (process.argv.includes("--quick-search")) return quickSearchTest();
   if (process.argv.includes("--toolbox")) return toolboxTest();
   if (process.argv.includes("--workspace")) return workspaceTest();
+  if (process.argv.includes("--window-layouts")) return windowLayoutsTest();
   if (process.argv.includes("--vpn")) return vpnTest();
   if (process.argv.includes("--road")) return roadTest();
   await peripheralTest(); await responseTest(); await pacingTest(); await productivityTest(); await matrixTest(); await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
-  await roadTest(); await vpnTest(); await visit("index.html");
+  await roadTest(); await vpnTest(); await visit("index.html"); await windowLayoutsTest();
   for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
     await visit("index.html");
     await size(width,theme);

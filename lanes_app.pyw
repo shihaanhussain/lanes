@@ -1159,9 +1159,9 @@ class Api(controls.Controls):
         import window_layouts
         return window_layouts.save(data)
 
-    def layouts_apply(self, ident):
+    def layouts_apply(self, ident, use_main=False):
         import window_layouts
-        return window_layouts.apply(ident)
+        return window_layouts.apply(ident, use_main)
 
     def layouts_undo(self):
         import window_layouts

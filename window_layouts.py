@@ -42,17 +42,40 @@ def _coords(box, area):
     return [(box[0]-x)/(r-x), (box[1]-y)/(b-y), (box[2]-x)/(r-x), (box[3]-y)/(b-y)]
 
 
-def _target(fractions, area):
+def _fit(box, area):
+    """Move a box inside an area, and shrink it only when it is larger."""
+    x, y, r, b = area
+    width, height = min(r-x, box[2]-box[0]), min(b-y, box[3]-box[1])
+    left, top = max(x, min(r-width, box[0])), max(y, min(b-height, box[1]))
+    return [left, top, left+width, top+height]
+
+
+def _target(fractions, area, grow=False):
+    """The place on this screen. grow: a small window from a larger screen gets the smallest usable size."""
     if not isinstance(fractions, (list, tuple)) or len(fractions) != 4:
         return None
     if not all(type(n) in (int, float) and -4 <= n <= 5 for n in fractions):
         return None
     x, y, r, b = area
+    a, t, u, v = fractions
+    left, right = x+round(a*(r-x)), x+round(u*(r-x))
+    top, bottom = y+round(t*(b-y)), y+round(v*(b-y))
+    if grow and right > left and bottom > top:
+        right, bottom = max(right, left+160), max(bottom, top+100)
+    box = _fit([left, top, right, bottom], area)
+    return box if box[2]-box[0] >= 160 and box[3]-box[1] >= 100 else None
+
+
+def _shows(fractions, area):
+    """A usable part of the place is on this screen before it is moved in from the edge."""
+    x, y, r, b = area
     a, t, u, v = [max(0, min(1, n)) for n in fractions]
-    rect = [x+round(a*(r-x)), y+round(t*(b-y)), x+round(u*(r-x)), y+round(v*(b-y))]
-    if rect[2]-rect[0] >= 160 and rect[3]-rect[1] >= 100:
-        return rect
-    return None
+    return round((u-a)*(r-x)) >= 160 and round((v-t)*(b-y)) >= 100
+
+
+def _reachable(box, area):
+    """Enough of the title bar is on this screen to drag the window by."""
+    return min(box[2], area[2])-max(box[0], area[0]) >= 48 and area[1]-16 <= box[1] <= area[3]-16
 
 
 @contextmanager
@@ -228,6 +251,8 @@ def save(data):
             if not isinstance(row, dict):
                 raise ValueError("Choose valid window rules.")
             token, device, zone = row.get("window"), row.get("device"), row.get("zone")
+            if not all(isinstance(value, str) and 1 <= len(value) <= 256 for value in (token, device, zone)):
+                raise ValueError("Choose valid window rules.")
             prior = existing.get(token)
             win = (_candidate(prior, windows) if prior else
                    next((w for w in windows if w["id"] == token), None))
@@ -245,8 +270,8 @@ def save(data):
                 fractions = prior["rect"]
             elif zone == "capture":
                 device = win["device"]
-                owner = next(d for d in screens if d["id"] == device)
-                fractions = _coords(win["box"], owner["area"])
+                screen = next(d for d in screens if d["id"] == device)
+                fractions = _coords(win["box"], screen["area"])
                 zone = "saved"
             elif zone in ZONES:
                 fractions = list(ZONES[zone])
@@ -329,11 +354,14 @@ def _restore(manual=None):
                 manual.add(row["window"])
             skipped += 1
             continue
+        target = row["before"]
+        if not any(_reachable(target, s["area"]) for s in screens):
+            target = _fit(target, screen["area"])
         try:
-            actual = _move(win, row["before"], screen)
+            actual = _move(win, target, screen)
         except (OSError, psutil.Error):
             actual = None
-        if _near(actual, row["before"]):
+        if _near(actual, target):
             restored += 1
         else:
             # A partial move is still ours. Any later manual movement will differ.
@@ -352,20 +380,35 @@ def undo():
         return _restore()
 
 
-def _apply(layout, mode, manual=()):
+def _apply(layout, mode, manual=(), use_main=False):
     screens, windows = _snapshot()
     previous = store.get(UNDO) or {}
-    moved = skipped = adjusted = 0
+    moved = skipped = adjusted = redirected = 0
     changes = []
     # Preserve outstanding restores in every write-ahead snapshot, including a
     # crash between two moves. A fresh layout cannot take ownership of them.
     pending = previous.get("rows", []) if previous.get("pending") else []
     used = {r["window"] for r in pending} | set(manual)
     reserved = {r.get("key") for r in pending if r.get("key")}
+    main = next((d for d in screens if d["primary"]), None) if use_main else None
+    originals = {w["id"]: w for w in windows}
+    exact = {r["window"] for r in layout["rules"]}
     for rule in layout["rules"]:
-        win = _candidate(rule, windows)
+        win = originals.get(rule["window"])
+        if not win and not use_main:
+            win = _candidate(rule, windows)
+            if win and win["id"] in exact:
+                win = None
         screen = next((d for d in screens if d["id"] == rule["device"]), None)
-        target = _target(rule["rect"], screen["area"]) if screen else None
+        fallback = not screen and main is not None
+        if fallback:
+            screen = main
+        # Only the window that was saved is brought back from an edge or made larger.
+        # Another window of the same app takes the place only when enough of it shows there.
+        original = bool(win) and win["id"] == rule["window"]
+        target = _target(rule["rect"], screen["area"], grow=original) if screen else None
+        if target and not original and not _shows(rule["rect"], screen["area"]):
+            target = None
         if not win or not target or win["id"] in used or rule.get("key") in reserved:
             skipped += 1
             continue
@@ -386,22 +429,29 @@ def _apply(layout, mode, manual=()):
             continue
         record["after"] = actual
         changes.append(record)
+        if fallback:
+            redirected += 1
         if _near(actual, target):
             moved += 1
         else:
             adjusted += 1
     store.put(UNDO, dict(mode=mode, rows=pending+changes) if changes else previous or None)
-    return f"Moved {moved} windows. Windows adjusted {adjusted}. Skipped {skipped}."
+    message = f"Moved {moved} windows. Windows adjusted {adjusted}. Skipped {skipped}."
+    if use_main:
+        message += f" Used the main display for {redirected} windows whose saved display was unavailable."
+    return message
 
 
-def apply(ident):
+def apply(ident, use_main=False):
+    if type(use_main) is not bool:
+        raise ValueError("Choose a saved layout.")
     with _LOCK:
         layout = next((l for l in _layouts() if l["id"] == ident), None)
         if layout is None:
             raise ValueError("Choose a saved layout.")
         if (store.get(UNDO) or {}).get("mode"):
             raise ValueError("Undo the automatic layout before applying another one.")
-        return _apply(layout, "")
+        return _apply(layout, "", use_main=use_main)
 
 
 def switch(old, new):
