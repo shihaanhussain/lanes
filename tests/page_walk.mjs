@@ -154,7 +154,7 @@ function setup(instrument,examiner) {
   };
   w.curve=()=>{ fixtures.mouse.spec={kind:"formula",mode:"natural",params:{},sens:1,gain:true}; fixtures.mouse_curve={pts:[[0,1],[40,1]]}; };
   Object.assign(fixtures,{
-    power_state:{},power_pick:"",power_lockers:{apps:[]},power_start:{},power_pause:{},archive_pick:"",archive_folder:"",archive_jobs:[],archive_discard:null,
+    home_display_count:1,dl_live:[],power_state:{},power_pick:"",power_lockers:{apps:[]},power_start:{},power_pause:{},archive_pick:"",archive_folder:"",archive_jobs:[],archive_discard:null,
     viewer_pick:"",clips_state:{enabled:false,revision:0,items:[]},
     layouts_state:{windows:[],screens:[{id:"main",primary:true,area:[0,0,1920,1040]}],modes:["Code"],layouts:[],undo:false}
   });
@@ -605,6 +605,48 @@ async function productivityTest(){
   await check("Scheduled theme did not follow local time",'document.documentElement.dataset.theme === (new Date().getHours()>=12?"dark":"light")');
   await js('$("#pd-daily").click();localStorage.clear()');
 }
+async function homeExtrasTest(){
+  await visit("index.html");
+  await js("localStorage.clear()");
+  await visit("index.html");
+  await size(1916,"light");
+  await check("Home extras default", 'HomePrefs.mode()==="quick" && $("#home-extras").children.length===4 && !!$("#workspace-nav [data-ws=Torrents]") && !walk.calls.includes("home_display_count")');
+  await js('$("#home-extras [data-action=Backups]").click();void 0');
+  await check("Home backups panel", '!!$("#fx-power-panel")?.open');
+  await js('$("#fx-power-panel").close();$("#home-extras [data-action=\'File locks\']").click();void 0');
+  await check("Home lock panel", '!!$("#fx-lock-panel")?.open');
+  await js('$("#fx-lock-panel").close();$("#home-extras [data-action=\'Text shortcuts\']").click();void 0');
+  await check("Home shortcut dialog", '!!$("dialog.pd-box[open]")');
+  await js('$("dialog.pd-box[open]").close();$("#home-extras [data-action=\'Read screen text\']").click();void 0');
+  await wait(120);
+  await check("Home OCR action", 'walk.calls.includes("shots_take")');
+  await js('shellGo("overview");Object.assign(walk.data,{dl_live:[{},{}],home_display_count:2,power_state:{hourly:true}});walk.data.state.kpi.gpu=S.kpi.gpu={temp:51};$("[data-home-mode=status]").click();void 0');
+  await wait(150);
+  await check("Incorrect Home status results", '["2 transfers","Hourly","51 °C","2 displays"].every(t=>$("#home-extras").textContent.includes(t))');
+  await js('for(let i=0;i<5;i++)Workspace.readings();void 0');
+  await check("Status re-sampled too often", 'walk.calls.filter(t=>t==="home_display_count").length===1');
+  await check("File tools outside System", '$("#workspace-nav [data-ws=Backups]").parentNode.querySelector("summary").textContent==="System"');
+  await js('$("[data-home-mode=pins]").click();$("#home-extras button:last-child").click();void 0');
+  await wait(200);
+  await check("Edit pins focus", 'tab==="settings" && document.activeElement===$("#home-extras-choices select")');
+  await js('const pin=$("#home-extras-choices select");pin.value="Text shortcuts";pin.dispatchEvent(new Event("change"));void 0');
+  await visit("index.html");
+  await check("Home pins lost", 'HomePrefs.mode()==="pins" && $("#home-extras button").dataset.action==="Text shortcuts" && $("#workspace-nav [data-ws=AI]").closest("details").querySelector("summary").textContent==="Workspace"');
+  for(const mode of ["quick","status","pins"]){
+    await js(`$("[data-home-mode=${mode}]").click();void 0`);
+    for(const height of [740,768,850,901]){
+      await send("Emulation.setDeviceMetricsOverride",{width:1366,height,deviceScaleFactor:1,mobile:false});
+      await wait(120);
+      await check(mode+" Home end spacing at "+height, 'Math.abs($("#v-overview").getBoundingClientRect().bottom-innerHeight)<2');
+      await check(mode+" sidebar fit at "+height,'(()=>{const g=$(".ws-group");return g.scrollHeight<=g.clientHeight+1 && $$("#workspace-nav [data-ws]").every(b=>b.offsetHeight>=28)})()');
+    }
+    for(const width of [1916,1440,1200,960,780]){
+      await size(width,width===960?"dark":"light");
+      await check(mode+" extras overflow "+width, '(()=>{const r=$("#ws-links"), group=$("#home-extras");return group.children.length===4 && group.offsetWidth>0 && group.scrollWidth<=group.clientWidth+1 && r.scrollWidth<=r.clientWidth+1 && [...group.children].every(b=>b.offsetWidth>=32 && b.getAttribute("aria-label"))})()');
+    }
+  }
+  await js('localStorage.clear()');
+}
 async function matrixTest(){
   await visit("index.html");
   await js("localStorage.clear()"); await visit("index.html");
@@ -970,6 +1012,7 @@ async function run(){
   if (process.argv.includes("--pacing")) return pacingTest();
   if (process.argv.includes("--responses")) return responseTest();
   if (process.argv.includes("--productivity")) return productivityTest();
+  if (process.argv.includes("--home-extras")) return homeExtrasTest();
   if (process.argv.includes("--matrix")) return matrixTest();
   if (process.argv.includes("--quick-search")) return quickSearchTest();
   if (process.argv.includes("--toolbox")) return toolboxTest();
@@ -977,7 +1020,7 @@ async function run(){
   if (process.argv.includes("--window-layouts")) return windowLayoutsTest();
   if (process.argv.includes("--vpn")) return vpnTest();
   if (process.argv.includes("--road")) return roadTest();
-  await peripheralTest(); await responseTest(); await pacingTest(); await productivityTest(); await matrixTest(); await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
+  await peripheralTest(); await responseTest(); await pacingTest(); await productivityTest(); await homeExtrasTest(); await matrixTest(); await typewriterTest(); await quickSearchTest(); await toolboxTest(); await workspaceTest(); await pagesOf169(); await regression();
   await roadTest(); await vpnTest(); await visit("index.html"); await windowLayoutsTest();
   for (const [width, theme] of [[960,"light"],[1440,"dark"]]) {
     await visit("index.html");

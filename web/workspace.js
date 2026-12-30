@@ -9,7 +9,23 @@ window.Workspace = (() => {
     ["System", ["Optimizer","Mouse","Display","Clean up"]],
     ["Network", ["VPN", "Proxies"]]
   ];
-  const extra = {Home:"home", VPN:"shield", "All tools":"plus"};
+  const extra = {Home:"home", VPN:"shield", "All tools":"plus", Backups:"folder", "File locks":"lock"};
+  const sidebarExtras = {
+    quick:["Network","Internet speed","Torrents"],
+    status:["System","Backups","File locks"],
+    pins:["Workspace","Phone","AI"]
+  };
+  function launchExtra(name) {
+    if(name==="Edit pins")return HomePrefs.edit();
+    if(name==="Backups"||name==="File locks"){
+      toolsOpen(false);
+      Look.open(false);
+      if(name==="Backups")return fxPower();
+      if(typeof api?.power_lockers!=="function")return toast("File checks are unavailable.");
+      return fxLocks();
+    }
+    return runTool(name);
+  }
   function item(name) {
     const symbol = extra[name] || ALL.find(t=>t[0]===name)[1];
     return `<button type="button" data-ws="${name}" title="${name}" aria-label="${name}">${icon(symbol)}<span>${name}</span></button>`;
@@ -44,6 +60,7 @@ window.Workspace = (() => {
         return title ? `<details open><summary>${title}</summary>${buttons}</details>` : buttons;
       }).join("")+'</div><div class="ws-end">'+item("All tools")+item("Settings")+'</div>';
       nav.prepend(logo);
+      if(window.HomePrefs)sidebarItems();
     } else if(layout==="compact"){
       nav.innerHTML=["Home","Modes","Toolbox","Downloads","This PC","All tools","Settings"].map(item).join("");
     }
@@ -59,7 +76,7 @@ window.Workspace = (() => {
     if(!name)return;
     if(name==="All tools")return toolsOpen();
     if(name==="VPN"){ toolsOpen(false); Look.open(false); return window.openLanesVPN(); }
-    runTool(name);
+    launchExtra(name);
   });
   for(const b of choices)b.onclick=()=>apply(b.dataset.workspaceChoice,true);
 
@@ -86,7 +103,10 @@ window.Workspace = (() => {
       <div class="ws-axis"><span>Earlier</span><span>Now</span></div>
     </section>
     <section id="ws-memory">${heading("Memory by app","View all")}<div class="ws-app">Reading memory…</div></section>
-    <div id="ws-links"><span id="ws-power"></span><span id="ws-engine"></span></div>`);
+    <div id="ws-links">
+      <nav id="home-extras" aria-label="Home extras"></nav>
+      <div class="ws-running"><span id="ws-power"></span><span id="ws-engine"></span></div>
+    </div>`);
   $("#ws-memory button").onclick=()=>showHogs("all");
   const shortcuts = document.createElement("nav");
   shortcuts.id = "matrix-tools";
@@ -101,6 +121,58 @@ window.Workspace = (() => {
     shortcuts.append(button);
   }
   $("#ws-links").before(shortcuts);
+  const strip=$("#home-extras");
+  function sidebarItems(){
+    if(frame.dataset.workspace!=="sidebar")return;
+    for(const old of $$("[data-home-extra]",nav))old.remove();
+    const [title,...names]=sidebarExtras[HomePrefs.mode()];
+    const group=$$("details",nav).find(section=>$("summary",section).textContent===title);
+    for(const name of names){
+      group.insertAdjacentHTML("beforeend",item(name));
+      group.lastElementChild.dataset.homeExtra="";
+      if(name==="AI"){
+        const b=group.lastElementChild;
+        $("span",b).textContent=b.title="Local AI";
+        b.setAttribute("aria-label",b.title);
+      }
+    }
+  }
+  function statusText(){
+    if(strip.dataset.mode!=="status")return;
+    HomeStatus.read().forEach((text,i)=>{
+      const button=strip.children[i];
+      say($("span",button),text);
+      const label=button.dataset.action+" · "+text;
+      if(button.title!==label){
+        button.title=label;
+        button.setAttribute("aria-label",label);
+      }
+    });
+  }
+  function setupExtras(){
+    sidebarItems();
+    dockMark();
+    const mode=strip.dataset.mode=HomePrefs.mode();
+    const entries=mode==="quick"
+      ? [["Read screen text","crop"],["File locks","lock"],["Text shortcuts","code"],["Backups","folder"]]
+      : mode==="status"
+        ? [["Downloads","download"],["Backups","clock"],["Temperatures","thermo"],["Display","monitor"]]
+        : [...HomePrefs.pins().map(name=>[name,ALL.find(t=>t[0]===name)[1]]),["Edit pins","sliders"]];
+    strip.replaceChildren();
+    for(const [name,symbol] of entries){
+      const b=document.createElement("button");
+      b.type="button";
+      b.dataset.action=b.title=name;
+      b.setAttribute("aria-label",name);
+      b.innerHTML=icon(symbol)+"<span>"+esc(name)+"</span>";
+      b.onclick=()=>launchExtra(name);
+      strip.append(b);
+    }
+    if(mode==="status")statusText();
+    readings();
+  }
+  window.addEventListener("DOMContentLoaded",setupExtras,{once:true});
+  window.addEventListener("home-prefs-change",setupExtras);
   const dialog=document.createElement("dialog");
   dialog.id="ws-dialog";
   dialog.setAttribute("aria-labelledby","ws-dialog-title");
@@ -215,6 +287,7 @@ window.Workspace = (() => {
   }
   function readings(){
     if(document.hidden||tab!=="overview"||!S?.kpi||!frame.matches(".row:not(.look-on):not(.classic-home)"))return;
+    if(strip.dataset.mode==="status"&&strip.offsetWidth)HomeStatus.refresh().then(statusText);
     say($("#ws-engine"),$("#engine-status").textContent);
     const battery=NOW?.battery;
     say($("#ws-power"),battery&&Look.L.top?`${battery.pct}% · ${battery.plugged?"Plugged in":"On battery"}`:"");

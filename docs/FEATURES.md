@@ -4,6 +4,7 @@ This list covers the newest source. The published [Setup file](https://github.co
 
 ## Home and everyday tools
 
+- **Settings > Page layouts > Home extras** changes the shortcuts on the current Home screen. Quick actions is the default. Live status shows active downloads, backup state, GPU temperature and display count. Custom pins lets you choose three distinct tools and edit them from Home. Sidebar shortcuts follow your choice. Classic Home keeps its original layout.
 - **Dot Matrix** is the default for new profiles. Settings / Look includes six palettes, the original Lanes theme and three typewriter fonts. Saved appearance choices carry over.
 - **Quick Search** opens with Ctrl+K. Enable Ctrl+Alt+K in Settings to use it from other apps while Lanes runs.
 - **Archives** previews 7z and RAR files on supported Windows builds. Extraction skips unsafe paths and keeps existing files. Empty folders are omitted.
