@@ -233,7 +233,7 @@ fetch.set_after("off"); fetch.add(B + "p5")
 check("otherwise it happens, once, and a refusal is told", wait(lambda: down == ["off"], 5) and wait(lambda: told.append(fetch.state()["why"]) or any(told)) and [t for t in told if t] == ["It said no."] and fetch.state()["why"] == "", (down, told))
 d = job(B + "p5")
 sums = [hashlib.new(n, Path(d["file"]).read_bytes()).hexdigest() for n in ("md5", "sha1", "sha256", "sha384", "sha512")]
-check("every usual checksum is understood", all(fetch.verify(d["id"], f"  {s.upper()} *clip.mp4")["ok"] for s in sums), sums)
+check("every usual checksum is understood", all(fetch.verify(d["id"], f"  {s.upper()} *{Path(d['file']).name}")["ok"] for s in sums), sums)
 check("a wrong one, no checksum and a missing file are told", "not match" in fetch.verify(d["id"], "0" * 64)["said"] and "isn't a checksum" in fetch.verify(d["id"], "hello")["said"]
       and "any more" in fetch.verify("0" * 12, sums[2])["said"])
 pages = [fetch.page(x) for x in (B + "docs", B + "none")]

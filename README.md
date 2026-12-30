@@ -126,8 +126,11 @@ confirms the same file version (a strong ETag, or a Last-Modified date) and the 
 piece it gets back is the piece it asked for. Saved bytes that were damaged on the drive are fetched again. If the old link has run out, **New link** carries on the same way.
 
 If the site says the file changed, Lanes keeps what you have and offers **Start a fresh copy**, which downloads
-again beside it. A site that can't resume starts again from 0. To be sure of a finished file, use **Check** with
-the checksum its publisher gives.
+again beside it. A site that can't resume starts again from 0. Use **Check** on a finished download to compare it locally
+with a checksum from its publisher. Paste one MD5, SHA-1, SHA-256, SHA-384 or SHA-512 digest, or paste a checksum list
+of up to 65,536 characters with one line per file. Use two spaces between the digest and filename, or a space and an
+asterisk. In a list, exactly one entry must match the saved filename, including case. If you renamed the download,
+paste just its digest. A match confirms the file agrees with what you pasted.
 
 ## Privacy
 

@@ -110,6 +110,7 @@ function modal({ title, body = "", fields = [], ok = "OK", cancel = "Cancel", da
       ${fields.map((f, i) => `<label class="lbl" style="margin-bottom:10px">${esc(f.label)}
         ${f.type === "check" ? `<span style="display:flex;gap:8px;align-items:center;color:var(--ink)"><span class="switch"><input type="checkbox" data-f="${i}" aria-label="${esc([f.label, f.hint].filter(Boolean).join(" "))}" ${f.value ? "checked" : ""}><span></span></span>${esc(f.hint || "")}</span>`
         : f.type === "select" ? `<select class="field" data-f="${i}"></select>`
+        : f.type === "textarea" ? `<textarea class="field" data-f="${i}" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>`
         : `<span style="display:flex;gap:6px"><input class="field" data-f="${i}" value="${esc(f.value || "")}" placeholder="${esc(f.placeholder || "")}">
            ${f.browse ? `<button class="btn sm" data-browse="${i}">Browse…</button>` : ""}</span>`}</label>`).join("")}
       <div class="acts">${cancel ? `<button class="btn ghost" data-x>${esc(cancel)}</button>` : ""}
@@ -132,7 +133,7 @@ function modal({ title, body = "", fields = [], ok = "OK", cancel = "Cancel", da
       if (b) { const v = await fields[+b.dataset.browse].browse(); if (v) $(`[data-f="${b.dataset.browse}"]`, bg).value = v; }
     });
     // A stray Enter or Space must not confirm a destructive action.
-    const initial = (danger && $("[data-x]", bg)) || $("input.field, select.field", bg) || $("[data-ok]", bg);
+    const initial = (danger && $("[data-x]", bg)) || $("input.field, select.field, textarea.field", bg) || $("[data-ok]", bg);
     const unmount = mountModal(bg, () => close(null), initial);
   });
 }
