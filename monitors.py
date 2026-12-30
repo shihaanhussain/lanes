@@ -23,7 +23,7 @@ Rules:
   If a game or another program sets its own curve, Lanes leaves it alone.
 
 `py monitors.py` prints what the connected screens report (read-only)."""
-import contextlib, ctypes, math, re, subprocess, threading, time
+import contextlib, ctypes, hashlib, math, re, subprocess, threading, time
 from ctypes import wintypes as w
 
 import store
@@ -44,6 +44,11 @@ MODES = {0x00: "Standard", 0x01: "Productivity", 0x02: "Mixed", 0x03: "Movie", 0
 CHOICES = {"preset": (0x14, PRESETS), "mode": (0xDC, MODES)}
 USER_PRESETS = (0x0B, 0x0C, 0x0D)
 ORDER = ("mode", "preset", "brightness", "contrast", "sharpness", "saturation", "red", "green", "blue", "volume")
+
+# Stored alongside per-monitor looks. Real monitor IDs are uppercase.
+PROFILE_GROUP = "screen_profiles"
+PROFILE_CONTROLS = ("brightness", "contrast", "sharpness", "saturation")
+MAX_PROFILES, MAX_PROFILE_SCREENS, MAX_PROFILE_NAME = 20, 16, 24
 
 # Picture layer: key -> (neutral, lowest, highest). warmth in kelvin, gamma as a TV states it (2.2 is a PC's
 # normal), shadows and punch and dim in percent, red/green/blue as percent of full.
@@ -311,6 +316,10 @@ class _WinDisplay:
         self.internal = tech in INTERNAL
         self.conn = CONN.get(tech, "")
         self.id = ident or (inst or friendly or desc or gdi or "display").upper()
+        # Keep the original undo key before enumeration adds an order-dependent suffix.
+        self.profile_base_id = self.id
+        self.profile_identity = (f"{ident or ''}|{inst.upper()}" if inst else
+                                 ident if ident and not ident.endswith("-00000000") else "")
         self.model = ename or friendly or ""
         plain = desc if desc and "generic" not in desc.lower() else ""
         self.name = "Built-in display" if self.internal else (ename or friendly or plain or "Monitor")
@@ -629,7 +638,7 @@ def _ramp_apply(m, p):
     return 0.0
 
 
-def _layer_apply(m, p):
+def _layer_apply(m, p, *, keep_failed=True):
     """Put these picture settings on one screen. Returns the share Windows took (0..1), or None if the screen
     can't take a colour curve at all."""
     p = clean_layer(p)
@@ -648,6 +657,7 @@ def _layer_apply(m, p):
         before.pop(m.id, None)
         store.put("mon_ramp_before", before)
         return 1.0
+    original_before = before
     if m.id not in before:
         cur = m.ramp_get()
         if cur is None:
@@ -656,6 +666,10 @@ def _layer_apply(m, p):
         store.put("mon_ramp_before", {**before, m.id: IDENTITY if mine and _close(cur, build_ramp(mine, _STRENGTH.get(m.id, 1.0))) else cur})
     store.put("mon_layer", {**layers, m.id: p})  # on disk before the change
     st = _ramp_apply(m, p)
+    if not st and not keep_failed:
+        store.put("mon_layer", layers)
+        store.put("mon_ramp_before", original_before)
+        return st
     _STRENGTH[m.id] = st
     return st
 
@@ -816,13 +830,183 @@ def save_look(mid, name):
 
 def delete_look(mid, name):
     """Remove a look the user added, or put a ready-made one back to how Lanes ships it."""
-    all_ = store.get("mon_looks") or {}
-    mine = dict(all_.get(mid) or {})
-    if name not in mine:
+    if mid == PROFILE_GROUP:
         return False
-    mine.pop(name)
-    store.put("mon_looks", {**all_, mid: mine})
+    with LOCK:
+        all_ = store.get("mon_looks") or {}
+        mine = dict(all_.get(mid) or {})
+        if name not in mine:
+            return False
+        mine.pop(name)
+        store.put("mon_looks", {**all_, mid: mine})
+        return True
+
+
+def _profile_name(value):
+    if isinstance(value, str) and 0 < len(value) <= MAX_PROFILE_NAME and value.isprintable():
+        return value.strip()
+    return ""
+
+
+def _valid_profile(values):
+    if not isinstance(values, dict) or not 2 <= len(values) <= MAX_PROFILE_SCREENS:
+        return False
+    for ident, settings in values.items():
+        if not isinstance(ident, str) or len(ident) != 64 or any(c not in "0123456789abcdef" for c in ident):
+            return False
+        if not isinstance(settings, dict) or not 1 <= len(settings) <= len(PROFILE_CONTROLS) + 1:
+            return False
+        for key, value in settings.items():
+            if key == "layer":
+                if (not isinstance(value, dict) or value.keys() != LAYER.keys() or
+                        any(type(value[k]) not in (int, float) or not lo <= value[k] <= hi
+                            for k, (_, lo, hi) in LAYER.items())):
+                    return False
+            elif key not in PROFILE_CONTROLS or type(value) is not int or not 0 <= value <= 0xFFFFFFFF:
+                return False
     return True
+
+
+def _profile_store():
+    looks = store.get("mon_looks", {})
+    if not isinstance(looks, dict):
+        return None, {}
+    profiles = looks.get(PROFILE_GROUP, {})
+    if not isinstance(profiles, dict):
+        return None, {}
+    return looks, profiles
+
+
+def _usable_profiles(profiles):
+    # The cap is for new saves. Keep other records intact, and allow removal
+    # even when a previous installation left more entries than we now accept.
+    return {name: values for name, values in profiles.items()
+            if name and _profile_name(name) == name and _valid_profile(values)}
+
+
+def _profile_targets(shown):
+    """Match individual displays and avoid writing a picture curve to a shared Windows output."""
+    identities, outputs, undo_keys = {}, {}, {}
+    for m in shown:
+        # A profile may have a unique instance path while calibration and DDC
+        # undo still share an EDID key. Never guess which sibling owns it.
+        for key in {m.id, getattr(m, "profile_base_id", m.id)}:
+            undo_keys[key] = undo_keys.get(key, 0) + 1
+        identity = getattr(m, "profile_identity", m.id)
+        if identity:
+            ident = hashlib.sha256(identity.encode("utf-8", "surrogatepass")).hexdigest()
+            identities.setdefault(ident, []).append(m)
+        output = getattr(m, "gdi", "").upper()
+        outputs[output] = outputs.get(output, 0) + 1
+    targets = {}
+    for ident, group in identities.items():
+        if len(group) == 1:
+            m = group[0]
+            if undo_keys[m.id] != 1 or undo_keys[getattr(m, "profile_base_id", m.id)] != 1:
+                continue
+            output = getattr(m, "gdi", "").upper()
+            targets[ident] = m, not output or outputs[output] == 1
+    return targets
+
+
+def _profile_values(info, use_layer):
+    values = {k: info["controls"][k]["v"] for k in PROFILE_CONTROLS if k in info["controls"]}
+    if use_layer and info["layer"]["ok"]:
+        values["layer"] = info["layer"]["v"]
+    return values
+
+
+def profile_state(fresh=False):
+    with _open() as shown:
+        if fresh:
+            forget_caps()
+        infos = {m: _info(m) for m in shown}
+        available = {ident: vals for ident, (m, layer) in _profile_targets(shown).items()
+                     if (vals := _profile_values(infos[m], layer))}
+        looks, profiles = _profile_store()
+        profiles = _usable_profiles(profiles)
+        return {"screens": [_decorate(info) for info in infos.values()],
+                "can_save": looks is not None and len(profiles) < MAX_PROFILES and
+                2 <= len(available) <= MAX_PROFILE_SCREENS,
+                "profiles": [{"name": name, "total": len(values),
+                              "connected": sum(bool(available.get(ident, {}).keys() & vals.keys())
+                                               for ident, vals in values.items())}
+                             for name, values in profiles.items()]}
+
+
+def save_profile(name):
+    name = _profile_name(name)
+    if not name:
+        return False
+    with LOCK:
+        looks, profiles = _profile_store()
+        if (looks is None or len(_usable_profiles(profiles)) >= MAX_PROFILES or
+                any(name.casefold() == _profile_name(n).casefold() for n in profiles)):
+            return False
+        with _open() as shown:
+            values = {ident: vals for ident, (m, layer) in _profile_targets(shown).items()
+                      if (vals := _profile_values(_info(m), layer))}
+        if not _valid_profile(values):
+            return False
+        store.put("mon_looks", {**looks, PROFILE_GROUP: {**profiles, name: values}})
+        return True
+
+
+def remove_profile(name):
+    name = _profile_name(name)
+    with LOCK:
+        looks, profiles = _profile_store()
+        if not name or name not in profiles:
+            return False
+        store.put("mon_looks", {**looks, PROFILE_GROUP: {n: v for n, v in profiles.items() if n != name}})
+        return True
+
+
+def apply_profile(name):
+    name = _profile_name(name)
+    result = {"applied": 0, "partial": 0, "failed": 0, "missing": 0}
+    with LOCK:
+        _, profiles = _profile_store()
+        saved = profiles.get(name) if name else None
+        if not _valid_profile(saved):
+            return None
+        with _open() as shown:
+            targets = _profile_targets(shown)
+            for ident, settings in saved.items():
+                if ident not in targets:
+                    result["missing"] += 1
+                    continue
+                m, use_layer = targets[ident]
+                info = _info(m)
+                current = _profile_values(info, use_layer)
+                accepted = 0
+                for key, value in settings.items():
+                    if key not in current:
+                        continue
+                    # Picture sliders hold the requested values, even when Windows
+                    # only took a reduced curve. Verify the actual full curve before
+                    # skipping a retry (for example, after leaving HDR).
+                    if current[key] == value and (key != "layer" or is_neutral(value) or
+                            (info["layer"]["strength"] == 1 and _close(m.ramp_get(), _target(m.id, value)))):
+                        accepted += 1
+                        continue
+                    if key == "layer":
+                        strength = _layer_apply(m, value, keep_failed=False)
+                        if strength:
+                            _look_off(m.id)
+                        accepted += strength or 0
+                    else:
+                        if value > info["controls"][key]["max"]:
+                            continue
+                        try:
+                            now = _write(m, info, key, value)
+                        except (OSError, subprocess.TimeoutExpired):
+                            continue
+                        if now is not None and now != current[key]:
+                            _look_off(m.id)
+                        accepted += now == value
+                result["applied" if accepted == len(settings) else "partial" if accepted else "failed"] += 1
+    return result
 
 
 def restore(mid):

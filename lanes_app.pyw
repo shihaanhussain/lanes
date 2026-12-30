@@ -1945,6 +1945,18 @@ class Api(controls.Controls):
         """One slider or pick on one monitor."""
         return monitors.set_value(str(mid), str(key), value)
 
+    def mon_profile_state(self, fresh=False):
+        return monitors.profile_state(fresh is True)
+
+    def mon_profile_save(self, name):
+        return monitors.save_profile(name)
+
+    def mon_profile_apply(self, name):
+        return monitors.apply_profile(name)
+
+    def mon_profile_remove(self, name):
+        return monitors.remove_profile(name)
+
     def mon_look(self, mid, name):
         return monitors.apply_look(str(mid), str(name))
 

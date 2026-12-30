@@ -34,7 +34,9 @@ def put(mode, look):
 def names():
     """Every look a mode can use: the ready-made ones, then the user's own, from all their screens."""
     out = list(monitors.LOOKS)
-    for per in (store.get("mon_looks") or {}).values():
+    for mid, per in (store.get("mon_looks") or {}).items():
+        if mid == monitors.PROFILE_GROUP:
+            continue
         for n, v in (per or {}).items():
             if isinstance(v, dict) and n not in out:
                 out.append(n)

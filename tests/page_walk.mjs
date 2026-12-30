@@ -138,7 +138,7 @@ function setup(instrument,examiner) {
     net:{modes:{Gaming:true},pause:[],cap:[],mbps:5}, driver:{cards:[]},
     checkup:{board:{},chipset:{},windows:{},checked:true}, browser_state:{}, startup_apps:{apps:[{id:"a",name:"Example",on:true}]},
     smooth:{verdicts:[],rows:[]}, history:{}, games:[], vib_modes:{modes:[]}, vib_suggest:{played:[],running:[]},
-    mon_list:[], boxes:{list:[{id:"note1",kind:"note",title:"Note"}],screens:[]}, keep_list:[], storage_drives:{drives:[]}, battery:{}, win_apps:{apps:[],removed:[]},
+    mon_profile_state:{screens:[],profiles:[],can_save:false}, mon_list:[], boxes:{list:[{id:"note1",kind:"note",title:"Note"}],screens:[]}, keep_list:[], storage_drives:{drives:[]}, battery:{}, win_apps:{apps:[],removed:[]},
     ai_state:{apps:[{id:"demo",name:"Demo",lanes:{search:"ask",pc:"yes",busy:"no"}}],actions:{search:"Search",pc:"PC",busy:"Busy"},log:[],setup:{},on:true},
     px_state:{proxies:[{id:"p",name:"Example",host:"127.0.0.1",port:8080,kind:"http"}],use:{apps:"",downloads:"",torrents:""}}, phone_state:{phones:[],on:false},
     speed_state:{log:[],points:[]}, shots_state:{options:{},recent:[]}, rec_state:{ready:true,helper:{},options:{kind:"mp4",fps:30}}, film_state:{saved:[]}, convert_state:{rows:[],helper:{},options:{quality:"high",side:0}},

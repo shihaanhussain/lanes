@@ -118,6 +118,7 @@ function modal({ title, body = "", fields = [], ok = "OK", cancel = "Cancel", da
       if (field.type === "select") {
         $(`[data-f="${i}"]`, bg).replaceChildren(...field.options.map(value => new Option(value, value)));
       }
+      if (Number.isInteger(field.maxLength)) $(`[data-f="${i}"]`, bg).maxLength = field.maxLength;
     });
     const close = v => { unmount(); res(v); };
     const vals = () => fields.map((f, i) => { const el = $(`[data-f="${i}"]`, bg); return f.type === "check" ? el.checked : el.value; });
@@ -2601,7 +2602,7 @@ function wireClean() {
 
 
 // ---------- Monitors ----------
-const MON = { list: null, loading: false, timers: {} };
+const MON = { list: null, profiles: [], canSave: false, loading: false, profileBusy: false, timers: {} };
 const MON_NAMES = { brightness: "Brightness", contrast: "Contrast", sharpness: "Sharpness", saturation: "Saturation",
   red: "Red", green: "Green", blue: "Blue", volume: "Speaker volume", preset: "Colour", mode: "Picture mode" };
 const r0 = v => Math.round(v);
@@ -2650,19 +2651,41 @@ function monCard(m) {
       <div>${PIC.slice(5).map(p => picRow(m, p)).join("")}${m.hdr ? `<div class="muted small">HDR is on for this screen: Windows applies the picture settings only partly while it is.</div>` : ""}</div></div>` : "";
   return `<div class="card mon" data-id="${id}">${head}${lookRow}${ddc}${pic}</div>`;
 }
+function monProfiles() {
+  if (!MON.canSave && !MON.profiles.length) return "";
+  const rows = MON.profiles.map(({ name, connected, total }) => `<div class="mon-looks">
+    <span>${esc(name)}</span><span class="muted small">${connected} of ${total} available</span><div class="spacer"></div>
+    ${connected ? `<button type="button" class="btn sm" data-profile="apply" data-name="${esc(name)}" aria-label="Apply profile ${esc(name)}">Apply</button>` : ""}
+    <button type="button" class="btn sm ghost" data-profile="remove" data-name="${esc(name)}" aria-label="Remove profile ${esc(name)}">Remove</button></div>`).join("");
+  return `<section class="card" aria-labelledby="mon-profiles-title"><div class="card-head">
+    <h2 id="mon-profiles-title">Monitor profiles</h2><div class="spacer"></div>
+    ${MON.canSave ? `<button type="button" class="btn sm ghost" data-profile="save">Save profile</button>` : ""}</div>${rows}</section>`;
+}
 function renderMonitors() {
   const el = $("#mon-list");
   if (!MON.list) { el.innerHTML = `<div class="card muted small">Asking your screens…</div>`; return; }
-  el.innerHTML = (MON.list.length ? MON.list.map(monCard).join("") : `<div class="card muted">No screen found.</div>`)
+  el.innerHTML = monProfiles() + (MON.list.length ? MON.list.map(monCard).join("") : `<div class="card muted">No screen found.</div>`)
     + `<div class="mon-foot"><span class="muted small">Lanes sets the same controls as the monitor's own buttons, and a picture layer that works on any screen. Input switching and factory reset are left out on purpose.</span><div class="spacer"></div>
        <button class="btn sm" id="mon-again">${icon("activity")}Ask again</button></div>`;
 }
-async function loadMonitors(fresh = false) {
-  if (MON.loading) return;
-  MON.loading = true;
-  try { MON.list = await call("mon_list", fresh); }
-  catch (e) { MON.list = MON.list || []; toast("Couldn't read the screens this time. Press Ask again."); }
-  finally { MON.loading = false; }
+async function loadMonitors(fresh = false, afterChange = false) {
+  if (MON.loading && !afterChange) return;
+  // A scan started before a profile write cannot report the result of that write.
+  const request = {};
+  MON.loading = request;
+  try {
+    const state = await call("mon_profile_state", fresh);
+    if (MON.loading !== request) return;
+    MON.list = state.screens;
+    MON.profiles = state.profiles;
+    MON.canSave = state.can_save;
+  }
+  catch (e) {
+    if (MON.loading !== request) return;
+    MON.list = MON.list || [];
+    toast("Couldn't read the screens this time. Press Ask again.");
+  }
+  finally { if (MON.loading === request) MON.loading = false; }
   if (tab === "monitors") renderMonitors();
 }
 function monApply(card, m, vals) {  // show what the monitor now reports, without redrawing a slider being dragged
@@ -2677,6 +2700,38 @@ function monChanged(card, m) {
   m.changed = true; m.look = null;
   $("[data-mon=restore]", card).disabled = false;
   $$("[data-look].primary", card).forEach(b => b.classList.remove("primary"));
+}
+async function runMonProfile(button) {
+  if (MON.profileBusy) return;
+  const { profile, name } = button.dataset;
+  const focused = document.activeElement === button;
+  MON.profileBusy = true;
+  try {
+    let message;
+    if (profile === "save") {
+      const fields = await modal({ title: "Save monitor profile", ok: "Save", body: "Saves each available screen’s brightness and picture slider settings together.",
+        fields: [{ label: "Name", placeholder: "Evening", maxLength: 24 }] });
+      if (!fields?.[0].trim()) return;
+      message = await call("mon_profile_save", fields[0].trim()) ? "Monitor profile saved." : "Couldn't save the profile. Use a new name and connect at least two supported screens.";
+    } else if (profile === "remove") {
+      if (!(await modal({ title: `Remove profile ${name}?`, ok: "Remove", danger: true }))) return;
+      message = await call("mon_profile_remove", name) ? "Monitor profile removed." : "Couldn't remove the profile.";
+    } else {
+      const result = await call("mon_profile_apply", name);
+      message = result ? `${result.applied} applied, ${result.partial} partly applied, ${result.failed} failed, ${result.missing} unavailable.`
+        : "Couldn't apply the profile.";
+    }
+    await loadMonitors(false, true);
+    toast(message, 5500);
+  } catch { /* call already showed the error */ }
+  finally {
+    MON.profileBusy = false;
+    if (focused && tab === "monitors" && !button.isConnected && document.activeElement === document.body) {
+      const buttons = $$("#mon-list [data-profile]");
+      const replacement = buttons.find(b => b.dataset.profile === profile && b.dataset.name === name);
+      (replacement || buttons[0] || $("#mon-again"))?.focus({ preventScroll: true });
+    }
+  }
 }
 function wireMonitors() {
   const root = $("#mon-list");
@@ -2719,6 +2774,8 @@ function wireMonitors() {
     if (t.dataset.p) sendPic(card, m, t.dataset.p, t.value); else send(card, m, k, t.value);
   });
   root.addEventListener("click", async e => {
+    const profile = e.target.closest("[data-profile]");
+    if (profile) return runMonProfile(profile);
     if (e.target.closest("#mon-again")) { MON.list = null; renderMonitors(); return loadMonitors(true); }
     const [card, m] = of(e);
     if (!m) return;
