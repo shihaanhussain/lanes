@@ -5,7 +5,7 @@ import os
 import stat
 import sys
 import time
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, sys.argv[1])
 work = Path(sys.argv[2]).resolve()
@@ -77,11 +77,108 @@ small.write_bytes(b"secret")
 with patch.object(fp, "RESERVE", 10**20):
     assert run(small, dest)["state"] == "Stopped"
 assert not (dest / small.name).exists()
-with small.open("rb") as opened:
-    info = fp.lockers(str(small))
-    assert "apps" in info, info
-    assert any(a["pid"] == os.getpid() for a in info["apps"]), info
-assert fp.lockers(str(src)).get("error")
+# Never race a changed ancestor during path checks or the Windows query.
+probe = work / "rename-test"
+probe.mkdir()
+leaf = probe / "locked.txt"
+leaf.write_bytes(b"fixture")
+def assert_pinned():
+    moved = work / "renamed"
+    try:
+        probe.rename(moved)
+    except PermissionError:
+        return
+    moved.rename(probe)
+    raise AssertionError("A checked ancestor could be replaced")
+
+lstat = os.lstat
+def checked_stat(item, **kw):
+    if item == leaf:
+        assert_pinned()
+    return lstat(item, **kw)
+
+with patch.object(fp.os, "lstat", side_effect=checked_stat):
+    assert fp._safe(leaf) == leaf
+assert fp.state()["source_is_file"] is True
+
+def report_apps(handle, needed, count, results, reasons):
+    if results is None:
+        needed._obj.value = 4
+        return 234
+    assert count._obj.value == len(results) == 4
+    for index, (pid, name) in enumerate(((42, "<Test app>"), (42, "<Test app>"), (42, "Second service"), (51, ""))):
+        results[index].process.pid = pid
+        results[index].name = name
+    return 0
+
+
+def report_count(total, code):
+    def get_list(handle, needed, count, results, reasons):
+        needed._obj.value = count._obj.value = total
+        return code
+    return get_list
+
+
+rm = Mock(spec_set=["RmStartSession", "RmRegisterResources", "RmGetList", "RmEndSession"])
+rm.RmStartSession.return_value = rm.RmRegisterResources.return_value = 0
+with patch.object(fp.ct, "WinDLL", return_value=rm) as load, patch.object(
+        fp.store, "put", side_effect=AssertionError("lock lookup wrote settings")), patch.object(
+        fp.store, "delete", side_effect=AssertionError("lock lookup deleted settings")):
+    for bad in (str(src), str(src / "missing"), str(small) + ":stream", r"X:\\a\\..\\b",
+                "X" * 1025, None, {}, r"\\\\server\\share\\file", r"\\\\?\\C:\\file", "C:\\nul\\file",
+                "C:\\a\x00b"):
+        assert fp.lockers(bad).get("error"), bad
+    load.assert_not_called()
+
+    # Reject a mapped drive before resolving or reading any path on it.
+    with patch.object(fp.ct.windll.kernel32, "GetDriveTypeW", return_value=4), patch.object(
+            fp.filer, "_allowed", side_effect=AssertionError("resolved a remote path")), patch.object(
+            fp.os, "lstat", side_effect=AssertionError("read a remote path")):
+        assert "local disk" in fp.lockers(r"X:\\sample.txt")["error"]
+    load.assert_not_called()
+
+    with patch.object(fp.os, "lstat", side_effect=checked_stat):
+        rm.RmGetList.side_effect = lambda *args: (assert_pinned(), 0)[1]
+        assert fp.lockers(str(leaf)) == {"apps": []}
+    probe.rename(work / "released")
+    load.reset_mock()
+    rm.reset_mock()
+    # Stop at the first reparse point before following it.
+    attrs = fp._attributes
+    with patch.object(fp, "_attributes", side_effect=lambda h: attrs(h) | stat.FILE_ATTRIBUTE_REPARSE_POINT), patch.object(
+            fp.os, "lstat", side_effect=AssertionError("read through a junction")):
+        assert "junctions" in fp.lockers(str(leaf))["error"]
+    load.assert_not_called()
+
+    with fp._lock_query:
+        assert "already running" in fp.lockers(str(small))["error"]
+    load.assert_not_called()
+
+    rm.RmGetList.side_effect = report_apps
+    assert fp.lockers(str(small)) == {"apps": [{"pid": 42, "name": "<Test app>"}, {"pid": 42, "name": "Second service"}, {"pid": 51, "name": "Process"}]}
+    load.assert_called_once_with("rstrtmgr.dll", winmode=0x800)
+    handle, size, paths, app_count, app_ids, service_count, services = rm.RmRegisterResources.call_args.args
+    assert (size, list(paths), app_count, app_ids, service_count, services) == (1, [str(small)], 0, None, 0, None)
+    rm.RmEndSession.assert_called_once_with(handle)
+
+    for count, code, expected in ((0, 0, {"apps": []}), (5, 0, "invalid"),
+                                  (2**32 - 1, 234, "too many"), (1, 234, "list changed"),
+                                  (0, 5, "denied")):
+        rm.RmEndSession.reset_mock()
+        rm.RmGetList.reset_mock(side_effect=True)
+        rm.RmGetList.side_effect = report_count(count, code)
+        result = fp.lockers(str(small))
+        assert (expected == result if isinstance(expected, dict) else expected in result["error"]), result
+        assert rm.RmGetList.call_count == (4 if expected == "list changed" else 1)
+        rm.RmEndSession.assert_called_once()
+
+    rm.RmEndSession.reset_mock()
+    rm.RmGetList.reset_mock()
+    rm.RmRegisterResources.return_value = 5
+    assert "denied" in fp.lockers(str(small))["error"]
+    rm.RmGetList.assert_not_called()
+    rm.RmEndSession.assert_called_once()
+    assert fp._timer is None and not fp.busy()
 # Never publish a tampered partial. Keep it available for manual recovery.
 other = src / "other.bin"
 other.write_bytes(big.read_bytes())

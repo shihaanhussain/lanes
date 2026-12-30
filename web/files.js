@@ -190,8 +190,8 @@ const fxMenu = () => {
   const s = fxChosen(), one = s.length === 1, r = s[0];
   return !s.length ? [{ label: "New folder", run: FX_DO.new }, { label: "Paste", off: !FX.clip, run: FX_DO.paste }, { label: "Show in File Explorer", run: FX_DO.show }]
     : [...(one ? [{ label: r.dir ? "Open in a new tab" : "Open", run: FX_DO.open }, ...(FX.hits ? [{ label: "Go to its folder", run: () => fxGo(fxChain(fxUp(r.path)), { sel: [r.path] }) }] : [])] : []), { label: "Cut", run: () => fxClip(true) }, { label: "Copy", run: () => fxClip(false) }, { label: "Copy to…", run: FX_DO.copy }, { label: "Move to…", run: FX_DO.move }, "-",
-      ...(one ? [{label:"Back up or resume copy",run:()=>fxPower(r.path)}] : []),
-      ...(one && !r.dir ? [{label:"Who is using this file?",run:()=>fxPower(r.path,true)}] : []),
+      ...(one ? [{label:"Back up or resume copy",run:()=>fxPower(r.path,!r.dir&&!r.cloud)}] : []),
+      ...(one && !r.dir && !r.cloud && typeof api?.power_lockers==="function" ? [{label:"Who is using this file?",run:()=>fxLocks(r.path)}] : []),
       ...(one && !r.dir && /\.(?:7z(?:\.\d{3,})?|rar|r\d\d)$/i.test(r.name) ? [{label:"Extract archive…",run:()=>fxArchives(r.path)}] : []),
       { label: "Rename", run: FX_DO.rename }, one && r.ext === "zip" ? { label: "Unzip", run: FX_DO.unzip } : { label: "Zip", run: FX_DO.zip },
       ...(one && fxImage(r)?[{label:"Open with default app",run:async()=>{const why=await call("files_open",r.path);if(why)toast(why);}}]:[]),
@@ -465,7 +465,7 @@ async function fxArchives(path=null){
 }
 $("#fx-archives")?.addEventListener("click",()=>fxArchives());
 
-async function fxPower(initial="", inspect=false) {
+async function fxPower(initial="", initialIsFile=false) {
   if ($("#fx-power-panel")) return;
   const dialog=document.createElement("dialog");
   dialog.id="fx-power-panel";
@@ -484,13 +484,13 @@ async function fxPower(initial="", inspect=false) {
     <progress hidden max="100" value="0" aria-label="Current file"></progress>
     <div id="fp-result"></div>
     <div class="acts"><button class="btn ghost" data-fp="recover" hidden>Recover from backup…</button>
-    <button class="btn ghost" data-fp="locks">Who is using this file?</button>
+    <button class="btn ghost" data-fp="locks" hidden>Who is using this file?</button>
     <button class="btn" data-fp="show">Show backup</button>
     <button class="btn" data-fp="stop">Pause</button>
     <button class="btn primary" data-fp="run">Copy now</button></div>`;
   document.body.append(dialog);
   const q=s=>dialog.querySelector(s), button=s=>q('[data-fp="'+s+'"]');
-  let source="", folder="", running=false, scheduled=false, pending=false, available=false, timer;
+  let source="", sourceIsFile=false, folder="", running=false, scheduled=false, pending=false, available=false, timer;
   const hourly=q("#fp-hourly"), result=q("#fp-result"), bar=q("progress");
   button("recover").onclick=()=>fxRecover();
   function controls(){
@@ -504,7 +504,8 @@ async function fxPower(initial="", inspect=false) {
     button("run").disabled=pending||running||!source||!folder;
     button("run").textContent=scheduled?"Sync now":hourly.checked?"Start hourly backup":"Copy / resume";
     button("show").disabled=pending||!folder;
-    button("locks").disabled=pending||!source;
+    button("locks").hidden=typeof api?.power_lockers!=="function"||(!sourceIsFile&&typeof api?.power_pick!=="function");
+    button("locks").disabled=pending;
     button("recover").hidden=!available||running;
     button("recover").disabled=pending;
   }
@@ -516,6 +517,7 @@ async function fxPower(initial="", inspect=false) {
     running=!!r.busy;
     if(first){
       source=running||scheduled?r.source||"":initial||r.source||"";
+      sourceIsFile=!running&&!scheduled&&initial?initialIsFile:r.source_is_file===true;
       folder=r.folder||"";
       hourly.checked=scheduled;
     }
@@ -534,15 +536,12 @@ async function fxPower(initial="", inspect=false) {
     try{render(await call("power_state"));}
     catch{result.textContent="Could not refresh. Close and reopen File Power.";}
   }
-  async function locks(path){
-    const r=await call("power_lockers",path);
-    result.textContent=r.error||r.apps.map(a=>a.name+" (PID "+a.pid+")").join(" · ")||"Windows reported no applications using this file.";
-  }
   dialog.addEventListener("close",()=>{clearTimeout(timer);dialog.remove();});
   dialog.addEventListener("click",async e=>{
     const action=e.target.closest("[data-fp]")?.dataset.fp;
     if(action==="close")return dialog.close();
     if(!action||action==="recover"||pending)return;
+    if(action==="locks")return fxLocks(sourceIsFile?source:"");
     pending=true;
     controls();
     result.textContent="";
@@ -550,12 +549,14 @@ async function fxPower(initial="", inspect=false) {
       if(action==="run")render(await call("power_start",source,folder,hourly.checked));
       else if(action==="stop"){hourly.checked=false;render(await call("power_pause"));}
       else if(action==="show")await call("files_open",folder);
-      else if(action==="locks")await locks(source);
       else {
         const path=await call(action==="file"?"power_pick":"pick_folder");
         if(path){
           if(action==="folder")folder=path;
-          else source=path;
+          else {
+            source=path;
+            sourceIsFile=action==="file";
+          }
           if(action==="file")hourly.checked=false;
         }
       }
@@ -568,9 +569,94 @@ async function fxPower(initial="", inspect=false) {
   controls();
   try{
     render(await call("power_state"),true);
-    if(inspect&&initial)await locks(initial);
   }catch{result.textContent="File Power is unavailable.";}
   finally{pending=false;controls();}
+}
+
+function fxLocks(initial="") {
+  if ($("#fx-lock-panel") || typeof api?.power_lockers!=="function") return;
+  const dialog=document.createElement("dialog");
+  dialog.id="fx-lock-panel";
+  dialog.className="modal";
+  dialog.setAttribute("aria-labelledby","fx-lock-title");
+  dialog.setAttribute("aria-describedby","fx-lock-help");
+  dialog.innerHTML=`<div class="card-head"><h3 id="fx-lock-title">Who is using this file?</h3></div>
+    <p id="fx-lock-help">Windows can only identify some applications using a file. Results can change at any time.</p>
+    <p><output id="fx-lock-file" aria-label="Selected file" style="overflow-wrap:anywhere"></output></p>
+    <p role="status"></p>
+    <ul hidden style="overflow-wrap:anywhere"></ul>
+    <div class="acts">
+      <button class="btn ghost" data-lock="close">Close</button>
+      <button class="btn" data-lock="pick" aria-describedby="fx-lock-file" hidden>Choose file…</button>
+      <button class="btn primary" data-lock="check" aria-describedby="fx-lock-file" hidden>Check file</button>
+    </div>`;
+  const q=selector=>dialog.querySelector(selector);
+  const source=q("output"), status=q('[role="status"]'), apps=q("ul");
+  const close=q('[data-lock="close"]'), pick=q('[data-lock="pick"]'), check=q('[data-lock="check"]');
+  let pending=false;
+
+  source.value=initial;
+  pick.hidden=typeof api?.power_pick!=="function";
+  check.hidden=!source.value;
+  (initial||pick.hidden?close:pick).autofocus=true;
+
+  function clearResults() {
+    apps.replaceChildren();
+    apps.hidden=true;
+    status.textContent="";
+  }
+
+  async function act(action) {
+    if (!dialog.open || pending || action.hidden) return;
+    pending=true;
+    for (const button of [pick,check]) button.setAttribute("aria-disabled","true");
+    try {
+      if (action===pick) {
+        const selected=await call("power_pick");
+        if (!dialog.open || !selected) return;
+        source.value=selected;
+        check.hidden=false;
+        check.textContent="Check file";
+        clearResults();
+        return;
+      }
+
+      clearResults();
+      status.textContent="Checking with Windows…";
+      const result=await call("power_lockers",source.value);
+      if (!dialog.open) return;
+      check.textContent="Check again";
+      if (result?.error) {
+        status.textContent=result.error;
+        return;
+      }
+      for (const app of result.apps) {
+        const row=document.createElement("li");
+        row.textContent=app.name+" (PID "+app.pid+")";
+        apps.append(row);
+      }
+      apps.hidden=!result.apps.length;
+      status.textContent=result.apps.length
+        ? "Windows reported "+fxN(result.apps.length,"application")+" using this file."
+        : "Windows reported no applications using this file.";
+    } catch {
+      if (dialog.open) {
+        clearResults();
+        status.textContent=action===pick?"Could not choose a file.":"Could not check this file.";
+      }
+    } finally {
+      pending=false;
+      for (const button of [pick,check]) button.removeAttribute("aria-disabled");
+    }
+  }
+
+  dialog.addEventListener("close",()=>dialog.remove());
+  close.onclick=()=>dialog.close();
+  pick.onclick=()=>act(pick);
+  check.onclick=()=>act(check);
+  document.body.append(dialog);
+  dialog.showModal();
+  if (initial) act(check);
 }
 
 function fxRecover() {
