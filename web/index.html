@@ -1006,7 +1006,13 @@
           <button class="btn sm" id="bk-apply" disabled>Apply</button>
         </div>
         <p class="small muted" role="status" id="bk-status"></p>
-        <p class="small muted" role="status" id="bk-recover-status"></p></div>
+        <p class="small muted" role="status" id="bk-recover-status"></p>
+        <div class="setting">
+          <div class="txt"><div><label for="bk-daily">Daily backup</label></div>
+            <div id="bk-daily-help">Save a backup on this PC once a day while Lanes is running.</div></div>
+          <label class="switch"><input type="checkbox" id="bk-daily" aria-describedby="bk-daily-help bk-daily-status" disabled><span></span></label>
+        </div>
+        <p class="small muted" role="status" id="bk-daily-status"></p></div>
       <div class="card">
         <div class="card-head"><h2>Updates</h2><span class="sub" id="s-ver"></span><div class="spacer"></div>
           <button class="btn sm ghost" id="s-releases"><svg class="i"><use href="#ext"/></svg>Releases</button>

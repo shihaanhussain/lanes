@@ -26,6 +26,7 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_HOME"]=_scratch.name
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
+import backup_schedule
 import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies, tweaks, gpu, hw, startup, vibrance, updater, cleaner, monitors, mousecurve, gamescreen, disks, battery, modelook, temps, netuse, installed, mousedpi, machine, tobin, junk, finder, fetch, filedl, dltools, ramkeep, tune, boxes, tidy, cli, pagecache, reddit, siteview, speed, browserlink, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
@@ -443,6 +444,7 @@ class Api(controls.Controls):
         self._plug=power_policy.PlugSwitch()
         self._activation_lock=threading.RLock()
         self._keep_picker_lock = threading.Lock()
+        self._backup_schedule = backup_schedule.BackupSchedule(store.DB)
         self._drive_lock = threading.Lock()
         self._drive_at, self._drive_level, self._drive_reading = 0.0, None, False
         self._drive_alerts = None
@@ -2697,7 +2699,10 @@ class Api(controls.Controls):
         return out
 
     def backup_status(self):
-        return store.backup_status()
+        return dict(store.backup_status(), schedule=self._backup_schedule.status())
+
+    def backup_schedule_set(self, enabled):
+        return self._backup_schedule.set_enabled(enabled)
 
     def history_backups(self):
         try:
@@ -3150,6 +3155,7 @@ def quit_all():
             attempt("tray timer", API._page.stop)
         if "vpn_retry" in sys.modules:
             attempt("VPN reconnect", sys.modules["vpn_retry"].stop)
+        attempt("daily backup", API._backup_schedule.stop)
         attempt("reconnect", endpoint_tools.cancel_all)
         attempt("search", finder.stop)
         attempt("downloads", fetch.stop)
@@ -3405,6 +3411,7 @@ def main():
         if QUITTING[0]:
             return True
         if ctypes.windll.user32.GetSystemMetrics(0x2000):  # Windows is shutting down or signing out
+            API._backup_schedule.stop()
             controls.close_meter()
             # don't hold it up, and put things back now: apps resumed, the mode's Windows changes undone
             QUITTING[0] = True
@@ -3454,6 +3461,8 @@ def main():
         log_crash("refresh rate", repr(e))
     API.start_stop()  # Lanes starts with the window
     API._load_drive_alerts()
+    if "--selftest" not in sys.argv:
+        API._backup_schedule.start()
     if "--selftest" not in sys.argv and store.get("file_power_plan"):
         import file_power
         file_power.schedule()

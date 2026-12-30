@@ -310,15 +310,66 @@ function renderJobs() {
   $("#jobs").hidden = !S.jobs.length;
 }
 
+let backupScheduleRevision = 0;
+let savingBackupSchedule = false;
+
+function renderBackupSchedule(schedule) {
+  if (!schedule) return;
+  const box = $("#bk-daily");
+  box.checked = schedule.on;
+  box.disabled = !schedule.available;
+  const status = $("#bk-daily-status");
+  if (status.textContent !== schedule.message) status.textContent = schedule.message;
+}
+
+async function changeBackupSchedule(event) {
+  const box = event.currentTarget;
+  const wanted = box.checked;
+  const focused = document.activeElement === box;
+  backupScheduleRevision++;
+  savingBackupSchedule = box.disabled = true;
+  pollDailyBackup.stop();
+  try {
+    const result = await call("backup_schedule_set", wanted);
+    if (typeof result?.on !== "boolean" || typeof result.available !== "boolean") throw new Error("Schedule unavailable");
+    renderBackupSchedule(result);
+  } catch {
+    box.checked = !wanted;
+    box.disabled = false;
+    $("#bk-daily-status").textContent = "Could not change the daily backup schedule.";
+  } finally {
+    backupScheduleRevision++; // Discard status requests started during the toggle.
+    savingBackupSchedule = false;
+    if (box.checked && !box.disabled) pollDailyBackup();
+    if (focused && document.activeElement === document.body) box.focus({ preventScroll: true });
+  }
+}
+
 async function loadBackupStatus(preserveLimit = false) {
   const rev = loadBackupStatus.rev = (loadBackupStatus.rev || 0) + 1;
+  const scheduleRev = backupScheduleRevision;
   const info = await call("backup_status");
   if (!info || rev !== loadBackupStatus.rev) return;
+  if (!savingBackupSchedule && scheduleRev === backupScheduleRevision) renderBackupSchedule(info.schedule);
   if (!preserveLimit) $("#bk-limit").value = String(info.limit);
   $("#bk-limit").disabled = $("#bk-apply").disabled = false;
-  $("#bk-recover").hidden = !info.backups;
-  $("#bk-status").textContent = info.count + " sessions saved · " + info.backups + " automatic backups. A full restore resets the limit to Keep all.";
+  renderBackupHistory(info);
+  return info;
 }
+
+function renderBackupHistory(info) {
+  $("#bk-recover").hidden = !info.backups;
+  const status = $("#bk-status");
+  const message = info.count + " sessions saved · " + info.backups + " automatic backups. A full restore resets the limit to Keep all.";
+  if (status.textContent !== message) status.textContent = message;
+}
+
+const pollDailyBackup = pagePoll("settings", 60_000, () => call("backup_status"), info => {
+  if (!info) return false;
+  renderBackupSchedule(info.schedule);
+  renderBackupHistory(info);
+  return info.schedule?.on;
+});
 
 async function recoverSessionHistory() {
   const status = $("#bk-recover-status");
@@ -3247,7 +3298,13 @@ function showTab(v) {
   }
   if (v === "vibrance") loadVib();
   if (v === "smooth") { loadSmooth(); loadHistory(); }
-  if (v === "settings") { loadBackupStatus(); loadCli(); loadBrowser(); loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver(); }
+  if (v === "settings") {
+    pollDailyBackup.stop();
+    loadBackupStatus().then(info => {
+      if (info?.schedule?.on && !savingBackupSchedule && $("#bk-daily").checked) pollDailyBackup();
+    });
+    loadCli(); loadBrowser(); loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver();
+  }
   if (v === "focus") renderPomo();
   if (v === "clean" && !CL.scan) loadClean();
   if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); wireDriveAlerts(); loadBattery(); loadJunk(); }
@@ -4374,6 +4431,7 @@ wirePC();
     const r = await call("backup_import"); if (r) { toast(r, 5000); await loadBackupStatus(); }
   });
   $("#bk-recover").onclick = e => busy(e.currentTarget, recoverSessionHistory);
+  $("#bk-daily").onchange = changeBackupSchedule;
   // settings
   for (const name of ["boot", "focus"]) {
     const box = $("#s-" + name);

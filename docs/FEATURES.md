@@ -74,6 +74,15 @@ documents and edits to interactive or signed forms are unsupported. See the
 - **Your history and backups**: Lanes keeps every session unless you set a limit in Settings, and backs up its database before an upgrade.
 - **Light when you're not using it**: Home's moving background rests after ten seconds. In the tray the window goes to sleep, and after ten minutes it gives its memory back, unless you left something unfinished.
 
+In **Settings → Backup**, turn on **Daily backup** to save a verified copy of your Lanes settings and
+session history in **Open backups**. The first copy is due 24 hours after you turn it on. Lanes can
+run the backup while it is in the tray. If it was closed when a copy was due, it makes one copy the
+next time it opens. After a failure, Lanes retries in an hour while it is running. Turn the same
+switch off to stop the schedule. Daily backups are off by default and copies stay on this PC until
+you remove them. A full restore keeps the schedule for this profile. The daily scheduler skips
+redirected backup folders and leaves at least 1 GiB or the size of the database free, whichever
+is larger. If the Windows clock changes, Lanes checks the deadline within five minutes while awake.
+
 In **Settings → Backup**, choose **Recover session history…**, select an automatic backup, and choose **Recover sessions**. Lanes adds missing sessions and keeps your current history, settings and Undo records. You can retry the same backup without adding duplicates. If recovery would exceed your history limit, choose **Keep all** and apply it before retrying. The picker offers up to 25 recent automatic backups. It accepts snapshots up to 128 MiB with up to 20,000 sessions and 8 MiB of session data, capped at 64 KiB per session. **Restore…** is the full-restore action for a saved backup.
 
 ## Graphics Studio
