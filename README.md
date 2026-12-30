@@ -119,6 +119,16 @@ pythonw -B lanes_app.pyw --selftest report.json
 
 </details>
 
+## Recover an interrupted download
+
+In **Downloads**, choose **Resume** or **Try again**. Lanes carries on from the saved bytes when the site
+confirms the same file version (a strong ETag, or a Last-Modified date) and the same size, and checks that every
+piece it gets back is the piece it asked for. Saved bytes that were damaged on the drive are fetched again. If the old link has run out, **New link** carries on the same way.
+
+If the site says the file changed, Lanes keeps what you have and offers **Start a fresh copy**, which downloads
+again beside it. A site that can't resume starts again from 0. To be sure of a finished file, use **Check** with
+the checksum its publisher gives.
+
 ## Privacy
 
 Lanes has no account, adverts or usage tracking, and nothing about you or your PC is sent to its makers.

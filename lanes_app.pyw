@@ -1050,6 +1050,9 @@ class Api(controls.Controls):
     def dl_relink(self, job, url):
         return fetch.relink(job, url)
 
+    def dl_fresh_copy(self, job):
+        return fetch.fresh_copy(job)
+
     def dl_after(self, what):
         return fetch.set_after(str(what or ""))
 

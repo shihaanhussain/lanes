@@ -35,6 +35,14 @@ class Site(http.server.BaseHTTPRequestHandler):
         with LK:
             S["now"] += 1; S["most"] = max(S["most"], S["now"])
         try:
+            if path == "/unexpected-target":
+                S["redirect_target"] = True
+            if path == "/moving.exe" and self.headers.get("If-Range"):
+                self.send_response(302); self.send_header("Location", L + "/unexpected-target"); self.send_header("Content-Length", "0"); self.end_headers(); return
+            if path == "/bracket":
+                self.send_response(302); self.send_header("Location", L + "/file[1].exe?sig=a|b"); self.send_header("Content-Length", "0"); self.end_headers(); return
+            if path == "/alias":
+                self.send_response(302); self.send_header("Location", L + "/set.exe"); self.send_header("Content-Length", "0"); self.end_headers(); return
             if path == "/inside":
                 self.send_response(302); self.send_header("Location", "http://192.168.1.1/admin"); self.send_header("Content-Length", "0"); self.end_headers(); return
             if path == "/gone":
@@ -69,7 +77,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Disposition", "attachment; filename*=UTF-8''..%5C..%2Fcaf%C3%A9%20set%E2%80%AEup.exe")
             self.end_headers()
             if not first and cut:
-                self.wfile.write(DATA[a:a + (b - a) // 2]); self.wfile.flush(); self.connection.close(); return
+                self.wfile.write(DATA[a:a + (b - a) // 2]); self.wfile.flush(); self.close_connection = True; return
             for k in range(a, b + 1, 65536):
                 self.wfile.write(DATA[k:min(k + 65536, b + 1)])
                 time.sleep(S["slow"])
@@ -141,13 +149,19 @@ try:
 except ValueError as e:
     said = str(e)
 check("a web page is never saved as if it were the file", "web page instead" in said, said)
-w = WORK / "again"
-w.mkdir()
-check("no part yet means nothing to lose", filedl.continues(L + "/set.exe", str(w)) is None)
-(w / "data.json").write_text(json.dumps({"same": S["etag"], "total": len(DATA), "piece": filedl.PIECE, "got": [5]}))
-check("a new link to the same file is recognised", filedl.continues(L + "/other-name.exe", str(w)) is True)
-(w / "data.json").write_text(json.dumps({"same": '"else"', "total": len(DATA), "piece": filedl.PIECE, "got": [5]}))
-check("a link to another file is not", filedl.continues(L + "/set.exe", str(w)) is False)
+check("no part yet means nothing to lose", filedl.continues(L + "/set.exe", str(WORK / "a-new-job")) is None)
+w = WORK / "a"
+fetch.check_url = lambda u: u if u.startswith(L + "/") else real_check(u)
+try:
+    check("a new link resolving to the original resource is recognised", filedl.continues(L + "/alias", w) is True)
+    part, _ = run("/moving.exe", "moving")
+    check("a piece sent elsewhere is never followed; the file comes whole instead", same(part) and not S.get("redirect_target"))
+finally:
+    fetch.check_url = real_check
+check("a renewed link to the same version carries on", filedl.continues(L + "/set.exe?token=new", w) is True)
+S["etag"] = '"else"'
+check("a link to another version does not", filedl.continues(L + "/set.exe", w) is False)
+S["etag"] = '"one"'
 check("a web page is told apart from a file", filedl.sniff(L + "/page")["page"] and not filedl.sniff(L + "/set.exe")["page"])
 
 # stop half way, then carry on
@@ -157,7 +171,11 @@ import subprocess
 code = f"import sys; sys.path.insert(0, {str(Path(sys.argv[1]).resolve())!r}); import filedl; filedl.PIECE = 1 << 20; filedl.run({L + '/set.exe'!r}, {str(w)!r}, lambda **k: None, filedl.Pace(700_000))"
 p = subprocess.Popen([sys.executable, "-B", "-c", code], creationflags=0x08000000)
 end = time.time() + 20
-had = lambda: sum(json.loads((w / "data.json").read_text())["got"]) if (w / "data.json").exists() else 0
+def had():
+    try:
+        return sum(json.loads((w / "data.json").read_text())["got"])
+    except (FileNotFoundError, PermissionError):  # not written yet, or being replaced this moment
+        return 0
 while time.time() < end and had() < 1_000_000:
     time.sleep(0.1)
 p.kill(); p.wait()
@@ -169,18 +187,83 @@ check("after being killed it carries on where it stopped", same(w / "data.part")
 run("/set.exe", "f")
 check("nothing is fetched twice", S["seen"] == [])
 S["etag"] = '"two"'
-run("/set.exe", "f")
-check("a file that changed on the site starts again", sum(b - a + 1 for a, b in S["seen"]) == len(DATA) and same(w / "data.part"))
-for junk in ("{", "[]", json.dumps({"same": '"two"', "total": len(DATA), "piece": 1 << 20, "got": [9 ** 9] * 6}), json.dumps({"same": '"two"', "total": len(DATA), "piece": 1 << 20, "got": [-1] * 6})):
+checkpoint = w.joinpath("data.json").read_bytes()
+check("a changed file leaves the checkpoint and bytes intact",
+      isinstance(fails(run, "/set.exe", "f"), filedl.RecoveryBlocked)
+      and w.joinpath("data.json").read_bytes() == checkpoint and same(w / "data.part") and not S["seen"])
+check("a site that stops supporting ranges leaves the partial intact",
+      isinstance(fails(run, "/plain.bin", "f"), filedl.RecoveryBlocked) and same(w / "data.part"))
+for junk in ("{", "[]", "[" * 1500, " " * (filedl.NOTE_LIMIT + 1),
+             json.dumps({"same": '"one"', "total": len(DATA), "piece": filedl.PIECE, "got": [5] * 6})):
     (w / "data.json").write_text(junk)
-    run("/set.exe", "f")
-    check("a damaged note starts again: " + junk[:12], same(w / "data.part") and len(S["seen"]) == 6)
-(w / "data.part").write_bytes(DATA[:1000])
+    check("an invalid or old checkpoint is preserved: " + junk[:12],
+          isinstance(fails(run, "/set.exe", "f"), filedl.RecoveryBlocked)
+          and (w / "data.json").read_text() == junk and same(w / "data.part") and not S["seen"])
+(w / "data.json").unlink()
+S["etag"] = '"one"'
+part, _ = run("/set.exe", "f")
+check("bytes no site can vouch for are simply fetched again", same(part) and len(S["seen"]) == 6)
+(w / "data.json").write_bytes(checkpoint)
+S["seen"].clear()
+run("/set.exe?token=new", "f")
+check("a job whose link was renewed fetches nothing twice", S["seen"] == [] and same(w / "data.part"))
+target = WORK / "elsewhere.txt"
+target.write_text("keep")
+(w / "data.new").unlink(missing_ok=True)
+os.link(target, w / "data.new")
 run("/set.exe", "f")
-check("a part file shorter than its note starts again", same(w / "data.part") and len(S["seen"]) == 6)
-S["etag"] = ""
-run("/set.exe", "g"); run("/set.exe", "g")
-check("without a way to tell it is the same file, it starts again", len(S["seen"]) == 6 and says[0]["resume"] is False)
+check("the note is never written through a planted link", target.read_text() == "keep")
+note = json.loads((w / "data.json").read_text())
+damaged = bytearray((w / "data.part").read_bytes())
+damaged[filedl.PIECE + 7] ^= 1
+(w / "data.part").write_bytes(damaged)
+S["seen"].clear()
+part, _ = run("/set.exe", "f")
+check("a piece damaged on the drive is fetched again, and only that one", same(part) and S["seen"] == [(filedl.PIECE, 2 * filedl.PIECE - 1)], S["seen"])
+free = filedl.shutil.disk_usage
+filedl.shutil.disk_usage = lambda d: type("U", (), {"free": 0})
+(w / "data.json").write_text(json.dumps({**note, "got": [0] * 5 + note["got"][5:], "crc": [0] * 5 + note["crc"][5:]}))
+part, _ = run("/set.exe", "f")
+check("room the part file already has isn't asked for twice", same(part))
+filedl.shutil.disk_usage = free
+(w / "data.json").write_text(json.dumps({"same": '"one"', "total": len(DATA), "piece": filedl.PIECE, "got": note["got"]}))
+S["seen"].clear()
+run("/set.exe", "f")
+check("a note from before 1.92 still carries on", S["seen"] == [])
+(w / "data.json").write_text(json.dumps({**note, "got": [5] * 6, "crc": None}))
+part = (w / "data.part").read_bytes()
+opened = filedl._open
+def other(url, span=None, same=None):
+    if same:
+        S["etag"] = '"two"'  # it changes between the question and the pieces
+    return opened(url, span, same)
+filedl._open = other
+said = fails(run, "/set.exe", "f")
+filedl._open = opened
+check("a file that changes under a resume offers a fresh copy", isinstance(said, filedl.RecoveryBlocked) and (w / "data.part").read_bytes() == part, said)
+(w / "data.json").write_bytes(checkpoint)
+(w / "data.part").write_bytes(DATA[:1000])
+S["etag"] = '"one"'
+check("a part file shorter than its note is preserved",
+      isinstance(fails(run, "/set.exe", "f"), filedl.RecoveryBlocked) and (w / "data.part").read_bytes() == DATA[:1000])
+for tag in ("", 'W/"one"', "unquoted"):
+    S["etag"] = tag
+    part, _ = run("/set.exe", "no-validator-" + str(len(tag)))
+    check("with nothing to tell versions apart it still comes in parts, without a note",
+          same(part) and len(S["seen"]) == 6 and says[0]["resume"] is False and not Path(part).with_name("data.json").exists())
+S["drop"] = 1
+part, _ = run("/set.exe", "no-validator-dropped")
+check("a dropped piece is tried again there too", same(part) and len(S["seen"]) == 7, S["seen"])
+Path(part).write_bytes(DATA[:3_000_000])
+free, filedl.shutil.disk_usage = filedl.shutil.disk_usage, lambda d: type("U", (), {"free": len(DATA) + 1000 - Path(part).stat().st_size})
+part, _ = run("/set.exe", "no-validator-dropped")
+filedl.shutil.disk_usage = free
+check("bytes of no use make room before the drive is measured", same(part))
+S["etag"] = '"one"'
+fetch.check_url = lambda u: u if u.startswith(L + "/") else real_check(u)
+part, _ = run("/bracket", "bracket")
+fetch.check_url = real_check
+check("a redirect to an address with brackets works", same(part) and len(S["seen"]) == 6)
 S["etag"] = '"one"'
 keep, filedl.shutil.disk_usage = filedl.shutil.disk_usage, lambda d: type("U", (), {"free": 100})
 check("a full drive is told before starting", "full" in fetch.plain_error(fails(run, "/set.exe", "h")) and S["seen"] == [])

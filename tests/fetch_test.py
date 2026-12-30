@@ -242,7 +242,7 @@ fetch.add(B + "slowfile", "file"); wait(lambda: job(B + "slowfile")["pct"] == 50
 f = job(B + "slowfile")["id"]
 check("a new link needs a stopped download", "Pause" in fetch.relink(f, B + "slownew"))
 fetch.pause(f); wait(lambda: not fetch._RUN["threads"])
-check("a link to another file is refused and changes nothing", "different" in fetch.relink(f, B + "other") and job(B + "slowfile")["state"] == "paused")
+check("a link to another file is refused and changes nothing", "saved bytes" in fetch.relink(f, B + "other") and job(B + "slowfile")["state"] == "paused")
 check("the right one carries on in the same part files", fetch.relink(f, B + "slownew") == "" and job(B + "slownew")["id"] == f and wait(lambda: job(B + "slownew")["state"] == "running") and (D / f".lanes-{f}").is_dir())
 fetch.cancel(f); wait(lambda: not fetch._RUN["threads"])
 fetch.add(B + "slowvid"); v = job(B + "slowvid")["id"]; fetch.pause(v)

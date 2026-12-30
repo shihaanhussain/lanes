@@ -7,7 +7,7 @@ the part files stay when Lanes closes, so downloads carry on the next time it op
 
 ffmpeg (joining the best picture and sound, making MP3) and Deno or Node (some YouTube videos) are used when the PC
 has them; without them the simpler choices still work."""
-import contextlib, hashlib, ipaddress, json, mimetypes, os, re, shutil, socket, subprocess, sys, threading, time, uuid
+import contextlib, hashlib, ipaddress, json, mimetypes, os, re, shutil, socket, subprocess, sys, threading, time, urllib.error, uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -234,8 +234,13 @@ def _probe(job):
 
 
 def _download(job, pace):
-    if job["kind"] == "file" or (job.get("auto") and (f := _sniff(job["url"])) and not (f["media"] and job["kind"] == "sound")):
-        part, name = filedl.run(job["url"], job["work"], _say, pace)
+    if job["kind"] == "file" or job.get("auto") and (
+            Path(job["work"], "data.part").is_file() or (f := _sniff(job["url"])) and not (f["media"] and job["kind"] == "sound")):
+        try:
+            part, name = filedl.run(job["url"], job["work"], _say, pace)
+        except filedl.RecoveryBlocked:
+            _say(title=job["title"], resume=False)
+            raise
         return _say(done=True, title=name, file=part, name=name)
     import yt_dlp
     last, had = [0.0], [None]
@@ -345,6 +350,9 @@ def worker_main():
         else:
             _download(job, pace)
     except Exception as e:
+        if isinstance(e, urllib.error.HTTPError):
+            e.close()
+            e = f"HTTP Error {e.code}"
         _say(ok=False, error=plain_error(e))
     sys.stdout.flush()
     os._exit(0)
@@ -530,7 +538,7 @@ KEPT = ("id", "url", "title", "kind", "fmt", "subs", "tags", "auto", "at", "fold
 def _save():
     with _SAVE:  # one at a time, so an older list never lands on top of a newer one
         with _LOCK:
-            rows = [{k: j[k] for k in KEPT} for j in JOBS]
+            rows = [{**{k: j[k] for k in KEPT}, **({"renewed": j["renewed"]} if j.get("renewed") else {})} for j in JOBS]
         store.put("dl_jobs", rows)
 
 
@@ -544,7 +552,7 @@ def _load():
             try:
                 assert re.fullmatch(r"[0-9a-f]{12}", r["id"]) and r["state"] in STATES and r["kind"] in KINDS and os.path.isabs(r["folder"])
                 assert r["fmt"] in (*VIDEO, *SOUND, AS_IS) and (not r["subs"] or SUBS.fullmatch(r["subs"])) and check_url(r["url"])
-                JOBS.append({**{k: r[k] for k in KEPT if k != "ref"}, "ref": check_url(r["ref"]) if r.get("ref") else "", "at": float(r["at"]), "state": "waiting" if r["state"] == "running" else r["state"], "speed": None, "eta": None})
+                JOBS.append({**{k: r[k] for k in KEPT if k != "ref"}, "ref": check_url(r["ref"]) if r.get("ref") else "", "renewed": check_url(r["renewed"]) if r.get("renewed") else "", "at": float(r["at"]), "state": "waiting" if r["state"] == "running" else r["state"], "speed": None, "eta": None})
             except (AssertionError, KeyError, TypeError, ValueError, AttributeError):
                 pass
 
@@ -555,6 +563,12 @@ def _work(job):
 
 def _clear(job):
     shutil.rmtree(_work(job), ignore_errors=True)  # only this job's own part files
+
+
+def _saved(job):
+    """A failed file download whose bytes can still be carried on. Only Remove clears it."""
+    return (job["kind"] == "file" and job["state"] == "failed"
+            and (os.path.isfile(os.path.join(_work(job), "data.json")) or not os.path.isdir(job["folder"])))  # or its drive is away
 
 
 def _manage():
@@ -608,7 +622,7 @@ def add(url, kind="best", title="", fmt="", subs="", tags=True, at=0, auto=False
         JOBS.append({"id": uuid.uuid4().hex[:12], "url": u, "title": str(title or u)[:200], "kind": kind, "fmt": fmt, "subs": str(subs or ""), "tags": bool(tags),
                      "auto": bool(auto), "ref": ref, "at": float(at or 0), "folder": destination or folder(), "state": "waiting", "pct": None, "speed": None, "eta": None, "size": 0,
                      "resume": True, "file": None, "error": None, "t": time.time()})
-        old = [j for j in JOBS if j["state"] not in LIVE]
+        old = [j for j in JOBS if j["state"] not in LIVE and not _saved(j)]
         for j in old[:max(0, len(old) - KEEP)]:
             JOBS.remove(j)
             _clear(j)
@@ -776,21 +790,48 @@ def relink(job_id, url):
         u = check_url(url)
     except ValueError as e:
         return str(e)
-    can = lambda j: j and j["kind"] == "file" and j["state"] in ("paused", "failed")
-    j = next((x for x in JOBS if x["id"] == job_id), None)
-    if not can(j):
-        return "Pause the download first."
-    out = _ask({"do": "same", "url": u, "work": _work(j)}, 60)
+    def stopped(j):
+        return (j and j["kind"] == "file" and j["state"] in ("paused", "failed")
+                and j["id"] not in _RUN["threads"])
+
+    with _LOCK:
+        j = next((x for x in JOBS if x["id"] == job_id), None)
+        if not stopped(j):
+            return "Pause the download first."
+        old_url, old_state = j["url"], j["state"]
+        work = _work(j)
+    out = _ask({"do": "same", "url": u, "work": work}, 60)
     if not out.get("ok"):
         return out.get("error") or "The site took too long to answer. Try again."
     if out["same"] is False:
-        return "That link is to a different or newer file, so what you have can't be carried on. Add it as a new download."
+        with _LOCK:
+            if j in JOBS and stopped(j) and (j["url"], j["state"]) == (old_url, old_state):
+                j["renewed"] = u  # what Start a fresh copy uses
+        _save()
+        return "That link doesn't confirm it is the same file, so the saved bytes can't be used with it. They are kept. Start a fresh copy downloads from the new link."
     with _LOCK:
-        if not can(j):
-            return "Pause the download first."
-        j["url"] = u
-    resume(job_id)
+        if j not in JOBS or not stopped(j) or (j["url"], j["state"]) != (old_url, old_state):
+            return "That download changed. Try again."
+        j.update(url=u, state="waiting", at=0.0, error=None, renewed="")
+        _manage()
+    _save()
     return ""
+
+
+def _fresh_copy_available(job):
+    return job["kind"] == "file" and (job["state"] in ("paused", "failed") and bool(job.get("renewed"))
+                                      or job["state"] == "failed" and job["error"] == str(filedl.RecoveryBlocked()))
+
+
+def fresh_copy(job_id):
+    """Queue a separate copy without touching the stopped job or its partial files."""
+    with _LOCK:
+        j = next((x for x in JOBS if x["id"] == job_id), None)
+        if not j or not _fresh_copy_available(j):
+            return "That download isn't waiting for recovery."
+        old_url, url, title, folder = j["url"], j.get("renewed") or j["url"], j["title"], j["folder"]
+    return add(url, "file", title, destination=folder,
+               approved=lambda: j in JOBS and _fresh_copy_available(j) and j["url"] == old_url)
 
 
 def _free_name(dest):
@@ -941,6 +982,7 @@ def state():
     with _LOCK:
         jobs, p = [dict(j) for j in reversed(JOBS)], _RUN["power"]
     for j in jobs:
+        j["fresh_copy"] = _fresh_copy_available(j)
         j["gone"] = j["state"] == "done" and not os.path.exists(j["file"] or "")
     game = any(j["state"] in ("waiting", "running") for j in jobs) and want["game"] != "off" and bool(busy[0]())
     return {"jobs": jobs, "folder": folder(), "ffmpeg": bool(have["ffmpeg"]), "blocked": bool(have.get("blocked")), "js": bool(have["js"]), "version": version(),
