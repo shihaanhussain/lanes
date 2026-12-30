@@ -79,11 +79,13 @@
         const [x,y,r,b]=s.area;
         const blocks=draft.rules.map((rule,i)=>{
           if(rule.device!==s.id)return "";
-          const [left,top,right,bottom]=fractions(rule).map(v=>Math.max(0,Math.min(100,Number(v)*100)));
-          if(![left,top,right,bottom].every(Number.isFinite))return "";
+          const [l,t,right,bottom]=fractions(rule);
+          const width=Math.min(1,right-l),height=Math.min(1,bottom-t);
+          if(![l,t,right,bottom].every(Number.isFinite)||width<=0||height<=0)return "";
+          const left=Math.max(0,Math.min(1-width,l)),top=Math.max(0,Math.min(1-height,t));
           const text=esc(current(rule)?label(current(rule)):rule.app);
           return `<button class="wl-block tone${i%5}" data-layout-do="select" data-index="${i}" draggable="true"
-           aria-pressed="${i===selected}" title="${text}" style="left:${left}%;top:${top}%;width:${right-left}%;height:${bottom-top}%">${text}</button>`;
+           aria-pressed="${i===selected}" title="${text}" style="left:${left*100}%;top:${top*100}%;width:${width*100}%;height:${height*100}%">${text}</button>`;
         }).join("");
         return `<div><div class="wl-line">${icon("monitor")}<b>${esc(displayName(s))}</b><small>${r-x} × ${b-y}</small></div>
            <div class="wl-screen" data-monitor="${n}">${blocks||'<small>Drop a window here</small>'}</div></div>`;
@@ -110,12 +112,15 @@
     }
     function render(){
       const available=state.windows.filter(w=>!draft.rules.some(r=>(r.live||r.window)===w.id));
+      const canUseMain=state.screens.some(s=>s.primary) &&
+        draft.rules.some(r=>!monitor(r.device) && r.live===r.window);
       main.dataset.view=view;
       main.innerHTML=sidebar()+`<div class="wl-content">
         <div class="wl-line">
           <select class="field" data-edit="layout" aria-label="Saved layout">${option("","New layout",draft.id)}${state.layouts.map(l=>option(l.id,l.name,draft.id)).join("")}</select>
           <input class="field" aria-label="Layout name" maxlength="60" data-edit="name" value="${esc(draft.name)}">
           ${button("save","Save layout")}${button("apply","Apply now","primary")}
+          ${canUseMain?button("apply-main","Apply with main display fallback"):""}
         </div>
         <div class="wl-line">
           <select class="field" data-edit="mode" aria-label="Activity mode">${option("","No mode",draft.mode)}${state.modes.map(m=>option(m,m,draft.mode)).join("")}</select>
@@ -134,6 +139,8 @@
     }
     function setButtons(){
       get('[data-layout-do="apply"]').disabled=!draft.id||dirty;
+      const fallback=get('[data-layout-do="apply-main"]');
+      if(fallback)fallback.hidden=!draft.id||dirty;
       get('[data-layout-do="save"]').disabled=!draft.name.trim()||!draft.rules.length;
     }
     function change(){
@@ -229,8 +236,12 @@
       if(k==="save")return task(async()=>{
         const id=await call("layouts_save",draft);await refresh(id);message("Layout saved.");
       });
-      if(k==="apply")return task(async()=>{
-        const result=await call("layouts_apply",draft.id);await refresh(draft.id);message(result);
+      if(k==="apply"||k==="apply-main")return task(async()=>{
+        const result=k==="apply-main"?await call("layouts_apply",draft.id,true):await call("layouts_apply",draft.id);
+        await refresh(draft.id);message(result);
+        const next=get('[data-layout-do="'+k+'"]')||get('[data-layout-do="apply"]');
+        main.inert=false;
+        next.focus({preventScroll:true});
       });
       if(k==="undo")return discard(()=>task(async()=>{
         const result=await call("layouts_undo");await refresh(draft.id);message(result);

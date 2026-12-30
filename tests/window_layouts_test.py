@@ -153,4 +153,80 @@ with patch.object(mod, "_snapshot", snapshot), patch.object(mod, "_move", move),
     assert len(moves)==n
     mod.remove(ident)
     assert len(mod.state()["layouts"])==1
-print("PASS synthetic layout selection, capture, dual displays, automatic restore, manual override, relaunch and undo")
+
+    # Save an edge placement on the secondary display, then simulate Windows
+    # placing that window on a smaller main display after disconnection.
+    screens.append(removed)
+    windows[0].update(device="B", box=[-480, -100, 160, 430])
+    docked = mod.save(dict(name="Docked", rules=[rule("w1", "B", "capture")]))
+    saved = copy.deepcopy(data[mod.SAVED])
+    screens.pop()
+    screens[0]["area"] = [-1200, -800, 0, 0]
+    before = dict(windows[0], device="A", box=[-1100, -700, -600, -300])
+    windows[:] = [copy.deepcopy(before), dict(before, id="unrelated")]
+    n = len(moves)
+    mod.apply(docked)
+    assert len(moves) == n
+    result = mod.apply(docked, True)
+    assert "Used the main display for 1" in result
+    assert moves[n:] == ["w1"]
+    assert windows[0]["box"] == [-400, -800, 0, -400]
+    assert windows[1]["box"] == before["box"] and data[mod.SAVED] == saved
+    mod.undo()
+    assert windows[0] == before
+
+    # A sole same-app replacement is still unrelated to this explicit fallback.
+    windows.pop(0)
+    n = len(moves)
+    mod.apply(docked, True)
+    assert len(moves) == n
+    windows.insert(0, copy.deepcopy(before))
+    for invalid_flag in ("true", 1, [], None):
+        try:
+            mod.apply(docked, invalid_flag)
+        except ValueError:
+            continue
+        raise AssertionError("Invalid fallback flag accepted")
+
+    # Undo of a rescued window must keep it reachable even when its starting
+    # position was wholly offscreen. The underlying saved rule stays the same.
+    windows[0]["box"] = [100, -700, 500, -300]
+    mod.apply(docked, True)
+    mod.undo()
+    assert windows[0]["box"] == [-400, -700, 0, -300]
+    assert not mod.state()["undo"]
+
+    # Reconnection at a changed work area uses the saved display again.
+    screens.append(dict(removed, area=[0, -700, 960, 0]))
+    mod.apply(docked)
+    assert windows[0]["device"] == "B"
+    assert windows[0]["box"] == [640, -700, 960, -350]
+    assert data[mod.SAVED] == saved
+    mod.undo()
+    assert windows[0]["box"] == [-400, -700, 0, -300]
+
+    # A different window of the same app never takes over a place that hung off the edge.
+    edge = dict(window="gone", key=windows[0]["key"], app="Editor", device="A", zone="saved", unique=True)
+    for rect, count in (([.95, .1, 1.25, .6], 0), ([.1, .1, .6, .6], 1), ([-.03, .1, .47, .6], 1)):
+        n = len(moves)
+        with patch.object(mod, "_snapshot", lambda: (copy.deepcopy(screens), copy.deepcopy(windows[:1]))):
+            mod._apply(dict(rules=[dict(edge, rect=rect)]), "")
+        assert len(moves) == n + count, (rect, moves[n:])
+        if count:
+            mod.undo()
+
+    area = [0, 0, 1920, 1080]
+    assert all(mod._shows(mod._coords([x, 100, x+160, 200], area), area) for x in range(1760))
+
+    # A small window saved on a large display keeps a usable size on a smaller one.
+    assert mod._target([.1, .1, .178, .193], [0, 0, 1920, 1080]) is None
+    assert mod._target([.1, .1, .178, .193], [0, 0, 1920, 1080], grow=True) == [192, 108, 352, 208]
+    assert mod._target([.5, .1, .5, .5], [0, 0, 1920, 1080], grow=True) is None
+    # Undo fits a far away box to the display it returns to, whatever its old coordinates.
+    assert mod._fit([4000, 100, 4400, 500], [-800, 0, 0, 600]) == [-400, 100, 0, 500]
+    # Reachable means the title bar can be grabbed, not that any strip shows.
+    screen = [0, 0, 1920, 1040]
+    assert mod._reachable([-8, -8, 900, 700], screen) and mod._reachable([1860, 10, 2300, 500], screen)
+    for box in ([100, -300, 500, 10], [1900, 10, 2300, 500], [100, 1035, 500, 1400]):
+        assert not mod._reachable(box, screen)
+print("PASS synthetic layout capture, display changes, safe fallback, automatic restore and undo")

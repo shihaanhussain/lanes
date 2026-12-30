@@ -8,7 +8,7 @@ This list covers the newest source. The published [Setup file](https://github.co
 - **Quick Search** opens with Ctrl+K. Enable Ctrl+Alt+K in Settings to use it from other apps while Lanes runs.
 - **Archives** previews 7z and RAR files on supported Windows builds. Extraction skips unsafe paths and keeps existing files. Empty folders are omitted.
 - **Clipboard history** starts off. When enabled, it keeps text locally, respects private clipboard markers and filters likely secrets. Unmarked passwords can still be captured. Clear history or turn it off at any time.
-- **Window layouts** saves positions for supported windows and can apply them by mode. Undo restores positions for windows that have not been moved again.
+- **Window layouts** saves positions for supported windows and can apply them by mode. Saved positions scale and fit inside each display's current work area. After disconnecting a display, refresh Window layouts and choose **Apply with main display fallback** if an original saved window is still open. This one-time action uses the main display for missing displays and only moves original saved windows. **Apply now** and automatic mode rules skip missing displays. **Undo last move** restores unchanged windows to their original positions and fits fully offscreen positions into the original display's work area. If a window or its original display is temporarily unavailable, bring it back and retry Undo.
 - **Image viewer** opens local images with Focus, Filmstrip and Inspect layouts.
 
 ## File Power
