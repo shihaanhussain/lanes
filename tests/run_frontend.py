@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     sources = sorted((ROOT / "web").glob("*.js"))
-    suites = sorted((ROOT / "tests").glob("*.cjs"))
+    suites = sorted((ROOT / "tests").glob("*.cjs")) + [ROOT / "tests" / "file_locks_ui.mjs"]
     if not sources or not suites or not (ROOT / "tests/kit_catalog.cjs").is_file():
         sys.exit("Frontend files or the Toolbox catalog test are missing.")
     for script in sources + suites:
