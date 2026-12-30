@@ -36,9 +36,13 @@ changes mid-copy, a partial file may remain beside the backup for manual inspect
   links, junctions, cloud placeholders, and encrypted files. Recovery runs on demand and leaves
   hourly backup, the resume journal, and Undo records intact. For session history recovery,
   use **Settings > Backup**.
-- **Who is using this file?** asks Windows Restart Manager about one file. It lists reported
-  applications and process IDs without closing apps or forcing locks open. Windows cannot
-  identify every handle.
+- In **Files**, select one file and open **More > Who is using this file?** to check it.
+  The same action in **Files > File Power** checks a file already chosen there. Otherwise,
+  choose one local or USB file in the dialog and select **Check file**. The dialog shows the selected path, application names,
+  and process IDs reported by Windows Restart Manager. Use **Check again** for a fresh
+  result after saving your work and closing an app yourself. The check runs on demand.
+  Windows can miss handles even when the result is empty. Network paths,
+  folders, links, junctions, cloud placeholders, and encrypted files are outside this check.
 - This copies ordinary local file data, modification times and Windows download markers.
   It is not a system image. Windows permissions, additional data streams and open database
   consistency are not backed up. Avoid actively edited data. Cloud placeholders, links

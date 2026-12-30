@@ -17,6 +17,7 @@ import threading
 import uuid
 from contextlib import ExitStack, contextmanager
 
+import cleaner
 import filer
 import store
 
@@ -27,6 +28,7 @@ LAST = "file_power_last"
 PART = "file_power_part"
 FOLDERS = "file_power_folders"  # where copies have gone, so recovery never lands inside one
 _lock = threading.RLock()
+_lock_query = threading.Lock()
 _stop = threading.Event()
 _worker = _timer = None
 _recovery = None
@@ -45,9 +47,16 @@ def _check():
 
 
 def _safe(path, *, extended=False):
+    with ExitStack() as parents:
+        return _checked_path(path, parents, extended=extended)
+
+
+def _checked_path(path, parents, *, extended=False, file_only=False):
     raw = str(path)
-    if why := filer._allowed(raw):
-        raise ValueError(why)
+    if ".." in raw.replace("/", "\\").split("\\"):
+        raise ValueError("Choose a file on a local disk or USB drive.")
+    if cleaner._never(raw):
+        raise ValueError("Lanes doesn't look inside Riot's folders.")
     p = Path(raw)
     if not p.is_absolute() or len(p.drive) != 2 or not p.name:
         raise ValueError("Choose a local file or folder, not an entire drive.")
@@ -56,14 +65,21 @@ def _safe(path, *, extended=False):
             raise ValueError(why)
     if ct.windll.kernel32.GetDriveTypeW(p.anchor) not in (2, 3):
         raise ValueError("Choose a local disk or USB drive.")
-    for item in (*reversed(p.parents), p):
-        s = os.lstat(filer._long(item) if extended else item)
-        if s.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            raise ValueError("Links, junctions and cloud placeholders are not supported.")
+    # Do not resolve or inspect a child before its parent is pinned. Keep the
+    # handles open for the entire Restart Manager session, including retries.
+    for parent in reversed(p.parents):
+        parents.enter_context(_pin_folder(parent))
+    s = os.lstat(filer._long(p) if extended else p)
+    if s.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError("Links, junctions and cloud placeholders are not supported.")
     if s.st_file_attributes & stat.FILE_ATTRIBUTE_ENCRYPTED:
         raise ValueError("Encrypted Windows files need an encryption-aware backup.")
     if not (stat.S_ISREG(s.st_mode) or stat.S_ISDIR(s.st_mode)):
         raise ValueError("Only regular files and folders are supported.")
+    if file_only and not stat.S_ISREG(s.st_mode):
+        raise ValueError("Choose one file.")
+    if why := filer._allowed(str(p)):
+        raise ValueError(why)
     return p
 
 
@@ -71,17 +87,21 @@ def _id(s):
     return [s.st_dev, s.st_ino]
 
 
-def _pair(source, folder):
-    src, dest = _safe(source), _safe(folder)
-    if src.is_dir() and src.resolve() == Path.home().resolve():
-        raise ValueError("Choose a specific folder, not the entire Windows profile.")
-    if why := filer._into(dest):
-        raise ValueError(why)
-    a, b = src.resolve(), dest.resolve()
-    if a.is_relative_to(b) or b.is_relative_to(a):
-        raise ValueError("Choose separate folders, neither inside the other.")
-    return {"source": str(src), "folder": str(dest), "source_id": _id(src.stat()),
-            "folder_id": _id(dest.stat())}
+def _pair(source, folder, *, include_kind=False):
+    with ExitStack() as parents:
+        src = _checked_path(source, parents)
+        dest = _checked_path(folder, parents)
+        source_stat = src.stat()
+        if stat.S_ISDIR(source_stat.st_mode) and src.resolve() == Path.home().resolve():
+            raise ValueError("Choose a specific folder, not the entire Windows profile.")
+        if why := filer._into(dest):
+            raise ValueError(why)
+        a, b = src.resolve(), dest.resolve()
+        if a.is_relative_to(b) or b.is_relative_to(a):
+            raise ValueError("Choose separate folders, neither inside the other.")
+        plan = {"source": str(src), "folder": str(dest), "source_id": _id(source_stat),
+                "folder_id": _id(dest.stat())}
+        return (plan, stat.S_ISREG(source_stat.st_mode)) if include_kind else plan
 
 
 def _stamp(s):
@@ -264,10 +284,11 @@ def state():
         return dict(_job or store.get(LAST) or {}, busy=_worker is not None, hourly=bool(store.get(PLAN)))
 
 
-def _start(plan):
+def _start(plan, source_is_file=False):
     global _worker, _job
     _stop.clear()
-    _job = dict(source=plan["source"], folder=plan["folder"], state="Starting",
+    _job = dict(source=plan["source"], source_is_file=source_is_file,
+                folder=plan["folder"], state="Starting",
                 copied=0, unchanged=0, skipped=0, resumed=0)
     store.put(LAST, dict(_job, state="Interrupted"))
     folders = store.get(FOLDERS) or []
@@ -301,18 +322,18 @@ def start(source, folder, hourly=False):
         if _closing or busy():
             return {"error": "Wait for the current copy to finish."}
         try:
-            plan = _pair(source, folder)
+            plan, source_is_file = _pair(source, folder, include_kind=True)
             saved = store.get(PLAN)
             if saved and saved != plan:
                 raise ValueError("Backup pair changed. Stop hourly backup and choose the folders again.")
             if hourly is True:
-                if not Path(source).is_dir():
+                if source_is_file:
                     raise ValueError("Choose a folder for hourly backup.")
                 store.put(PLAN, plan)
                 schedule()
             elif saved:
                 raise ValueError("Turn off hourly backup before starting a separate copy.")
-            _start(plan)
+            _start(plan, source_is_file=source_is_file)
             return state()
         except (OSError, ValueError) as exc:
             return {"error": str(exc)}
@@ -381,7 +402,7 @@ def _pin_folder(path, refuse=stat.FILE_ATTRIBUTE_REPARSE_POINT):
     try:
         attrs = _attributes(handle)
         if not attrs & stat.FILE_ATTRIBUTE_DIRECTORY or attrs & refuse:
-            raise ValueError("Recovery requires ordinary local folders without links or encryption.")
+            raise ValueError("Choose local folders without links, junctions or unsupported encryption.")
         yield
     finally:
         _kernel.CloseHandle(handle)
@@ -592,10 +613,13 @@ def lockers(path):
         if error:
             raise ct.WinError(error)
 
+    if type(path) is not str or not 3 <= len(path) <= 1024 or "\x00" in path:
+        return {"error": "Choose one local file."}
+    if not _lock_query.acquire(False):
+        return {"error": "A file check is already running. Try again."}
+    parents = ExitStack()
     try:
-        p = _safe(path)
-        if not p.is_file():
-            raise ValueError("Choose one file.")
+        p = _checked_path(path, parents, file_only=True)
         rm = ct.WinDLL("rstrtmgr.dll", winmode=0x800)
         handle, key = wt.DWORD(), ct.create_unicode_buffer(33)
         check(rm.RmStartSession(ct.byref(handle), 0, key))
@@ -607,12 +631,29 @@ def lockers(path):
                 err = rm.RmGetList(handle, ct.byref(needed), ct.byref(count), results, ct.byref(reasons))
                 if err != 234:
                     check(err)
-                    return {"apps": [{"pid": results[i].process.pid, "name": results[i].name or "Process"}
-                                     for i in range(count.value)]}
+                    if count.value > (len(results) if results is not None else 0):
+                        raise ValueError("Windows returned an invalid application list. Try again.")
+                    apps = {}
+                    for i in range(count.value):
+                        pid = results[i].process.pid
+                        name = results[i].name or "Process"
+                        apps.setdefault((pid, name), {"pid": pid, "name": name})
+                    return {"apps": list(apps.values())}
+                if not 0 < needed.value <= 1024:
+                    raise ValueError("Windows reported too many applications to list safely.")
                 count.value = needed.value
                 results = (App * count.value)()
             raise ValueError("The list changed. Try again.")
         finally:
             rm.RmEndSession(handle)
-    except (OSError, ValueError) as exc:
+    except FileNotFoundError:
+        return {"error": "That file is no longer available."}
+    except PermissionError:
+        return {"error": "Windows denied access to the file check."}
+    except OSError:
+        return {"error": "Windows could not check who is using this file."}
+    except ValueError as exc:
         return {"error": str(exc)}
+    finally:
+        parents.close()
+        _lock_query.release()
