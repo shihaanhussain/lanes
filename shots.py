@@ -480,7 +480,7 @@ def front(win):
     win.focus_force()
 
 
-HINTS = {"words": "Drag over text, or click a window. Esc to cancel.",
+HINTS = {"words": "Drag over text, or click a window.  Enter: read this monitor  ·  Esc: cancel",
          "area": "Drag an area, or click a window.  Enter: the whole screen  ·  Esc: cancel",
          "record": "Drag an area to record, or click a window.  Enter: the whole screen  ·  Esc: cancel",
          "long": "Click the page to capture from here to its end.  Esc: cancel",
@@ -634,7 +634,7 @@ class Picker:
         self.take(l, t, r, b, h)
 
     def whole(self):
-        if self.mode in ("area", "record"):
+        if self.mode in ("area", "record", "words"):
             x, y = self.at()
             l, t, r, b, _ = monitor(x + self.x0, y + self.y0)
             self.take(l - self.x0, t - self.y0, r - self.x0, b - self.y0, 0)

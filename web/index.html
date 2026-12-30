@@ -556,9 +556,9 @@
     <div class="view" id="v-shots"><div class="stack">
       <div class="sh-top"><div class="toolrow" id="sh-go">
           <button class="btn primary" data-take="area" data-tip="Drag an area, or click a window">Area or window</button><button class="btn" data-take="screen">Whole screen</button>
-          <button class="btn" data-take="words" data-tip="Select text to read on this PC without saving a screenshot">Read screen text</button>
+          <button class="btn" data-take="words" aria-describedby="sh-words-help" data-tip="Select text to read on this PC without saving a screenshot">Read screen text</button>
           <button class="btn" data-take="long" data-tip="Lanes scrolls the page and joins it into one picture">Long page</button><button class="btn ghost" data-take="color">Pick a colour</button><button class="btn ghost" data-take="ruler">Ruler</button></div>
-        <p class="small muted">Ctrl+Alt+S takes one from anywhere. Everything stays on this PC.</p>
+        <p class="small muted">Ctrl+Alt+S takes one from anywhere. Everything stays on this PC. <span id="sh-words-help">In Read screen text, press Enter to read the monitor under the pointer or Esc to cancel.</span></p>
         <p class="small" id="sh-off" hidden>Off while a game's mode is on, so nothing touches the game.</p></div>
       <div class="card"><div class="card-head"><h2>Recent</h2><div class="spacer"></div><button class="btn sm ghost" id="sh-folder">Open the folder</button></div><div class="sh-list" id="sh-list"></div></div>
       <div class="card"><div class="card-head"><h2>After a screenshot</h2></div>

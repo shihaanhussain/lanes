@@ -56,7 +56,7 @@ documents and edits to interactive or signed forms are unsupported. See the
 
 ## Productivity
 
-- **Read screen text** in All tools lets you drag over words or click a window. Windows uses its installed OCR languages to recognize the selection locally. Review the text and choose Copy text if needed. Lanes saves no screenshot in this mode. Game-mode capture restrictions still apply.
+- **Read screen text** in All tools and Screenshots lets you drag over words, click a window, or press Enter to read the entire monitor under the pointer. Press Esc in the picker to cancel. Windows uses its installed OCR languages to recognize the selection locally. Review or edit the result and choose Copy text if needed. Lanes saves no screenshot in this mode. Select a smaller area if the monitor contains small text that is hard to recognize. Game-mode capture restrictions still apply.
 - **Space preview** in Files shows one selected item's existing preview. Press Space again or Esc to close it. Text is an excerpt. Cloud-only items stay online and some file types only show details.
 - **Text shortcuts** in All tools stores up to 100 expansions locally in plain text. Avoid sensitive text. Enter a matching name and press Enter to copy the expansion, then paste it wherever needed. There is no global typing monitor.
 - **Daily schedule** in Settings / Look switches the Lanes interface between light and dark at two local times. This is off by default. The clock pauses in the tray and catches up when the window returns. A personal photo retains its own readable contrast. Disable the schedule to return to the manual light choice.
