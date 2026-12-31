@@ -87,7 +87,10 @@ async function run(){
  let finish;
  results.push(new Promise(resolve=>{finish=resolve;}));
  watch.click();
- const onTab=src.slice(src.indexOf("function showTab(v) {"),src.indexOf("  tab = v;",src.indexOf("function showTab(v) {")));
+ const start=src.indexOf("function showTab(");
+ const end=src.indexOf("  tab = v;",start);
+ assert.ok(start>=0 && end>start,"showTab cleanup must precede tab assignment");
+ const onTab=src.slice(start,end);
  $("#noise-stop").disabled=true;
  new Function("$",onTab+"} showTab('overview');")($);
  finish({state:"reachable"});
