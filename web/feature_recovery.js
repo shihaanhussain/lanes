@@ -24,7 +24,7 @@
     dialog.className = "modal";
     dialog.setAttribute("aria-labelledby", "recovery210-title");
     dialog.innerHTML = `<div class="card-head">
-      <h2 id="recovery210-title">Recovery Centre</h2><div class="spacer"></div>
+      <h2 id="recovery210-title">Recovery Centre 2.0</h2><div class="spacer"></div>
       <button type="button" class="btn ghost" data-close autofocus>Close</button>
     </div>
     <p class="small muted" role="status"></p>
@@ -34,8 +34,9 @@
     const results = dialog.querySelector("[data-results]");
     const refresh = dialog.querySelector("[data-refresh]");
     const close = dialog.querySelector("[data-close]");
+    let disposeBackup;
     close.onclick = () => dialog.close();
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.addEventListener("close", () => { disposeBackup?.(); dialog.remove(); }, { once: true });
 
     function section(title, rows, empty) {
       const card = document.createElement("section");
@@ -126,11 +127,17 @@
         action(inventory, "Find a file in a folder backup…", () => fxRecover());
       }
 
+      disposeBackup = window.Lanes220_recovery?.mount(inventory, data, busy => {
+        refresh.disabled = busy;
+      });
+
       const missing = [...unavailable].map(key => sources.get(key)).filter(Boolean);
       status.textContent = missing.length ? `Could not read ${missing.join(", ")}.` : "Recovery details updated.";
     }
 
     async function load() {
+      disposeBackup?.();
+      disposeBackup = undefined;
       results.replaceChildren();
       status.textContent = "Checking recovery records…";
       refresh.setAttribute("aria-disabled", "true");
@@ -155,7 +162,7 @@
     }
     refresh.hidden = false;
     refresh.onclick = () => {
-      if (!refresh.hasAttribute("aria-disabled")) load();
+      if (!refresh.disabled && !refresh.hasAttribute("aria-disabled")) load();
     };
     load();
   }

@@ -27,6 +27,7 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
 import backup_schedule
+import recovery220
 import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies, tweaks, gpu, hw, startup, vibrance, updater, cleaner, monitors, mousecurve, gamescreen, disks, battery, modelook, temps, netuse, installed, mousedpi, machine, tobin, junk, finder, fetch, filedl, dltools, ramkeep, tune, boxes, tidy, cli, pagecache, reddit, siteview, speed, browserlink, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
@@ -2781,6 +2782,21 @@ class Api(controls.Controls):
         import recovery210
         return recovery210.snapshot(file_power.busy())
 
+    def recovery220_status(self):
+        return recovery220.status()
+
+    def recovery220_validate(self, name):
+        return recovery220.validate(name)
+
+    def recovery220_preview(self, name):
+        return _RECOVERY220.preview(name)
+
+    def recovery220_discard(self, token):
+        _RECOVERY220.discard(token)
+
+    def recovery220_restore(self, token, confirmed):
+        return _RECOVERY220.restore(token, confirmed)
+
     def backup_status(self):
         return dict(store.backup_status(), schedule=self._backup_schedule.status())
 
@@ -2850,6 +2866,7 @@ class Api(controls.Controls):
             os.startfile(url)
 
 
+_RECOVERY220 = recovery220.Recovery()
 API = Api()
 TRAY, ACTIONS, TOLD = [], queue.Queue(), [False]
 

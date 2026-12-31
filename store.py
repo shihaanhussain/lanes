@@ -274,7 +274,7 @@ KEEP_ON_RESTORE = ("app_mode_rules210","drive_health_alerts","file_power_plan","
                    "slot_restore","desktop_mouse_restore","res_on","mon_before","mon_ramp_before","mon_look_on","mode_look_prev","mon_layer",
                    "tidy","tidy_seen","tidy_log","cli","phone","ai_on","ai_apps","proxies","proxy_use","proxy_undo",
                    "input_previous","onboard_previous","tone_restore","nv_fan_override","store_removed",
-                   "removed_services","apo_config_backup","onboard_last_backup")  # which folder's DLL Lanes loads is never taken from a backup file
+                   "removed_services","apo_config_backup","onboard_last_backup","recovery220_last")  # which folder's DLL Lanes loads is never taken from a backup file
 
 
 def _stays(key):
