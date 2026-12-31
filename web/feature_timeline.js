@@ -78,7 +78,7 @@
     bg.id = "timeline210";
     bg.className = "modal-bg";
     bg.innerHTML = `<section class="modal wide ar" role="dialog" aria-label="Lanes Timeline" aria-describedby="timeline210-local">
-      <div class="card-head"><h3>Lanes Timeline</h3><div class="spacer"></div><button type="button" class="btn sm" data-close>Close</button></div>
+      <div class="card-head"><h3>Lanes Timeline</h3><div class="spacer"></div><button type="button" class="btn sm" data-performance hidden>Performance Timeline</button><button type="button" class="btn sm" data-close>Close</button></div>
       <p id="timeline210-local">Read existing Windows and Lanes history for this view. Timeline saves no copy and reads only when you ask.</p>
       <form class="toolrow" hidden>
         <label class="lbl">History period
@@ -133,6 +133,11 @@
     }
     const unmount = mountModal(bg, dismiss, close);
     close.onclick = dismiss;
+    const performance = bg.querySelector("[data-performance]");
+    if (typeof window.Lanes220_timeline?.open === "function") {
+      performance.hidden = false;
+      performance.onclick = () => { dismiss(); window.Lanes220_timeline.open(); };
+    }
   }
 
   window.Lanes210_timeline = {open};
