@@ -103,10 +103,10 @@ assert fp.state()["source_is_file"] is True
 
 def report_apps(handle, needed, count, results, reasons):
     if results is None:
-        needed._obj.value = 4
+        needed._obj.value = 5
         return 234
-    assert count._obj.value == len(results) == 4
-    for index, (pid, name) in enumerate(((42, "<Test app>"), (42, "<Test app>"), (42, "Second service"), (51, ""))):
+    assert count._obj.value == len(results) == 5
+    for index, (pid, name) in enumerate(((42, "<Test app>"), (42, "<Test app>"), (42, "Second service"), (51, ""), (os.getpid(), "Lanes"))):
         results[index].process.pid = pid
         results[index].name = name
     return 0
@@ -140,6 +140,38 @@ with patch.object(fp.ct, "WinDLL", return_value=rm) as load, patch.object(
     with patch.object(fp.os, "lstat", side_effect=checked_stat):
         rm.RmGetList.side_effect = lambda *args: (assert_pinned(), 0)[1]
         assert fp.lockers(str(leaf)) == {"apps": []}
+    def try_rename(*args):
+        try:
+            leaf.rename(probe / "moved")
+        except PermissionError:
+            return 0
+        raise AssertionError("The selected file could be renamed during lookup")
+
+    rm.RmRegisterResources.side_effect = rm.RmGetList.side_effect = rm.RmEndSession.side_effect = try_rename
+    assert fp.lockers(str(leaf)) == {"apps": []}
+    rm.RmRegisterResources.side_effect = rm.RmEndSession.side_effect = None
+    leaf.rename(probe / "moved").rename(leaf)
+
+    # Exclusive data access still permits a metadata-only check. If the owner
+    # releases the file mid-query and it is replaced, discard the stale list.
+    exclusive = fp._open_handle(leaf, fp._READ, 0, fp._OPEN_EXISTING)
+    try:
+        rm.RmGetList.side_effect = report_apps
+        locked = fp.lockers(str(leaf))
+        assert len(locked.get("apps", [])) == 3, locked
+        def swap(*args):
+            global exclusive
+            fp._kernel.CloseHandle(exclusive)
+            exclusive = None
+            leaf.rename(probe / "original")
+            leaf.write_bytes(b"other")
+            return 0
+        rm.RmGetList.side_effect = swap
+        changed = fp.lockers(str(leaf))
+        assert "changed" in changed.get("error", ""), changed
+    finally:
+        if exclusive:
+            fp._kernel.CloseHandle(exclusive)
     probe.rename(work / "released")
     load.reset_mock()
     rm.reset_mock()

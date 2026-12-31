@@ -675,14 +675,14 @@ function fxLocks(initial="") {
   dialog.setAttribute("aria-labelledby","fx-lock-title");
   dialog.setAttribute("aria-describedby","fx-lock-help");
   dialog.innerHTML=`<div class="card-head"><h3 id="fx-lock-title">Who is using this file?</h3></div>
-    <p id="fx-lock-help">Windows can only identify some applications using a file. Results can change at any time.</p>
+    <p id="fx-lock-help">Windows can only identify some applications using a file. This check excludes Lanes itself. If the file changes, choose it again.</p>
     <p><output id="fx-lock-file" aria-label="Selected file" style="overflow-wrap:anywhere"></output></p>
     <p role="status"></p>
     <ul hidden style="overflow-wrap:anywhere"></ul>
     <div class="acts">
       <button class="btn ghost" data-lock="close">Close</button>
       <button class="btn" data-lock="pick" aria-describedby="fx-lock-file" hidden>Choose file…</button>
-      <button class="btn primary" data-lock="check" aria-describedby="fx-lock-file" hidden>Check file</button>
+      <button class="btn primary" data-lock="check" aria-describedby="fx-lock-file fx-lock-help" hidden>Check file</button>
     </div>`;
   const q=selector=>dialog.querySelector(selector);
   const source=q("output"), status=q('[role="status"]'), apps=q("ul");
