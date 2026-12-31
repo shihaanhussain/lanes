@@ -3443,6 +3443,7 @@ def main():
         window_placement.attach(w, lanes.HOME / "main-window.json", lanes.load, lanes.save, log_crash)
     API._window = w
     API._page = TrayPage(w, page_busy, log_crash)
+    w.events.minimized += API._page.stop_media
     siteview.opener[0] = siteview.window(lambda address: webview.create_window(
         "Play the video for a few seconds, then close this window", address, width=1100, height=_fit_height(850)))
     reddit.opener[0] = reddit.window(lambda address: webview.create_window("Reddit: pass its check here if it asks, and Lanes takes it from there", address, width=1000, height=_fit_height(800)))

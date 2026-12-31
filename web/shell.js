@@ -45,7 +45,9 @@ const TOOLS = [
     ["Display", "monitor", "monitors"],
     ["Smoothness", "activity", "smooth"],
     ["Add a game", "plus", "", () => $("#add-game").click(), "Add game"],
-    ["Focus timer", "timer", "focus"]
+    ["Focus timer", "timer", "focus"],
+    ...(typeof window.Lanes210_meeting?.open === "function"
+      ? [["Meeting Mode", "monitor", "", () => window.Lanes210_meeting.open()]] : [])
   ]],
   ["Lanes", [
     ["Modes", "zap", "modes"],

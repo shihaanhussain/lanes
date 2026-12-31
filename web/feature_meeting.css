@@ -1,0 +1,14 @@
+.meeting210 {
+  width: min(540px, calc(100vw - 32px));
+  margin: auto;
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.meeting210::backdrop { background: #05091499; }
+.meeting210 header { justify-content: space-between; margin-top: 0; }
+.meeting210 section { border-top: 1px solid var(--line); padding: 10px 0; }
+.meeting210 h2, .meeting210 h3 { margin: 0 0 6px; }
+.meeting210 p { margin: 6px 0; overflow-wrap: anywhere; }
+.meeting210 video { display: block; margin-top: 8px; width: 100%; max-height: 32vh; background: #000; }
+.meeting210 meter { width: 96px; margin-inline-start: 8px; vertical-align: middle; }
+.meeting210 [hidden] { display: none; }
