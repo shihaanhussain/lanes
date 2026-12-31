@@ -1769,6 +1769,10 @@ class Api(controls.Controls):
         import appreport
         return appreport.report(app_id)
 
+    def replace210_scan(self):
+        import replace210
+        return replace210.scan()
+
     def app_uninstall(self, app_id):
         return installed.uninstall(str(app_id))
 

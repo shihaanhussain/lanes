@@ -27,6 +27,7 @@ const TOOLS = [
     ["Clean up", "broom", "clean"],
     ["Optimizer", "gauge", "optimize"],
     ["Installed apps", "layers", "pc", "Installed apps", "Installed"],
+    ...(window.Lanes210_replace ? [["Lanes App Replacement", "layers", "", () => window.Lanes210_replace.open()]] : []),
     ["Temperatures", "thermo", "pc", "Temperatures", "Heat"],
     ["Startup apps", "power", "settings", "Startup apps", "Startup"],
     ["Quick controls", "sliders", "", () => window.openQuick?.(), "Controls"]

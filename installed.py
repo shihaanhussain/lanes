@@ -7,6 +7,7 @@ runs, after the user says yes in Lanes; the uninstaller then asks its own questi
 
 Riot Vanguard and other anti-cheat are never listed. Riot Client and VALORANT are listed by name with nothing to
 press, and their folders are never read, not even for a size."""
+import ctypes
 import os, re, stat, subprocess, threading, time, winreg
 
 import store
@@ -32,6 +33,35 @@ def _val(k, name):
         return None
 
 
+# Query into caller-owned storage. QueryValueEx allocates for the complete
+# registry value before Python can check its type or size.
+_query_metadata = ctypes.WinDLL("advapi32").RegQueryValueExW
+_query_metadata.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_void_p,
+                            ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong))
+_query_metadata.restype = ctypes.c_long
+
+
+def _metadata_val(key, name):
+    data = ctypes.create_string_buffer(1024)
+    size, kind = ctypes.c_ulong(len(data)), ctypes.c_ulong()
+    status = _query_metadata(int(key), name, None, ctypes.byref(kind), data, ctypes.byref(size))
+    if status == 2:  # ERROR_FILE_NOT_FOUND
+        return None
+    if status:
+        raise ctypes.WinError(status)
+    raw = data.raw[:size.value]
+    if name in ("NoRemove", "SystemComponent") and kind.value == winreg.REG_DWORD and len(raw) == 4:
+        return int.from_bytes(raw, "little")
+    if kind.value in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
+        try:
+            text = raw.decode("utf-16-le").removesuffix("\0")
+        except UnicodeError as exc:
+            raise OSError("Invalid registry text") from exc
+        if "\0" not in text:
+            return text
+    raise OSError("Unexpected registry metadata type or format")
+
+
 def is_riot(name, publisher, path=""):
     low = f"{name} {publisher}".lower()
     return bool(RIOT.search(low)) or any(_never_name(x) for x in str(path).replace("/", "\\").split("\\") if x)
@@ -52,42 +82,76 @@ def _icon_path(raw):
 
 def read_entries():
     """Every visible Uninstall entry: [{id, name, publisher, version, date, est, folder, icon, uninstall, ...}]."""
-    out, seen = [], set()
+    return _read_entries()[0]
+
+
+def read_replacement_inventory():
+    """Bounded, read-only desktop app metadata and whether the scan was incomplete."""
+    return _read_entries(metadata_only=True)
+
+
+def _read_entries(metadata_only=False):
+    value = _metadata_val if metadata_only else _val
+    out, seen, incomplete = [], set(), False
     for view, hive, flag in VIEWS:
         try:
             root = winreg.OpenKey(hive, UNINSTALL, 0, winreg.KEY_READ | flag)
+        except FileNotFoundError:
+            continue
         except OSError:
+            incomplete = True
             continue
         with root:
             i = 0
             while True:
                 try:
                     sub = winreg.EnumKey(root, i)
-                except OSError:
+                except OSError as exc:
+                    incomplete |= getattr(exc, "winerror", None) != 259  # ERROR_NO_MORE_ITEMS
+                    break
+                if metadata_only and i == 2048:
+                    incomplete = True
                     break
                 i += 1
                 try:
-                    with winreg.OpenKey(root, sub) as k:
-                        name = _val(k, "DisplayName")
-                        if not name or _val(k, "SystemComponent") == 1 or _val(k, "ParentKeyName") \
-                                or str(_val(k, "ReleaseType") or "").lower() in ("security update", "update rollup", "hotfix"):
+                    child = winreg.OpenKey(root, sub, 0, winreg.KEY_READ | flag) if metadata_only else winreg.OpenKey(root, sub)
+                    with child as k:
+                        name = value(k, "DisplayName")
+                        if not name or value(k, "SystemComponent") == 1 or value(k, "ParentKeyName") \
+                                or str(value(k, "ReleaseType") or "").lower() in ("security update", "update rollup", "hotfix"):
                             continue
-                        e = {"id": f"{view}|{sub}", "name": str(name).strip(), "publisher": str(_val(k, "Publisher") or "").strip(),
-                             "version": str(_val(k, "DisplayVersion") or "").strip(), "date": str(_val(k, "InstallDate") or "").strip(),
-                             "est": (_val(k, "EstimatedSize") or 0) * 1024 if isinstance(_val(k, "EstimatedSize"), int) else 0,
-                             "folder": str(_val(k, "InstallLocation") or "").strip().strip('"'),
-                             "icon_raw": _val(k, "DisplayIcon"), "uninstall": str(_val(k, "UninstallString") or "").strip(),
-                             "noremove": _val(k, "NoRemove") == 1, "user": view == "HKCU"}
+                        publisher, version = value(k, "Publisher"), value(k, "DisplayVersion")
+                        if metadata_only and (not isinstance(name, str) or len(name) > 240 or
+                                (publisher is not None and (not isinstance(publisher, str) or len(publisher) > 240))):
+                            incomplete = True
+                            continue
+                        if metadata_only and (not isinstance(version, str) or len(version) > 80):
+                            version = ""
+                        e = {"name": str(name).strip(), "publisher": str(publisher or "").strip(),
+                             "version": str(version or "").strip(), "noremove": value(k, "NoRemove") == 1}
+                        if not metadata_only:
+                            estimate = _val(k, "EstimatedSize")
+                            e.update({
+                                "id": f"{view}|{sub}", "date": str(_val(k, "InstallDate") or "").strip(),
+                                "est": estimate * 1024 if isinstance(estimate, int) else 0,
+                                "folder": str(_val(k, "InstallLocation") or "").strip().strip('"'),
+                                "icon_raw": _val(k, "DisplayIcon"),
+                                "uninstall": str(_val(k, "UninstallString") or "").strip(),
+                                "user": view == "HKCU",
+                            })
                 except OSError:
+                    incomplete = True
                     continue
                 if hidden(e["name"], e["publisher"]):
                     continue
                 dup = (e["name"].lower(), e["version"])
+                if metadata_only:
+                    dup += (e["publisher"].lower(), e["noremove"])
                 if dup in seen:  # the same app registered for both views
                     continue
                 seen.add(dup)
                 out.append(e)
-    return out
+    return out, incomplete
 
 
 def _folder_size(path, deadline):
