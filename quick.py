@@ -261,14 +261,30 @@ def restore_saver(item):
 async def media(action=None, expected=None):
     """Use only Windows' current media session. No titles or listening history are persisted."""
     from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
-    manager = await Manager.request_async()
-    return await media_session(manager.get_current_session(), action, expected)
+    try:
+        manager = await Manager.request_async()
+        session = manager.get_current_session() if manager is not None else None
+        return await media_session(session, action, expected)
+    except OSError:
+        # A player can disappear even while WinRT is returning the manager.
+        # A command might already have reached the player. Never replay it.
+        if action is not None:
+            raise
+        return {"available":False}
 
 
 async def media_art(expected):
     """The picture of what's playing, as a data address, or None. Read from Windows; nothing is kept or sent."""
+    try:
+        return await _media_art(expected)
+    except OSError:
+        return None
+
+
+async def _media_art(expected):
     from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
-    session = (await Manager.request_async()).get_current_session()
+    manager = await Manager.request_async()
+    session = manager.get_current_session() if manager is not None else None
     if session is None or token(session.source_app_user_model_id) != expected:
         return None
     props = await session.try_get_media_properties_async()
@@ -301,6 +317,8 @@ async def media_session(session, action=None, expected=None):
     if info is None:
         return {"available":False}
     c = info.controls
+    if c is None:
+        return {"available":False}
     toggle = c.is_play_pause_toggle_enabled
     methods = {"previous":(c.is_previous_enabled,session.try_skip_previous_async),
                "next":(c.is_next_enabled,session.try_skip_next_async)}
