@@ -2983,11 +2983,15 @@ def page_busy():
 def show_window():
     w = API._window
     if w:
-        API._page.show()
-        try:
-            ctypes.windll.user32.SetForegroundWindow(w.native.Handle.ToInt32())
-        except Exception:  # bringing it forward is a nicety; showing it is what matters
-            pass
+        page = API._page
+        with page.lock:
+            if page.stopped:
+                return
+            page.show()
+            try:
+                ctypes.windll.user32.SetForegroundWindow(w.native.Handle.ToInt32())
+            except Exception:  # bringing it forward is a nicety; showing it is what matters
+                pass
 
 
 def hide_window():
@@ -3219,11 +3223,27 @@ def quit_all():
         QUITTING[0] = True
         if TRAY:
             attempt("tray", TRAY[0].stop)
-        try:
-            API._window.destroy()
-        except Exception as exc:
-            log_crash("quit window", repr(exc))
-            _exit_lock.release()
+        page = getattr(API, "_page", None)
+        while True:
+            try:
+                if page is None:
+                    API._window.destroy()
+                else:
+                    page.destroy()
+                break
+            except Exception as exc:
+                log_crash("quit window", repr(exc))
+                if __name__ != "__main__" or "--selftest" in sys.argv:
+                    _exit_lock.release()
+                    break
+                answer = ctypes.windll.user32.MessageBoxW(
+                    None, "Lanes couldn't finish closing. Wait and try again?\n\n"
+                    "Choose No to exit immediately. Unfinished changes may be lost.",
+                    "Lanes", 0x04 | 0x30 | 0x10000)  # Yes/No, warning, foreground
+                if answer == 7:  # IDNO only, never on dialog failure
+                    os._exit(1)
+                if not answer:
+                    time.sleep(1)
 
 
 COMMANDS = cli.Serve(API, in_game, cli_ask, VERSION)
@@ -3429,7 +3449,9 @@ def main():
 
     def closing():  # X hides to the tray; Quit really exits
         if QUITTING[0]:
-            return True
+            # An Alt+F4 during Quit must not bypass the pending bridge replies.
+            page = getattr(API, "_page", None)
+            return page is None or page.allow_close or bool(ctypes.windll.user32.GetSystemMetrics(0x2000))
         if ctypes.windll.user32.GetSystemMetrics(0x2000):  # Windows is shutting down or signing out
             API._backup_schedule.stop()
             controls.close_meter()

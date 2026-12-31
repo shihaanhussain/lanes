@@ -5,13 +5,26 @@ import time
 
 
 SLEEP_AFTER, CLOSE_AFTER = 3, 600
-ASK = """(() => {
+QUIT_DRAIN = 15
+BRIDGE_WAITING = """(() => {
   const callbacks = window.pywebview?._returnValuesCallbacks;
-  const waiting = !callbacks || Object.values(callbacks).some(group => Object.keys(group).length);
+  return !callbacks || Object.values(callbacks).some(group => Object.keys(group).length);
+})()"""
+# Generated pywebview methods look up both hooks at call time, even when
+# the page has cached a method. Seal registration and dispatch together on
+# the JS thread, leaving existing callbacks intact for Python's replies.
+QUIT_BRIDGE = """(() => {
+  const bridge = window.pywebview;
+  if (!bridge?._returnValuesCallbacks) return true;
+  bridge._checkValue = bridge._jsApiCallback = () => {};
+  return %s;
+})()""" % BRIDGE_WAITING
+ASK = """(() => {
+  const waiting = %s;
   const open = !!document.querySelector(".modal-bg,dialog[open],[aria-modal=true]:not([hidden])");
   const keep = open || (window.lanesCanRest ? !window.lanesCanRest() : !window.typedLeft || window.typedLeft());
   return {waiting, keep};
-})()"""
+})()""" % BRIDGE_WAITING
 READY = "typeof api !== 'undefined' && !!api"
 
 
@@ -44,6 +57,7 @@ class TrayPage:
         self.lock = threading.RLock()
         self.timer = self.asleep = self.since = None
         self.phase, self.stopped = "shown", False
+        self.allow_close = False
         self._told = set()
         self.keep = False
 
@@ -103,8 +117,18 @@ class TrayPage:
 
     def _ask(self):
         # A slow page must not block Show or Quit.
-        query = self._ui(lambda form: form.webview.ExecuteScriptAsync(ASK))
-        if query.Wait(1500):
+        with self.lock:
+            if self.stopped or self.phase != "hidden":
+                return None
+            query = self._start_query(ASK)
+        return self._query_result(query, 1500)
+
+    def _start_query(self, script):
+        return self._ui(lambda form: form.webview.ExecuteScriptAsync(script))
+
+    @staticmethod
+    def _query_result(query, timeout_ms):
+        if query.Wait(timeout_ms):
             return json.loads(query.Result)
         return None
 
@@ -167,8 +191,40 @@ class TrayPage:
 
     def stop(self):
         with self.lock:
+            if self.stopped:
+                return
             self.stopped = True
             self._cancel()
+        # Stop accepting work while quit_all shuts down the app's services.
+        # The final drain repeats the gate in case the page was still loading.
+        if self.phase in ("shown", "hidden"):
+            self._try("quit gate", lambda: self._start_query(QUIT_BRIDGE))
+
+    def destroy(self):
+        """Quit from a worker while WinForms can still deliver bridge replies."""
+        self.stop()
+        if not self.closed:
+            if self.phase == "asleep":
+                self._ui(lambda form: form.webview.CoreWebView2.Resume())
+            self._drain_bridge()
+        self.allow_close = True
+        self.w.destroy()
+
+    def _drain_bridge(self):
+        if self.phase == "shown":
+            self._try("hide browser", lambda: self._visible(False))
+            self._try("hide window", self.w.hide)
+        deadline = time.monotonic() + QUIT_DRAIN
+        idle = False
+        while (remaining := deadline - time.monotonic()) > 0:
+            query = self._start_query(QUIT_BRIDGE)
+            waiting = self._query_result(query, max(0, int((deadline - time.monotonic()) * 1000)))
+            # Allow the WinForms continuation for the last reply to run too.
+            if waiting is False and idle:
+                return
+            idle = waiting is False
+            time.sleep(max(0, min(.05, deadline - time.monotonic())))
+        raise TimeoutError("WebView2 bridge replies did not settle before quit.")
 
     def _visible(self, on):
         def visible(form):
