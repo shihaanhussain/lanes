@@ -240,6 +240,36 @@ def checkpoint():
         con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
+WORKSPACE210_APPROVAL = "workspace210_local_approval"
+WORKSPACE210_LIMIT = 1024 * 1024  # Includes JSON escaping for 24 x 8 Windows paths.
+
+
+def workspace210_snapshot(con=None):
+    if con is None:
+        with _db() as db:
+            return workspace210_snapshot(db)
+    # Limit the text inside SQLite before copying it into Python or decoding JSON.
+    rows = con.execute("""
+        SELECT key, CASE WHEN octet_length(value) <=
+            CASE WHEN key='workspace210' THEN ? ELSE 64 END THEN value END
+        FROM settings WHERE key IN ('workspace210', ?) LIMIT 3""", (WORKSPACE210_LIMIT, WORKSPACE210_APPROVAL)).fetchall()
+    if len(rows) != len(dict(rows)) or any(not isinstance(value, str) for _, value in rows):
+        raise ValueError("The saved workspaces could not be read.")
+    return dict(rows)
+
+
+def workspace210_write(expected, rows):
+    data = json.dumps(rows)
+    if len(data) > WORKSPACE210_LIMIT:
+        raise ValueError("The saved workspaces are too large.")
+    with _db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        if expected != workspace210_snapshot(con):
+            raise ValueError("Saved workspaces changed. Refresh and try again.")
+        con.execute("INSERT OR REPLACE INTO settings VALUES ('workspace210',?,?)", (data, time.time()))
+    WRITES[0] += 1
+
+
 KEEP_ON_RESTORE = ("app_mode_rules210","drive_health_alerts","file_power_plan","file_power_folders","file_power_part","file_power_last","rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo",
                    "slot_restore","desktop_mouse_restore","res_on","mon_before","mon_ramp_before","mon_look_on","mode_look_prev","mon_layer",
                    "tidy","tidy_seen","tidy_log","cli","phone","ai_on","ai_apps","proxies","proxy_use","proxy_undo",
@@ -489,13 +519,25 @@ def restore(src):
                 raise ValueError("not a Lanes backup")
             size = other.execute("PRAGMA page_count").fetchone()[0] * other.execute("PRAGMA page_size").fetchone()[0]
 
+            # Reject oversized definitions before the streaming restore fetches their values.
+            workspace210_snapshot(other)
+
             def settings():
                 for key, value, when in other.execute("SELECT key, value, updated FROM settings"):
                     if not isinstance(key, str) or not isinstance(value, str):
                         raise ValueError("not a Lanes backup")
+                    # Restore workspace definitions, with fresh local picks required.
+                    if key == WORKSPACE210_APPROVAL:
+                        continue
                     if _stays(key) or key == "history_limit":  # require fresh consent after restoring history
                         continue
-                    json.loads(value)
+                    if key == "workspace210":
+                        from workspace210_data import clean_rows
+                        value = json.dumps(clean_rows(json.loads(value), restored=True))
+                        if len(value) > WORKSPACE210_LIMIT:
+                            raise ValueError("Oversized workspaces")
+                    else:
+                        json.loads(value)
                     yield key, value, float(when or 0)
 
             def sessions():
