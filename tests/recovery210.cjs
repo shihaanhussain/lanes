@@ -61,7 +61,11 @@ const api = {
   recovery210_snapshot: () => { reads++; return request; },
   power_state() { throw new Error("The centre should not read copy details."); }
 };
-const window = {};
+let setRecoveryBusy;
+const window = { Lanes220_recovery: { mount(_card, _data, block) {
+  setRecoveryBusy = block;
+  return () => {};
+} } };
 vm.runInNewContext(read("web/feature_recovery.js"), {
   window, document, api, fxPower: () => copies++, shellGo: value => { page = value; }
 });
@@ -71,7 +75,7 @@ const status = dialog => dialog.querySelector('[role="status"]').textContent;
 
 async function verify() {
   assert.match(read("web/index.html"), /feature_recovery\.js[\s\S]*shell\.js/);
-  assert.match(read("web/shell.js"), /"Recovery Centre", "shield", "", \(\) => window\.Lanes210_recovery\.open\(\)/);
+  assert.match(read("web/shell.js"), /"Recovery Centre 2\.0", "shield", "", \(\) => window\.Lanes220_recovery\.open\(\)/);
   assert.equal(reads, 0);
   let resolve;
   request = new Promise(done => { resolve = done; });
@@ -87,6 +91,13 @@ async function verify() {
   resolve(screen);
   await wait();
   assert.equal(results(dialog).length, 4);
+  setRecoveryBusy(true);
+  assert.equal(refresh.disabled, true);
+  refresh.onclick();
+  assert.equal(reads, 1);
+  assert.equal(results(dialog).length, 4);
+  setRecoveryBusy(false);
+  assert.equal(refresh.disabled, false);
   assert.match(status(dialog), /engine recovery records/);
   assert.equal(results(dialog)[2].children[1].children.length, 1);
   assert.match(results(dialog)[3].children[1].children[0].textContent, /<img src=x/);
