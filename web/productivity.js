@@ -16,17 +16,36 @@ const Productivity = (() => {
     try { localStorage.setItem(key, JSON.stringify(value)); return true; }
     catch { toast("This choice could not be saved on this PC."); return false; }
   }
-  const schedule = () => period(read(scheduleKey, null));
+  let overrideUntil = 0, refreshSchedule;
+  const schedule = () => Date.now() < overrideUntil ? null : period(read(scheduleKey, null));
+  function overrideSchedule(manual) {
+    const rule = read(scheduleKey, null);
+    overrideUntil = 0;
+    const active = period(rule);
+    if (manual && active) {
+      const next = new Date();
+      const [hour, minute] = rule[active === "light" ? "dark" : "light"].split(":");
+      next.setHours(+hour, +minute, 0, 0);
+      if (next <= Date.now()) next.setDate(next.getDate() + 1);
+      overrideUntil = next.getTime();
+    }
+    refreshSchedule?.();
+  }
   function mountSchedule(){
     const enabled = $("#pd-daily"), light = $("#pd-light"), dark = $("#pd-dark"), status = $("#pd-state");
     const rule = read(scheduleKey, {});
     light.value = validTime(rule.light) ? rule.light : "07:00";
     dark.value = validTime(rule.dark) ? rule.dark : "19:00";
-    enabled.checked = !!schedule();
+    enabled.checked = !!period(read(scheduleKey, null));
     let timer = 0;
     const sync = () => {
       clearTimeout(timer);
       const active = schedule();
+      if (Date.now() < overrideUntil) {
+        status.textContent = "Manual choice until the next scheduled change.";
+        if (!document.hidden) timer = setTimeout(sync, overrideUntil - Date.now() + 50);
+        return;
+      }
       status.textContent = active ? "Following local time · " + active + " now" : "Off · Uses the Light choice above";
       if (document.hidden || !active) return;
       if (document.documentElement.dataset.theme !== active) Look.apply();
@@ -35,14 +54,16 @@ const Productivity = (() => {
     const change = () => {
       const proposed = {enabled: enabled.checked, light: light.value, dark: dark.value};
       if (proposed.enabled && !period(proposed)) {
-        enabled.checked = !!schedule();
+        enabled.checked = !!period(read(scheduleKey, null));
         status.textContent = "Choose two different times. The last valid schedule still applies.";
         return;
       }
-      if (!write(scheduleKey, proposed)) { enabled.checked = !!schedule(); return; }
+      if (!write(scheduleKey, proposed)) { enabled.checked = !!period(read(scheduleKey, null)); return; }
+      overrideUntil = 0;
       Look.apply(); sync();
     };
     for (const el of [enabled,light,dark]) el.onchange = change;
+    refreshSchedule = sync;
     document.addEventListener("visibilitychange", sync);
     sync();
   }
@@ -206,6 +227,6 @@ const Productivity = (() => {
     remove.onclick = () => { if (editing) commit(rows.filter(r=>r!==editing),"Shortcut removed."); };
     syncActions(); draw(); box.showModal(); query.focus();
   }
-  return {period, schedule, mountSchedule, words, shortcuts, preview, records};
+  return {period, schedule, overrideSchedule, mountSchedule, words, shortcuts, preview, records};
 })();
 if (typeof module !== "undefined") module.exports = Productivity;
