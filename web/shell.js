@@ -23,6 +23,7 @@ const TOOLS = [
   ["System", [
     ["This PC", "cpu", "pc"],
     ...(typeof window.Lanes210_health?.open === "function" ? [["Lanes Health", "activity", "", () => window.Lanes210_health.open()]] : []),
+    ...(window.Lanes210_devices ? [["Device Centre", "monitor", "", () => window.Lanes210_devices.open()]] : []),
     ["Disk space", "hdd", "clean", "Disk space"],
     ["Memory", "ram", "memory"],
     ["Clean up", "broom", "clean"],

@@ -1,0 +1,23 @@
+#devices210-dialog {
+  width: min(800px, calc(100vw - 32px));
+  margin: auto;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+}
+#devices210-dialog::backdrop { background: rgba(12, 16, 26, .52); }
+#devices210-dialog .card-head { flex-wrap: wrap; }
+#devices210-dialog .devices210-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+}
+#devices210-dialog .power-card { margin: 0; overflow-wrap: anywhere; }
+#devices210-dialog .toolrow:empty { display: none; }
+#devices210-dialog p[role="status"]:empty { margin: 0; }
+#devices210-dialog ul { padding-inline-start: 1.4em; }
+#devices210-dialog details + details { margin-top: 6px; }
+#devices210-dialog button[aria-disabled="true"] { opacity: .65; cursor: wait; }
+@media (max-width: 600px) {
+  #devices210-dialog .devices210-grid { grid-template-columns: minmax(0, 1fr); }
+}
