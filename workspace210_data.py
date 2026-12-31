@@ -44,6 +44,8 @@ def _apps(rows):
 def clean_rows(raw, restored=False):
     if not isinstance(raw, list) or len(raw) > MAX_WORKSPACES:
         raise ValueError("The saved workspaces could not be read.")
+    from workspace220_data import device_ids, folders
+
     seen, rows = set(), []
     for row in raw:
         if not isinstance(row, dict) or not _id(row.get("id")) or not _id(row.get("revision")):
@@ -53,11 +55,15 @@ def clean_rows(raw, restored=False):
         if any(row.get(key) != "" and not _text(row.get(key), limit)
                for key, limit in (("layout", 64), ("mode", 64))):
             continue
+        plus = {}
         try:
             _apps(row.get("apps"))
+            if "folders" in row or "devices" in row:
+                plus = dict(folders=folders(row.get("folders", []), restored),
+                            devices=device_ids(row.get("devices", [])))
         except ValueError:
             continue
-        if not (row["apps"] or row["layout"] or row["mode"]):
+        if not (row["apps"] or row["layout"] or row["mode"] or plus.get("folders")):
             continue
         seen.add(row["id"])
         apps = []
@@ -67,7 +73,7 @@ def clean_rows(raw, restored=False):
                 item.update(stamp=app["stamp"], generation=app["generation"])
             apps.append(item)
         rows.append(dict(id=row["id"], revision=row["revision"], name=row["name"],
-                         layout=row["layout"], mode=row["mode"], apps=apps))
+                         layout=row["layout"], mode=row["mode"], apps=apps, **plus))
     return rows
 
 

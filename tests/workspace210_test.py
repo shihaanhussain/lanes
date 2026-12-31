@@ -77,14 +77,20 @@ class WorkspaceTests(unittest.TestCase):
         return ws.pick(lambda: path)
 
     def launch(self, row, layout_only=False):
-        return ws.launch(row["id"], row["revision"], self.activate, layout_only)
+        return ws.launch(row["id"], row["revision"], self.activate, layout_only,
+                         options={"layout": bool(row["layout"]), "mode": bool(row["mode"])})
 
     def test_native_confirmation_blocks_direct_bridge_call_and_restore(self):
         saved = self.make([self.picked()])
         api = runpy.run_path(str(ROOT / "lanes_app.pyw"))["API"]
         with patch.object(ws, "_confirm", CONFIRM), patch.object(ctypes.windll.user32, "MessageBoxW", return_value=7) as ask:
+            with self.assertRaisesRegex(ValueError, "Choose what to restore"):
+                api.workspace210_launch(saved["id"], saved["revision"])
+            ask.assert_not_called()
             for retry in [False, True]:
-                self.assertEqual(api.workspace210_launch(saved["id"], saved["revision"], retry), "Cancelled.")
+                result = (api.workspace210_launch(saved["id"], saved["revision"], True) if retry else
+                          api.workspace220_restore(saved["id"], saved["revision"], dict(layout=True, mode=True)))
+                self.assertEqual(result, "Cancelled.")
                 self.assertEqual(ask.call_args.args[3], 0x124)
                 self.assertIn("Writing desk", ask.call_args.args[1])
                 self.assertEqual(EDITOR in ask.call_args.args[1], not retry)
@@ -282,6 +288,19 @@ class NativeChecks(unittest.TestCase):
         with self.assertRaises(ValueError):
             with CHECK_EXE(str(path)):
                 self.fail("A removed file cannot be checked")
+
+    @unittest.skipUnless(os.name == "nt", "Windows file pinning")
+    def test_large_approved_executable_still_verifies(self):
+        path = Path(scratch.name) / "Synthetic Large.exe"
+        with path.open("wb") as stream:
+            stream.truncate(513 * 1024**2)
+        try:
+            with CHECK_EXE(str(path)) as (_, stamp):
+                self.assertEqual(stamp[3], 513 * 1024**2)
+            with CHECK_EXE(str(path)) as (_, current):
+                self.assertEqual(stamp, current)
+        finally:
+            path.unlink()
 
     @unittest.skipUnless(os.name == "nt", "Windows desktop bridge")
     def test_normal_bridge_entrypoints(self):

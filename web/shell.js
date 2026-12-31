@@ -165,11 +165,13 @@ window.addEventListener("pywebviewready", () => {
   const group = $('#tools-list [aria-label="Workspace"]');
   const entry = document.createElement("div");
   entry.className = "tl workspace210-entry";
-  entry.innerHTML = `<button type="button" data-tool="Lanes Workspaces">${icon("layers")}Lanes Workspaces</button>`;
+  const plus = window.Lanes220_workspace?.available();
+  const label = plus ? "Workspace Plus" : "Lanes Workspaces";
+  entry.innerHTML = `<button type="button" data-tool="${label}">${icon("layers")}${label}</button>`;
   $("button", entry).onclick = event => {
     event.stopPropagation();
     toolsOpen(false);
-    window.Lanes210_workspace.open();
+    (plus ? window.Lanes220_workspace : window.Lanes210_workspace).open();
   };
   group.append(entry);
 });

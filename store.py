@@ -240,8 +240,12 @@ def checkpoint():
         con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
+# Serialize approved workspace actions with database restore. The epoch also
+# invalidates prompts open during a restore of identical workspace rows.
+_workspace_restore_lock = threading.RLock()
+_workspace_restore_epoch = 0
 WORKSPACE210_APPROVAL = "workspace210_local_approval"
-WORKSPACE210_LIMIT = 1024 * 1024  # Includes JSON escaping for 24 x 8 Windows paths.
+WORKSPACE210_LIMIT = 2 * 1024 * 1024  # Includes escaped paths and device identifiers in Workspace Plus.
 
 
 def workspace210_snapshot(con=None):
@@ -506,11 +510,12 @@ def _before_restore(size):
 
 def restore(src):
     """Restore a consistent snapshot and return the verified pre-restore copy."""
+    global _workspace_restore_epoch
     saved = None
     try:
         if DB.exists() and Path(src).samefile(DB):
             raise RestoreError("Choose a backup file instead of the active Lanes database.")
-        with closing(sqlite3.connect(Path(src).resolve().as_uri()+"?mode=ro", uri=True)) as other:
+        with _workspace_restore_lock, closing(sqlite3.connect(Path(src).resolve().as_uri()+"?mode=ro", uri=True)) as other:
             other.execute("PRAGMA trusted_schema=OFF")
             other.execute("BEGIN")
             db_safety.check_version(other)
@@ -564,6 +569,7 @@ def restore(src):
                 con.execute("DELETE FROM sessions")
                 con.executemany("INSERT INTO settings VALUES (?,?,?)", settings())
                 con.executemany("INSERT INTO sessions (start, end, profile, game, data) VALUES (?,?,?,?,?)", sessions())
+            _workspace_restore_epoch += 1
     except RestoreError:
         raise
     except (ValueError, TypeError, OSError, sqlite3.Error, RecursionError, OverflowError) as exc:

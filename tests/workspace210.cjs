@@ -154,7 +154,63 @@ async function test() {
     await click('[data-workspace210-id="other"] ' + action("launch"));
     await until(() => read('document.querySelectorAll("[data-workspace210=layout]").length === 2'));
     await click(action("close"));
-    console.log("Workspace UI passed");
+    await read(String.raw`
+      $(".workspace210-entry").remove();
+      const pickedFolder = {id:"folder", path:"C:\\Notes & Drafts", picked:true};
+      rows = [{id:"layout-only", revision:"layout-revision", name:"Desk only", layout:"desk", mode:"", apps:[], devices:["saved-one","saved-two"]}];
+      Object.assign(pywebview.api, {
+        workspace210_state:async () => ({workspaces:rows, layouts:[{id:"desk", name:"Desk"}],
+          modes:["Focus"], app_limit:8, workspace_limit:24, folder_limit:8, device_limit:16}),
+        workspace210_save:async data => {
+          workspaceCalls.push(["savePlus", data]);
+          rows.push({...data, id:"plus", revision:"plus-revision", apps:[], folders:[pickedFolder]});
+        },
+        workspace220_pick_folder:async () => pickedFolder,
+        workspace220_restore:async (...args) => {
+          workspaceCalls.push(["restore", ...args]);
+          return "Restore complete.";
+        },
+        device_choices220:async () => [{id:"test-device", label:"<b>Test device</b>"}]
+      });
+      window.dispatchEvent(new Event("pywebviewready"));
+    `);
+    await click('[data-ws="All tools"]');
+    assert.equal(await read('$(".workspace210-entry button").textContent'), "Workspace Plus");
+    await click(".workspace210-entry button");
+    await click(action("edit"));
+    const missing = await read('$$(".workspace210-dialog input[name=device]:checked").map(box => box.labels[0].textContent.trim())');
+    assert.deepEqual(missing, ["Unavailable device · saved-one", "Unavailable device · saved-two"]);
+    await click(action("cancel"));
+    await click(action("preview"));
+    const submit = ".workspace210-dialog button[type=submit]";
+    assert.equal(await read(`$('${submit}').hidden`), true);
+    await click('.workspace210-dialog [name=layout]');
+    assert.equal(await read(`$('${submit}').hidden`), false);
+    await click(action("cancel"));
+    assert.equal(await read('!$(".workspace210-dialog form")'), true);
+    await click(action("new"));
+    await click(action("pickfolder"));
+    await until(() => read('$(".workspace210-folders")?.textContent.includes("Notes & Drafts")'));
+    await read('$(".workspace210-dialog [name=name]").value = "My workspace"');
+    await read('$(".workspace210-dialog [name=layout]").value = "desk"');
+    await read('$(".workspace210-dialog [name=mode]").value = "Focus"');
+    assert.equal(await read('!$(".workspace210-dialog fieldset b")'), true);
+    await click('.workspace210-dialog [name=device]');
+    await click(submit);
+    await until(() => read('!!$("[data-workspace210-id=plus]")'));
+    const savedPlus = await read('workspaceCalls.find(call => call[0] === "savePlus")[1]');
+    assert.deepEqual(savedPlus.folders, ["folder"]);
+    assert.deepEqual(savedPlus.devices, ["test-device"]);
+    await click('[data-workspace210-id="plus"] ' + action("preview"));
+    assert.equal(await read('$$(".workspace210-dialog input:checked").length'), 0);
+    await click('.workspace210-dialog [name=layout]');
+    await click(submit);
+    await until(() => read('$(".workspace210-dialog [role=status]").textContent === "Restore complete."'));
+    assert.deepEqual(await read('workspaceCalls.at(-1)'), ["restore", "plus", "plus-revision",
+                                                            {layout:true, mode:false}]);
+    assert.equal(await read('!$(".workspace210-dialog form")'), true);
+    await click(action("close"));
+    console.log("Workspace and Workspace Plus UI passed");
   } finally {
     if (socket?.readyState === WebSocket.OPEN && send) {
       await Promise.race([send("Browser.close").catch(() => {}), delay(500)]);
