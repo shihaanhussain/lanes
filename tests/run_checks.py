@@ -7,6 +7,8 @@ tests = ["frame_pacing","file_power","toolbox_pdf","clipboard_history","window_l
 tests.extend(["keep_file", "disks", "home_cpu"])
 tests.extend(["game210", "recovery210", "health210", "devices210", "privacy210",
               "meeting210", "timeline210", "replace210", "workspace210", "rules210"])
+tests.extend(["studio220", "profiles220", "recovery220", "health220", "devices220",
+              "workspace220", "replace220", "timeline220", "alerts220", "performance220"])
 # These tests locate the sources themselves. unittest.main() treats extra arguments as test names.
 standalone = {"mode_exit_recovery": "mode_exit_recovery.py", "upgrade_recovery": "upgrade_recovery_test.py"}
 tests.extend(standalone)

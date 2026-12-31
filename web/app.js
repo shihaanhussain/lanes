@@ -3670,6 +3670,15 @@ function searchItems() {
     if (typeof panel?.open === "function" && (key !== "workspace" || panel.available()))
       out.push({ label, kind:"Lanes tool", run:() => panel.open() });
   }
+  for (const [key, label] of Object.entries({
+    studio:"Automation Studio", profiles:"Smart Profiles", timeline:"Performance Timeline",
+    workspace:"Workspace Plus", alerts:"Notification Centre", recovery:"Recovery Centre 2.0",
+    replace:"App Replacement Advisor"
+  })) {
+    const panel = window["Lanes220_" + key];
+    if (typeof panel?.open !== "function" || (panel.available && !panel.available())) continue;
+    out.push({ label, kind:"Lanes tool", run:() => panel.open() });
+  }
   return out;
 }
 let pendingQuickSearch=false, quickToolList=null;

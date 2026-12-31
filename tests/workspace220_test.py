@@ -214,7 +214,10 @@ class WorkspacePlusTests(unittest.TestCase):
         self.assertEqual(result, "Cancelled.")
         self.assertIn(FOLDER, dialog.call_args.args[1])
         self.assertEqual(dialog.call_args.args[3], 0x124)
-        self.assertNotIn("device_choices220", type(api).__dict__)
+        from controls import Controls
+        self.assertIs(api.device_choices220.__func__, Controls.device_choices220)
+        with patch.dict(sys.modules, {"device_events220": self.provider}):
+            self.assertEqual(api.device_choices220(), [DEVICE])
         self.assertEqual(self.effects.mock_calls, [])
 
 

@@ -1,5 +1,5 @@
 """Notification Centre checks using synthetic profiles and device providers."""
-import ast
+import runpy
 import json
 import sqlite3
 import sys
@@ -203,20 +203,20 @@ class Alerts220Tests(unittest.TestCase):
         self.assertEqual(states[ident], "dismissed")
 
     def test_real_bridge_methods_use_cached_summary_and_optional_choices(self):
-        tree = ast.parse((ROOT / "lanes_app.pyw").read_text(encoding="utf-8"))
-        api = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Api")
-        methods = [node for node in api.body if isinstance(node, ast.FunctionDef)
-                   and node.name in ("alerts220_snapshot", "alerts220_set_state", "device_choices220")]
-        scope = {"alerts220": alerts220}
-        exec(compile(ast.Module(body=methods, type_ignores=[]), "lanes_app.pyw", "exec"), scope)
-        bridge = SimpleNamespace(_alerts220=self.centre, _drive_level={"level": "watch"})
+        from controls import Controls
+        bridge = runpy.run_path(str(ROOT / "lanes_app.pyw"))["API"]
+        bridge._alerts220 = self.centre
+        bridge._drive_level = {"level": "watch"}
         file_power = SimpleNamespace(busy=Mock(return_value=False))
         with patch.dict(sys.modules, {"file_power": file_power}):
-            report = scope["alerts220_snapshot"](bridge)
+            report = bridge.alerts220_snapshot()
         file_power.busy.assert_called_once_with()
         self.assertEqual(report["rows"][0]["target"], "drive")
-        self.assertEqual(scope["alerts220_set_state"](bridge, report["rows"][0]["id"], "read")["status"], "ok")
-        self.assertEqual(scope["device_choices220"](bridge), [])
+        self.assertEqual(bridge.alerts220_set_state(report["rows"][0]["id"], "read")["status"], "ok")
+        self.assertIs(bridge.device_choices220.__func__, Controls.device_choices220)
+        provider = SimpleNamespace(choices=lambda: [{"id": "fixture", "label": "Fixture"}])
+        with patch.dict(sys.modules, {"device_events220": provider}):
+            self.assertEqual(bridge.device_choices220(), provider.choices())
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies,
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy, native_tray, rules210, performance220
 from tray_page import TrayPage
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -1964,10 +1964,6 @@ class Api(controls.Controls):
         import health220
         return health220.snapshot(device_id)
 
-    def device_choices220(self):
-        import health220
-        return health220.device_choices()
-
     def maker_apps(self):
         ready = dict.fromkeys(machine.FEATURES, True)
         ready.update(vibrance=bool(lanes.vib_cfg().get("enabled")),
@@ -2873,8 +2869,6 @@ class Api(controls.Controls):
     def alerts220_set_state(self, ident, state):
         return self._alerts220.set_state(ident, state)
 
-    def device_choices220(self):
-        return alerts220.device_choices()
     def recovery220_status(self):
         return recovery220.status()
 

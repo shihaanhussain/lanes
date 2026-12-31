@@ -1,6 +1,6 @@
 """Exercise the Intelligent Health bridge with synthetic resource and device readings."""
 
-import ast
+import runpy
 from pathlib import Path
 import sys
 from threading import Event
@@ -104,15 +104,14 @@ class Health220(unittest.TestCase):
         self.assertEqual(health220.snapshot("demo-a")["device"], "present")
 
     def test_desktop_bridge(self):
-        tree = ast.parse((SRC / "lanes_app.pyw").read_text(encoding="utf-8-sig"))
-        api = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Api")
-        names = {"health220_snapshot", "device_choices220"}
-        methods = [node for node in api.body if isinstance(node, ast.FunctionDef) and node.name in names]
-        self.assertEqual(len(methods), len(names))
-        namespace = {}
-        exec(compile(ast.Module(body=methods, type_ignores=[]), "lanes_app.pyw", "exec"), namespace)
-        self.assertEqual(namespace["health220_snapshot"](object(), "demo-a")["device"], "present")
-        self.assertEqual(namespace["device_choices220"](object()), self.provider.choices.return_value)
+        from controls import Controls
+        api = runpy.run_path(str(SRC / "lanes_app.pyw"))["API"]
+        self.assertEqual(api.health220_snapshot("demo-a")["device"], "present")
+        self.assertIs(api.device_choices220.__func__, Controls.device_choices220)
+        self.provider.choices.return_value = [
+            {"id": f"demo-{i}", "label": f"Demo display {i}"} for i in range(3073)
+        ]
+        self.assertEqual(api.device_choices220(), self.provider.choices.return_value)
 
 
 if __name__ == "__main__":
