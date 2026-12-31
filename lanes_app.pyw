@@ -1153,6 +1153,26 @@ class Api(controls.Controls):
         import clipboard_history
         return clipboard_history.clear()
 
+    def workspace210_state(self):
+        import workspace210
+        return workspace210.state()
+
+    def workspace210_pick(self, retained=()):
+        import workspace210
+        return workspace210.pick(lambda: self._open_exe("Choose a local executable"), retained)
+
+    def workspace210_save(self, data):
+        import workspace210
+        return workspace210.save(data)
+
+    def workspace210_remove(self, ident, revision):
+        import workspace210
+        return workspace210.remove(ident, revision)
+
+    def workspace210_launch(self, ident, revision, layout_only=False):
+        import workspace210
+        return workspace210.launch(ident, revision, self.activate, layout_only)
+
     def layouts_state(self):
         import window_layouts
         return window_layouts.state()

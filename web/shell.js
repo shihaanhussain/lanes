@@ -135,6 +135,19 @@ const order = ALL.map(t => t[0]);
 const dockPicked = () => Array.isArray(Look.L.pins) ? Look.L.pins.filter(n => order.includes(n)) : DOCK.slice(0, dockMost()).sort((a,b) => dockOrder.indexOf(a) - dockOrder.indexOf(b));
 const pins = () => dockPicked().slice(0, dockMost());
 $("#tools-list").innerHTML = TOOLS.map(([name, list]) => `<div role="group" aria-label="${name}"><h3>${name}</h3>${list.map(t => `<div class="tl"><button data-tool="${esc(t[0])}"${t[0] === "Quick controls" ? ' id="quick-button"' : ""}>${icon(t[1])}${esc(t[0])}</button><button class="pin" data-pin="${esc(t[0])}"></button></div>`).join("")}</div>`).join("");
+window.addEventListener("pywebviewready", () => {
+  if (!window.Lanes210_workspace?.available()) return;
+  const group = $('#tools-list [aria-label="Workspace"]');
+  const entry = document.createElement("div");
+  entry.className = "tl workspace210-entry";
+  entry.innerHTML = `<button type="button" data-tool="Lanes Workspaces">${icon("layers")}Lanes Workspaces</button>`;
+  $("button", entry).onclick = event => {
+    event.stopPropagation();
+    toolsOpen(false);
+    window.Lanes210_workspace.open();
+  };
+  group.append(entry);
+});
 function dockDraw() {
   const mine = dockPicked(), rows = [["Home", "layers", "overview"], ...pins().map(n => ALL.find(t => t[0] === n))];
   dock.style.setProperty("--n", rows.length + 1);
