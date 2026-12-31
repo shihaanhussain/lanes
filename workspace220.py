@@ -10,7 +10,8 @@ from workspace220_data import (DEVICE_ERROR, FOLDER_ERROR, MAX_DEVICES, MAX_FOLD
                                device_id, device_ids, folder_path, folders)
 
 MAX_PICKS = 32
-MAX_DEVICE_CHOICES = 512
+MAX_DEVICE_CHOICES = 3073
+_INVENTORY_LIMIT = "Device inventory exceeds the 3,073-device limit."
 REPICK_FOLDER = "Pick the folder again before restoring this workspace."
 _picks = {}
 
@@ -25,8 +26,10 @@ def _device_choices():
         choices = _devices.choices() if _devices is not None else []
     except (AttributeError, OSError, RuntimeError, ValueError):
         return []
-    if type(choices) is not list or len(choices) > MAX_DEVICE_CHOICES:
+    if type(choices) is not list:
         return []
+    if len(choices) > MAX_DEVICE_CHOICES:
+        raise ValueError(_INVENTORY_LIMIT)
     rows = {}
     for choice in choices:
         if type(choice) is dict and device_id(choice.get("id")) and _text(choice.get("label"), 160):
@@ -39,8 +42,10 @@ def _connected():
         connected = _devices.snapshot() if _devices is not None else set()
     except (AttributeError, OSError, RuntimeError, ValueError):
         return set()
-    if type(connected) is not set or len(connected) > MAX_DEVICE_CHOICES:
+    if type(connected) is not set:
         return set()
+    if len(connected) > MAX_DEVICE_CHOICES:
+        raise ValueError(_INVENTORY_LIMIT)
     return {ident for ident in connected if device_id(ident)}
 
 
