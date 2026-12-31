@@ -195,13 +195,25 @@ ConvertTo-Json -InputObject $rows -Compress
         import quick
         return quick.connect(profile)
 
-    def connected_devices(self):
+    def connected_devices(self, include_other=False):
+        # Keep the quick hardware list compact. Device Centre also groups vendor classes.
+        if include_other is True:
+            return system_tools.ps("""
+$d=@(Get-CimInstance Win32_PnPEntity -Filter 'Present=True' |
+ Where-Object { $_.Name } | Sort-Object PNPClass,Name |
+ Select-Object PNPClass,Name,Status,ConfigManagerErrorCode)
+ConvertTo-Json -InputObject $d -Compress
+""")
         return system_tools.ps("""
 $d=@(Get-CimInstance Win32_PnPEntity -Filter 'Present=True' |
  Where-Object { $_.PNPClass -in 'Bluetooth','Mouse','Keyboard','Monitor','AudioEndpoint','Printer','PrintQueue','Camera','Image','WPD','DiskDrive' -and $_.Name } |
  Sort-Object PNPClass,Name -Unique | Select-Object PNPClass,Name,Status,ConfigManagerErrorCode)
 ConvertTo-Json -InputObject $d -Compress
 """)
+
+    def devices210_read(self, section):
+        import devices210
+        return devices210.read(section, lambda: self.connected_devices(include_other=True))
 
 
     def playback(self, action=None, expected=None):

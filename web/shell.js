@@ -22,6 +22,7 @@ const TOOLS = [
   ]],
   ["System", [
     ["This PC", "cpu", "pc"],
+    ...(window.Lanes210_devices ? [["Device Centre", "monitor", "", () => window.Lanes210_devices.open()]] : []),
     ["Disk space", "hdd", "clean", "Disk space"],
     ["Memory", "ram", "memory"],
     ["Clean up", "broom", "clean"],
