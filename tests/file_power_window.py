@@ -26,10 +26,25 @@ probe = """
         until(lambda:page.send("!document.querySelector('#fx-power-panel')"))
         page.send("fxPower();true")
         until(lambda:page.send("!!document.querySelector('[data-fp=locks]:enabled')"))
-        with source.open("rb"):
-            page.send("document.querySelector('[data-fp=locks]').click();true")
-            until(lambda:page.send("document.querySelector('#fx-lock-panel li')?.textContent.includes('PID "+str(os.getpid())+")')"))
-            print("PASS restored source and live Restart Manager in Windows WebView", flush=True)
+        import subprocess
+        holder = "import sys; f = open(sys.argv[1], 'rb'); print('ready', flush=True); sys.stdin.read()"
+        with subprocess.Popen([sys.executable, "-I", "-S", "-c", holder, str(source)],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                              creationflags=subprocess.CREATE_NO_WINDOW) as child:
+            try:
+                assert child.stdout.readline().strip() == "ready"
+                page.send("document.querySelector('[data-fp=locks]').click();true")
+                def listed(pid):
+                    return page.send(f"Array.from(document.querySelectorAll('#fx-lock-panel li')).some(row => row.textContent.endsWith('(PID {pid})'))")
+                until(lambda: listed(child.pid))
+                assert not listed(os.getpid()), "Lanes reported its own validation handle"
+                print("PASS restored source and live Restart Manager in Windows WebView", flush=True)
+            finally:
+                child.stdin.close()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
         page.send("document.querySelector('[data-lock=close]').click();true")
         until(lambda:page.send("!document.querySelector('#fx-lock-panel')"))
         page.send("document.querySelector('[data-fp=close]').click();true")
