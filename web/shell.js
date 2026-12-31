@@ -44,6 +44,7 @@ const TOOLS = [
     ["Vibrance", "palette", "vibrance"],
     ["Display", "monitor", "monitors"],
     ["Smoothness", "activity", "smooth"],
+    ...(window.Lanes210_game ? [["Game Intelligence", "activity", "", () => window.Lanes210_game.open()]] : []),
     ["Add a game", "plus", "", () => $("#add-game").click(), "Add game"],
     ["Focus timer", "timer", "focus"]
   ]],
