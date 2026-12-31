@@ -3653,6 +3653,16 @@ function searchItems() {
   (NOW?.curves || []).forEach(c => out.push({ label: c, kind: "Mouse curve", run: async () => { toast(await call("now_curve", c) || `Mouse curve: ${c}`); loadNow(); } }));
   (NOW?.looks || []).forEach(l => out.push({ label: `${l} look`, kind: "Every screen", run: async () => { const r = await call("now_look", l); toast(`${l} on ${r.ok} of ${r.of} screens.`); loadNow(); } }));
   if(window.Worksets) out.push(...window.Worksets.commands());
+  // Opening a panel is the only search action. No probe or device access while typing.
+  for (const [key, label] of Object.entries({
+    rules:"Lanes Automations", recovery:"Recovery Centre", replace:"Lanes App Replacement",
+    workspace:"Lanes Workspaces", health:"Lanes Health", timeline:"Lanes Timeline",
+    game:"Game Intelligence", meeting:"Meeting Mode", privacy:"Privacy Dashboard", devices:"Device Centre"
+  })) {
+    const panel = window["Lanes210_" + key];
+    if (typeof panel?.open === "function" && (key !== "workspace" || panel.available()))
+      out.push({ label, kind:"Lanes tool", run:() => panel.open() });
+  }
   return out;
 }
 let pendingQuickSearch=false, quickToolList=null;
@@ -3667,7 +3677,7 @@ function showSearch() {
   if (!S || $(".modal-bg,dialog[open]")) return;
   const layout=$("#search-choices [aria-pressed=true]")?.dataset.searchLayout || "filters";
   const categories=["All","Apps","Files","Modes","Settings","Toolbox"];
-  let source=searchItems().map(h=>({...h,group:h.kind==="Turn on"?"Modes":"Settings"}));
+  let source=searchItems().map(h=>({...h,group:h.kind==="Turn on"?"Modes":h.kind==="Lanes tool"?"Toolbox":"Settings"}));
   const bg=document.createElement("div");
   bg.className="modal-bg srch-bg";
   bg.innerHTML=`<div class="srch-box" data-layout="${layout}">
