@@ -220,6 +220,20 @@ ConvertTo-Json -InputObject $rows -Compress
     return out
 
 
+def _registry_value(key, name, limit):
+    """Read into a fixed buffer. Never retry with a size supplied by the registry."""
+    from ctypes import wintypes as wt
+    query = ctypes.WinDLL("advapi32").RegQueryValueExW
+    query.argtypes = [wt.HKEY, wt.LPCWSTR, wt.LPVOID, wt.LPDWORD, wt.LPVOID, wt.LPDWORD]
+    query.restype = wt.LONG
+    data = ctypes.create_string_buffer(limit)
+    size, kind = wt.DWORD(limit), wt.DWORD()
+    error = query(int(key), name, None, ctypes.byref(kind), data, ctypes.byref(size))
+    if error:
+        raise ctypes.WinError(error)
+    return data.raw[:size.value], kind.value
+
+
 def privacy_report():
     import winreg
     results={}
@@ -228,8 +242,9 @@ def privacy_report():
         root=r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER,root+"\\"+key) as k:
-                value=winreg.QueryValueEx(k,"Value")[0]
-        except OSError:
+                raw,kind=_registry_value(k,"Value",32)
+                value=raw.decode("utf-16-le").removesuffix("\0") if kind==winreg.REG_SZ else None
+        except (OSError,UnicodeError):
             value=None
         results[label]={"Allow":"Allow","Deny":"Deny","Prompt":"Ask"}.get(value,"Check in Windows")
     return results
