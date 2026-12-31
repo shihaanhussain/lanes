@@ -103,6 +103,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     with socket.socket() as s:
         s.bind(("127.0.0.1",0))
         port=s.getsockname()[1]
-    threading.Thread(target=drive,daemon=True).start()
+    # Let the worker return from its synchronous native destroy before Python.NET shuts down.
+    driver=threading.Thread(target=drive,daemon=True)
+    driver.start()
     g["main"]()
+    driver.join(10)
+    if driver.is_alive(): raise TimeoutError("The window driver did not exit")
     if errors: sys.exit(1)

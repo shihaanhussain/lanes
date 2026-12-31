@@ -3691,7 +3691,21 @@ def selftest():
             check("Convert is ready for files", until(lambda: js("!!CV.s && !!document.getElementById('cv-drop').onclick && typeof filesDropped==='function'")))
             check("device control buttons",js("['input-read','onboard-read','thermal-open'].every(k=>!!document.getElementById(k).onclick)"))
             check("video memory field",js("document.getElementById('ai-video').type==='number'"))
-            check("network comparison and recovery controls",js("['path-test','path-watch','path-stop'].every(id=>typeof document.getElementById(id).onclick==='function') && document.getElementById('path-stop').hidden"))
+            # Stop is bound for each watch. Test the actual lifecycle without probing the network.
+            check("network comparison and recovery controls",js("""(() => {
+              const watch=document.getElementById('path-watch'), stop=document.getElementById('path-stop');
+              if(typeof document.getElementById('path-test').onclick!=='function'||watch.hidden||!stop.hidden)return false;
+              const original=api.observe_path, local=document.getElementById('path-watch-local');
+              const saved=local.checked;
+              try {
+                local.checked=false;
+                api.observe_path=async()=>null;
+                watch.click();
+                if(stop.hidden||!watch.disabled||typeof stop.onclick!=='function')return false;
+                stop.click();
+                return stop.hidden&&!watch.disabled&&document.getElementById('path-summary').textContent==='Stopped';
+              }finally{api.observe_path=original;local.checked=saved;}
+            })()"""))
             check("fan curve controls",js("!!document.getElementById('curve-sample').onclick && document.querySelectorAll('#fan-values input').length===10"))
             check("dashboard controls",js("['dash-audio','dash-wifi','dash-bluetooth','pin-mode','review-mode','h-dnd'].every(id=>!!document.getElementById(id).onclick)"))
             check("home shows every mode", js("document.querySelectorAll('#h-alt .row-tile').length") == len(profs) == js("document.querySelectorAll('#h-stage .ht').length"))
@@ -3705,7 +3719,7 @@ def selftest():
             js("showTab('memory')")
             check("Memory is a page", until(lambda: js("!!document.querySelector('#v-memory .hogs tbody tr') && !document.querySelector('.modal-bg:not([hidden]) .hogs')"), 20), str(js("JSON.stringify([tab, document.hidden, !!document.querySelector('#v-memory .hogs'), document.querySelectorAll('#v-memory .hogs tbody tr').length, document.querySelectorAll('.modal-bg').length])")))
             js("""window._looks = null; runTool('Settings'); openSection('Look'); (async () => { const bad = [], pick = (k, v) => [...document.querySelectorAll('#lv-look [data-lk=' + k + ']')].find(b => b.dataset.to === v).click();
-              for (const b of [...document.querySelectorAll('#lv-look [data-lk=theme]')]) { const to = b.dataset.to, want = to === 'Lanes'; pick('theme', to); for (let n = 0; n < 40 && !!document.documentElement.dataset.style === want; n++) await new Promise(r => setTimeout(r, 50)); if (!!document.documentElement.dataset.style === want) bad.push(to); }
+              for (const b of [...document.querySelectorAll('#lv-look [data-lk=theme]')]) { const to=b.dataset.to, match=()=>b.getAttribute('aria-pressed')==='true' && (document.documentElement.dataset.style||'Normal')===b.querySelector('.lk-pic').classList[1]; pick('theme',to); for(let n=0;n<40&&!match();n++)await new Promise(r=>setTimeout(r,50)); if(!match()) bad.push(to); }
               for (const f of document.fonts) await f.load().catch(() => bad.push(f.family));
               pick('theme', 'Lanes'); for (let n = 0; n < 40 && document.documentElement.dataset.style; n++) await new Promise(r => setTimeout(r, 50)); if (document.fonts.size < 8 || document.documentElement.dataset.style || document.documentElement.hasAttribute('data-font')) bad.push('Normal'); window._looks = bad.join(', ') || 'ok'; })()""")
             check("every look and font loads, and Normal comes back", until(lambda: js("window._looks") is not None, 60) and js("window._looks") == "ok", str(js("window._looks")))
