@@ -274,7 +274,7 @@ function renderOptimized() {
       const ht = h.heat || {}, slow = (ht.gpu_slow_s || 0) + (ht.cpu_slow_s || 0);
       const heat = (ht.gpu_max ? ` · GPU max <b>${esc(ht.gpu_max)}°C</b>` : "") + (slow >= 30 ? `</span><span class="chip warn" data-tip="Time the GPU or CPU ran slower to protect itself from heat or a power limit">${icon("thermo")}slowed ${Math.round(slow / 60) || 1} min by heat` : "");
       f = `<span>Last: <b>${esc(h.profile)}</b>${h.game ? ` · ${esc(h.game)}` : ""} · ${esc(h.start)}–${esc(h.end)} (${esc(h.mins)} min)${fps}${pk}${heat}</span>${h.not_restored?.length
-        ? `<span class="chip warn" data-tip="Lanes asked Windows to put this back and didn't get a yes. Have a look in Windows Settings.">check: ${esc(h.not_restored.join(", "))}</span>`
+        ? `<details><summary class="chip warn">Check restore: ${esc(h.not_restored.join(", "))}</summary>Windows did not confirm these changes when the mode ended. Check the current values in Windows Settings. Lanes retries pending changes when the engine restarts.</details>`
         : `<span class="chip ok">${icon("check")}everything restored</span>`}`;
     }
   }
