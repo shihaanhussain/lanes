@@ -41,8 +41,13 @@ function wireStudio(call,mode,add){
     if(!e.target.open && !get("noise-stop").disabled)stopMic("Stopped.");
   });
   window.addEventListener("pagehide",()=>stopMic(""));
+  window.addEventListener("lanes-media-hide",()=>stopMic(""));
+  window.addEventListener("lanes-meeting-open",()=>{
+    if(!get("noise-stop").disabled)stopMic("Stopped for Meeting Mode.");
+  });
   document.addEventListener("visibilitychange",()=>{if(document.hidden)stopMic("");});
   get("noise-start").onclick=async()=>{
+    if(document.querySelector("dialog.meeting210[open]"))return;
     const id=++attempt;
     const note=get("noise-note");
     get("noise-start").disabled=true;get("noise-stop").disabled=false;

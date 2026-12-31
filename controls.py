@@ -79,6 +79,14 @@ class Controls:
     def microphone_peak(self):
         return sound_modes.peak()
 
+    def meeting210_status(self):
+        import meeting210
+        return meeting210.status()
+
+    def meeting210_connection(self):
+        import meeting210
+        return meeting210.connection()
+
     def connection(self,host):
         return system_tools.network(host)
 

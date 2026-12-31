@@ -50,7 +50,9 @@ const TOOLS = [
     ["Smoothness", "activity", "smooth"],
     ...(window.Lanes210_game ? [["Game Intelligence", "activity", "", () => window.Lanes210_game.open()]] : []),
     ["Add a game", "plus", "", () => $("#add-game").click(), "Add game"],
-    ["Focus timer", "timer", "focus"]
+    ["Focus timer", "timer", "focus"],
+    ...(typeof window.Lanes210_meeting?.open === "function"
+      ? [["Meeting Mode", "monitor", "", () => window.Lanes210_meeting.open()]] : [])
   ]],
   ["Lanes", [
     ["Modes", "zap", "modes"],

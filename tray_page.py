@@ -25,6 +25,7 @@ ASK = """(() => {
   const keep = open || (window.lanesCanRest ? !window.lanesCanRest() : !window.typedLeft || window.typedLeft());
   return {waiting, keep};
 })()""" % BRIDGE_WAITING
+STOP_MEDIA = "window.dispatchEvent(new Event('lanes-media-hide'))"
 READY = "typeof api !== 'undefined' && !!api"
 
 
@@ -96,6 +97,11 @@ class TrayPage:
         self.timer = threading.Timer(delay, self._rest, (self.since,))
         self.timer.daemon = True
         self.timer.start()
+
+    def stop_media(self):
+        # Native minimize may leave document.hidden false in WinForms WebView2.
+        if self.phase == "shown" and self.w.events.loaded.is_set():
+            self._try("stop media", lambda: self._start_query(STOP_MEDIA))
 
     def hide(self):
         with self.lock:
@@ -228,6 +234,8 @@ class TrayPage:
 
     def _visible(self, on):
         def visible(form):
+            if not on and self.w.events.loaded.is_set():
+                self._try("stop media", lambda: form.webview.ExecuteScriptAsync(STOP_MEDIA))
             form.webview.Visible = on
             controller = _controller(form.webview)
             if controller is None:
