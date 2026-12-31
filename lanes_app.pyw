@@ -1886,6 +1886,14 @@ class Api(controls.Controls):
         import health210
         return health210.snapshot()
 
+    def health220_snapshot(self, device_id=""):
+        import health220
+        return health220.snapshot(device_id)
+
+    def device_choices220(self):
+        import health220
+        return health220.device_choices()
+
     def maker_apps(self):
         ready = dict.fromkeys(machine.FEATURES, True)
         ready.update(vibrance=bool(lanes.vib_cfg().get("enabled")),
