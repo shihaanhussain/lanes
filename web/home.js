@@ -148,7 +148,7 @@ const Home = (() => {
   const vibText = v => v <= 50 ? "Normal" : `${v}%`;
   let busyUntil = 0, controlsRevision = 0, controlRetry = 0;
   const controlsVisible = () => !!api && !document.hidden && tab === "overview" &&
-    !app.classList.contains("no-ctl") && !$("#quick")?.open;
+    !$("#sheet")?.inert && !app.classList.contains("no-ctl") && !$("#quick")?.open;
   async function readControls() {
     clearTimeout(controlRetry);
     controlRetry = 0;

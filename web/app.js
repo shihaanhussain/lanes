@@ -3547,7 +3547,14 @@ async function loadNow() {
   loadNow.lastRead = performance.now();
   try {
     const mine = loadNow.revision = (loadNow.revision || 0) + 1;
-    const n = await call("now");
+    // All tools uses visibility and inert, so a hidden chip may still have a layout box.
+    const chips = !document.hidden && $(".app").classList.contains("tools-on") &&
+      !$("#tools").inert && !!$("#now").getClientRects().length;
+    const mouse = chips && $('#now [data-now="mouse"]');
+    // No chip yet on first open. Let the bridge discover whether Raw Accel is available.
+    const readMouse = chips && !$('#now [data-now="faceit"]') &&
+      (!mouse || (!mouse.hidden && !!mouse.getClientRects().length));
+    const n = await call("now", chips, readMouse);
     if (mine !== loadNow.revision) return;
     NOW = n;
     const t = NOW.net;
@@ -3945,7 +3952,8 @@ function wireQuick() {
       b.querySelector("small").textContent=text;
     }
   }
-  const dashboardVisible = () => !document.hidden && !panel.open && tab === "overview" && !$(".app")?.classList.contains("no-ctl");
+  const dashboardVisible = () => !document.hidden && !panel.open && tab === "overview" &&
+    !$("#sheet")?.inert && !$(".app")?.classList.contains("no-ctl");
   async function readDashboard(){
     if (!dashboardVisible()) return;
     const request=++radioRequest;

@@ -796,8 +796,8 @@ class Api(controls.Controls):
     _faceit_seen = -99.0, False
 
     @store.one()
-    def now(self):
-        """What Lanes is doing right now, for the chips by the tabs. Cheap: read every few seconds."""
+    def now(self, chips_visible=True, mouse_visible=True):
+        """Home status and search choices, plus chip-only readings when All tools is visible."""
         cfg = lanes.vib_cfg()
         try:
             front = lanes.front_name(lanes.foreground_pid())
@@ -805,14 +805,14 @@ class Api(controls.Controls):
             front = ""
         games = {g.lower() for g in lanes.GAMES} | set(cfg["apps"]) | set(cfg["res"])
         vn = lanes.VIB_NOW if isinstance(getattr(lanes, "VIB_NOW", None), dict) else None
-        on = store.get("mon_look_on") or {}
-        looks = sorted(set(on.values()))
-        ra = bool(lanes.ra_dir())
+        on = store.get("mon_look_on") if chips_visible is True else None
+        looks = sorted(set((on or {}).values()))
+        ra = chips_visible is True and bool(lanes.ra_dir())
         if time.monotonic() - self._faceit_seen[0] > 15:  # for the label only: every apply looks for itself
             self._faceit_seen = time.monotonic(), lanes.faceit_running()
         return {
             "game": front if front in games else None,
-            "mouse": self._mouse_label() if ra else None, "mouse_set": ra,
+            "mouse": self._mouse_label() if ra and mouse_visible is True else None, "mouse_set": ra,
             "curves": sorted(mousecurve.saved()),
             "faceit": self._faceit_seen[1],
             "vib": {"on": bool(cfg.get("enabled")), "pct": vibrance.percent(vn["level"] if vn else cfg.get("windows", 0)),
