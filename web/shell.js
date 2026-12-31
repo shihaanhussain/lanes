@@ -29,7 +29,7 @@ const TOOLS = [
     ["Clean up", "broom", "clean"],
     ["Optimizer", "gauge", "optimize"],
     ["Installed apps", "layers", "pc", "Installed apps", "Installed"],
-    ...(window.Lanes210_replace ? [["Lanes App Replacement", "layers", "", () => window.Lanes210_replace.open()]] : []),
+    ...(window.Lanes210_replace ? [["Lanes App Replacement", "layers", "", () => window.Lanes220_replace ? window.Lanes220_replace.open() : window.Lanes210_replace.open()]] : []),
     ["Temperatures", "thermo", "pc", "Temperatures", "Heat"],
     ...(window.Lanes210_timeline ? [["Lanes Timeline", "clock", "", window.Lanes210_timeline.open]] : []),
     ["Startup apps", "power", "settings", "Startup apps", "Startup"],

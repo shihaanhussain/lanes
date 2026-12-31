@@ -1826,6 +1826,22 @@ class Api(controls.Controls):
         import replace210
         return replace210.scan()
 
+    def replace220_state(self):
+        import replace220
+        return replace220.state()
+
+    def replace220_enable(self, value):
+        import replace220
+        return replace220.enable(value)
+
+    def replace220_check(self, product):
+        import replace220
+        return replace220.check(product, getattr(self, "device_choices220", None))
+
+    def replace220_checkpoint(self, product, step, value):
+        import replace220
+        return replace220.checkpoint(product, step, value)
+
     def app_uninstall(self, app_id):
         return installed.uninstall(str(app_id))
 
