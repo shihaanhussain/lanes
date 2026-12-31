@@ -89,4 +89,23 @@ for(let i=0;i<2;i++){
   assert.equal(timers.size,0);
 }
 assert.deepEqual([scans,workers],[2,1],"scan once per search, load static tools once per page");
-console.log("Quick Search passed: 40 empty opens, 400 arrow presses, 6 destinations, lazy sources and cleanup");
+const panels = {
+  studio:"Automation Studio", profiles:"Smart Profiles", timeline:"Performance Timeline",
+  workspace:"Workspace Plus", alerts:"Notification Centre", recovery:"Recovery Centre 2.0",
+  replace:"App Replacement Advisor"
+};
+for (const key of Object.keys(panels)) ctx.window["Lanes220_"+key] = {
+  available: () => true, open: () => { ran = key; }
+};
+for (const [key,label] of Object.entries(panels)) {
+  ran = null;
+  ctx.window.requestQuickSearch();
+  category("Toolbox"); query(label);
+  assert.equal(ran,null,"Typing must not open "+label);
+  press("Enter");
+  assert.equal(ran,key,label);
+  assert.equal(bg,null);
+}
+ctx.window.Lanes220_profiles.available = () => false;
+assert.ok(!ctx.searchItems().some(h=>h.label==="Smart Profiles"));
+console.log("Quick Search passed: 40 empty opens, 400 arrow presses, 13 destinations, lazy sources and cleanup");

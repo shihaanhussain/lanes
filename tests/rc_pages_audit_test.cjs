@@ -1349,7 +1349,8 @@ async function test(id, name, fn) {
         if (new RegExp(`^class ${className}\\b`).test(l)) { inClass = true; continue; }
         if (inClass && /^\S/.test(l) && l.trim() && !l.startsWith("#")) { inClass = false; }
         if (!inClass) continue;
-        const m = l.match(/^    def ([a-zA-Z0-9_]+)\(([^)]*)\):/);
+        // A default argument may itself contain parentheses, e.g. retained=().
+        const m = l.match(/^    def ([a-zA-Z0-9_]+)\((.*?)\):/);
         if (m && !m[1].startsWith("_")) {
           const raw = m[2].split(",").map(x => x.trim()).filter(Boolean).slice(1);
           let min = 0, max = 0, varargs = false;
