@@ -20,6 +20,7 @@ import re
 import ctypes, json, os, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
 from contextlib import nullcontext
+from functools import cache
 
 import psutil
 
@@ -1691,7 +1692,8 @@ def _session(pid):
 
 def _rules210_snapshot():
     session = _session(os.getpid())
-    return _snapshot(session=session) if session > 0 else {}
+    # This process is always in its own session. An empty native result signals failure.
+    return (_snapshot(session=session) or None) if session > 0 else None
 
 
 def _closable(pid, name):
@@ -2510,7 +2512,7 @@ def spawn_watcher():
         log(f"watcher: {e}")
 
 
-def daemon(app_rules=None):
+def daemon(app_rules=None, studio_rules=None):
     HOME.mkdir(parents=True, exist_ok=True)
     QUEUE.mkdir(exist_ok=True)
     old = load(STATE, {})
@@ -2543,7 +2545,7 @@ def daemon(app_rules=None):
     vib = threading.Thread(target=vibrance_loop, daemon=True)
     vib.start()
     try:
-        loop([], paused, boosted, focus, app_rules)
+        loop([], paused, boosted, focus, app_rules, studio_rules)
     finally:
         STOP.set()
         _JOB_PROCS.clear()
@@ -2572,7 +2574,7 @@ def current_game(triggers, names, front, previous):
                 previous if previous in matches else next(iter(matches), None))
 
 
-def loop(running, paused, boosted, focus, app_rules=None):
+def loop(running, paused, boosted, focus, app_rules=None, studio_rules=None):
     global ACTIVE
     applied_rule=None
     applied_app = None
@@ -2633,22 +2635,30 @@ def loop(running, paused, boosted, focus, app_rules=None):
                 _retry_mouse()
             stats = load(STATS, {}) if running else None
             manual = active = ACTIVE
-            automatic = None
+            legacy = studio = names = None
+            studio_enabled = studio_rules is not None and studio_rules.enabled()
             rules_enabled = app_rules is not None and not active and app_rules.enabled()
-            profs = profiles() if active or rules_enabled else {}
+            profs = profiles() if active or rules_enabled or studio_enabled else {}
+            if studio_enabled or rules_enabled:
+                snapshot = cache(_rules210_snapshot) if studio_enabled else _rules210_snapshot
+            if studio_enabled:
+                studio, names = studio_rules.match(profs, snapshot, manual=bool(manual))
             if app_rules is not None:
-                if rules_enabled:
-                    automatic, names = app_rules.match(profs, _rules210_snapshot)
+                if rules_enabled and not studio:
+                    legacy, names = app_rules.match(profs, snapshot)
                 else:
                     app_rules.clear()
-            if automatic:
-                app, active = automatic
-                snapshot_failed = names is None
-                names = names or {}
-            else:
-                names = by_name() if profs.get(active) else {}
+            automatic = bool(legacy or studio)
+            app = None
+            if studio:
+                app, active = studio.app, studio.mode
+            elif legacy:
+                app, active = legacy
+            snapshot_failed = bool(legacy and names is None)
+            if manual or names is None:
+                names = by_name() if profs.get(active) and not snapshot_failed else {}
             prof = profs.get(active) if active else None
-            trig = [app] if automatic else [t.lower() for t in prof.get("trigger", [])] if prof else []
+            trig = [app] if app else [t.lower() for t in prof.get("trigger", [])] if prof else []
             gaming = bool(prof and game_mode(active, prof))
             previous = sess.get("game") if sess and active == cur else None
             front = front_pid() if gaming else None
@@ -2658,15 +2668,15 @@ def loop(running, paused, boosted, focus, app_rules=None):
                 if automatic and snapshot_failed:
                     rule = applied_rule if app == previous else None
                 else:
-                    rule = graphics_pref.match({app: names.get(app, [])} if automatic else names, front, previous)
-                if rule and not automatic:
+                    rule = graphics_pref.match({app: names.get(app, [])} if app else names, front, previous)
+                if rule and not app:
                     trig.insert(0, Path(rule[0]).name.lower())
-            if not automatic and prof and prof.get("auto_games"):
+            if not app and prof and prof.get("auto_games"):
                 trig += [g for g in auto_games() if g not in trig]  # never paused or calmed either
             waits = bool(trig) or bool(prof and prof.get("auto_games"))  # off until a game runs
             want = active if prof and (automatic or not waits or any(t in names for t in trig)) else None
 
-            target = (app if automatic else current_game(trig, names, front, previous)) if gaming else None
+            target = (app or current_game(trig, names, front, previous)) if gaming else None
             if rule:
                 if Path(rule[0]).name.lower() == target:
                     profs = dict(profs, Gaming=graphics_pref.tune(prof, rule[1]))
@@ -2697,13 +2707,15 @@ def loop(running, paused, boosted, focus, app_rules=None):
                     restore_priority(boosted)
                 if calmed:
                     restore_priority(calmed)
-            guard = app_rules.transition(automatic) if app_rules is not None else nullcontext(True)
-            with guard as current:
-                if not current or ACTIVE != manual:
+            guard = app_rules.transition(legacy) if app_rules is not None else nullcontext(True)
+            studio_guard = studio_rules.transition(studio) if studio_rules is not None else nullcontext(True)
+            automatic_session = (app, active) if automatic else None
+            with guard as current, studio_guard as studio_current:
+                if not current or not studio_current or ACTIVE != manual:
                     # A rule was edited or a manual selection arrived during this scan.
                     # Re-evaluate before changing Windows settings.
                     continue
-                if want != cur or rule != applied_rule or target != previous or applied_app != automatic:
+                if want != cur or rule != applied_rule or target != previous or applied_app != automatic_session:
                     applied_rule=rule
                     if cur:
                         print(f"{cur} OFF: resuming")
@@ -2716,7 +2728,7 @@ def loop(running, paused, boosted, focus, app_rules=None):
                             ACTIVE = None  # the game closed: switch off until the next Activate
                     if cur!=want:
                         mode_changed(cur, want)
-                    applied_app = automatic
+                    applied_app = automatic_session
                     cur = want
                     if cur:
                         print(f"{cur} ON")
@@ -2754,7 +2766,7 @@ def loop(running, paused, boosted, focus, app_rules=None):
                         if profs[cur].get("free_ram"):  # once, as the profile starts; never the apps it boosts
                             # in the background: trimming 600 apps takes many seconds when memory is tight,
                             # and the mode must show as on (and pause things) at once
-                            keep_apps = profs[cur].get("boost", []) + ([app] if automatic else [])
+                            keep_apps = profs[cur].get("boost", []) + ([app] if app else [])
                             def trim_all(s=sess, keep=named_pids(names, keep_apps)):
                                 if not ram_short():  # trimming when RAM is plentiful only makes apps reload later
                                     s["ram_plenty"] = True
@@ -2763,6 +2775,8 @@ def loop(running, paused, boosted, focus, app_rules=None):
                                 s["freed"] = round(free_ram(keep), 1)
                                 print(f"freed {s['freed']:.1f} GB")
                             threading.Thread(target=trim_all, daemon=True).start()
+                    if studio_rules is not None:
+                        studio_rules.mode_changed()
                     low = bool(profs.get(cur, {}).get("pause_heavy_jobs")) if cur else False
                     for job in running:
                         set_priority(job, low, boosted)  # only a gaming-style profile slows other Lanes jobs
