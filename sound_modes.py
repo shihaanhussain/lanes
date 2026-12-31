@@ -194,6 +194,14 @@ def switch(old,new):
         _tracking=None
         _seen.clear()
         cfg = store.get("sound_profiles",{}).get(new)
+        if cfg and cfg.get("review_devices220"):
+            cfg = dict(cfg)
+            for field in ("input", "output"):
+                if field in cfg["review_devices220"]:
+                    cfg[field] = None
+                    if field == "input":
+                        cfg.pop("gain", None)
+                        cfg.pop("mic_mute", None)
         app_levels=store.get("app_levels",{}).get(new)
         if not cfg and not app_levels and not store.get("sound_restore"):
             return

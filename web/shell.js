@@ -146,6 +146,24 @@ const dockPicked = () => Array.isArray(Look.L.pins) ? Look.L.pins.filter(n => or
 const pins = () => dockPicked().slice(0, dockMost());
 $("#tools-list").innerHTML = TOOLS.map(([name, list]) => `<div role="group" aria-label="${name}"><h3>${name}</h3>${list.map(t => `<div class="tl"><button data-tool="${esc(t[0])}"${t[0] === "Quick controls" ? ' id="quick-button"' : ""}>${icon(t[1])}${esc(t[0])}</button><button class="pin" data-pin="${esc(t[0])}"></button></div>`).join("")}</div>`).join("");
 window.addEventListener("pywebviewready", () => {
+  if (!window.Lanes220_profiles?.available()) return;
+  const modesButton = $("#smart-profiles220");
+  modesButton.onclick = () => window.Lanes220_profiles.open(picked);
+  modesButton.hidden = false;
+  const entry = document.createElement("div");
+  entry.className = "tl";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.setAttribute("aria-haspopup", "dialog");
+  button.innerHTML = icon("sliders") + "Smart Profiles";
+  button.onclick = () => {
+    toolsOpen(false);
+    window.Lanes220_profiles.open();
+  };
+  entry.append(button);
+  $('#tools-list [aria-label="Lanes"]').append(entry);
+});
+window.addEventListener("pywebviewready", () => {
   if (!window.Lanes210_workspace?.available()) return;
   const group = $('#tools-list [aria-label="Workspace"]');
   const entry = document.createElement("div");

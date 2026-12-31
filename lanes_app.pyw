@@ -2086,12 +2086,14 @@ class Api(controls.Controls):
         del profiles[name]
         lanes.save(lanes.PROFILES,profiles)
         audio=store.get("sound_profiles",{})
-        if audio.pop(name,None) is not None:
+        if isinstance(audio,dict) and audio.pop(name,None) is not None:
             store.put("sound_profiles",audio)
         levels=store.get("app_levels",{})
-        if levels.pop(name,None) is not None:
+        if isinstance(levels,dict) and levels.pop(name,None) is not None:
             store.put("app_levels",levels)
         modelook.put(name,None)
+        import profiles220
+        profiles220.forget(name)
         tray_refresh()
         return None
 

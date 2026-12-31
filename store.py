@@ -123,7 +123,8 @@ def get(key, default=None):
 
 def updated(key):
     with _db() as con:
-        row = con.execute("SELECT updated FROM settings WHERE key=?", (key,)).fetchone()
+        row = con.execute("SELECT CASE WHEN typeof(updated) IN ('integer','real') THEN updated ELSE 0 END "
+                          "FROM settings WHERE key=?", (key,)).fetchone()
     return row[0] if row else 0.0
 
 
@@ -270,7 +271,7 @@ def workspace210_write(expected, rows):
     WRITES[0] += 1
 
 
-KEEP_ON_RESTORE = ("app_mode_rules210","drive_health_alerts","file_power_plan","file_power_folders","file_power_part","file_power_last","rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo",
+KEEP_ON_RESTORE = ("profiles220_local_approval","app_mode_rules210","drive_health_alerts","file_power_plan","file_power_folders","file_power_part","file_power_last","rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo",
                    "slot_restore","desktop_mouse_restore","res_on","mon_before","mon_ramp_before","mon_look_on","mode_look_prev","mon_layer",
                    "tidy","tidy_seen","tidy_log","cli","phone","ai_on","ai_apps","proxies","proxy_use","proxy_undo",
                    "input_previous","onboard_previous","tone_restore","nv_fan_override","store_removed",
@@ -523,7 +524,9 @@ def restore(src):
             workspace210_snapshot(other)
 
             def settings():
-                for key, value, when in other.execute("SELECT key, value, updated FROM settings"):
+                for key, value, when in other.execute(
+                    "SELECT key, value, CASE WHEN typeof(updated) IN ('integer','real') THEN updated END FROM settings"
+                ):
                     if not isinstance(key, str) or not isinstance(value, str):
                         raise ValueError("not a Lanes backup")
                     # Restore workspace definitions, with fresh local picks required.
@@ -559,10 +562,12 @@ def restore(src):
                     if getattr(exc, "errno", None) == errno.ENOSPC:
                         raise RestoreError("Not enough space for a safe restore. Free space and try again.") from exc
                     raise RestoreError("Could not verify a safety copy. Check the backups folder and free space.") from exc
+                from profiles220 import restore_rows
+                restored = restore_rows(con, other, settings())
                 old = [(k,) for k, in con.execute("SELECT key FROM settings").fetchall() if not _stays(k)]
                 con.executemany("DELETE FROM settings WHERE key=?", old)
                 con.execute("DELETE FROM sessions")
-                con.executemany("INSERT INTO settings VALUES (?,?,?)", settings())
+                con.executemany("INSERT INTO settings VALUES (?,?,?)", restored)
                 con.executemany("INSERT INTO sessions (start, end, profile, game, data) VALUES (?,?,?,?,?)", sessions())
     except RestoreError:
         raise
