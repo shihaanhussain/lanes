@@ -2717,6 +2717,11 @@ class Api(controls.Controls):
                        checked=time.strftime("%d %b %H:%M", time.localtime(cached["t"])))
         return out
 
+    def recovery210_snapshot(self):
+        import file_power
+        import recovery210
+        return recovery210.snapshot(file_power.busy())
+
     def backup_status(self):
         return dict(store.backup_status(), schedule=self._backup_schedule.status())
 
