@@ -145,6 +145,21 @@ const order = ALL.map(t => t[0]);
 const dockPicked = () => Array.isArray(Look.L.pins) ? Look.L.pins.filter(n => order.includes(n)) : DOCK.slice(0, dockMost()).sort((a,b) => dockOrder.indexOf(a) - dockOrder.indexOf(b));
 const pins = () => dockPicked().slice(0, dockMost());
 $("#tools-list").innerHTML = TOOLS.map(([name, list]) => `<div role="group" aria-label="${name}"><h3>${name}</h3>${list.map(t => `<div class="tl"><button data-tool="${esc(t[0])}"${t[0] === "Quick controls" ? ' id="quick-button"' : ""}>${icon(t[1])}${esc(t[0])}</button><button class="pin" data-pin="${esc(t[0])}"></button></div>`).join("")}</div>`).join("");
+function addAlertsTool() {
+  if (!window.Lanes220_alerts?.available() || $("#alerts220-tool")) return;
+  const group = $('#tools-list [aria-label="Lanes"]');
+  const entry = document.createElement("div");
+  entry.className = "tl";
+  entry.innerHTML = `<button type="button" id="alerts220-tool">${icon("activity")}Notification Centre</button>`;
+  $("button", entry).onclick = event => {
+    event.stopPropagation();
+    toolsOpen(false);
+    window.Lanes220_alerts.open();
+  };
+  group.append(entry);
+}
+addAlertsTool();
+window.addEventListener("pywebviewready", addAlertsTool);
 window.addEventListener("pywebviewready", () => {
   if (!window.Lanes210_workspace?.available()) return;
   const group = $('#tools-list [aria-label="Workspace"]');
