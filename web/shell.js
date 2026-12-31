@@ -162,6 +162,24 @@ function addAlertsTool() {
 addAlertsTool();
 window.addEventListener("pywebviewready", addAlertsTool);
 window.addEventListener("pywebviewready", () => {
+  if (!window.Lanes220_profiles?.available()) return;
+  const modesButton = $("#smart-profiles220");
+  modesButton.onclick = () => window.Lanes220_profiles.open(picked);
+  modesButton.hidden = false;
+  const entry = document.createElement("div");
+  entry.className = "tl";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.setAttribute("aria-haspopup", "dialog");
+  button.innerHTML = icon("sliders") + "Smart Profiles";
+  button.onclick = () => {
+    toolsOpen(false);
+    window.Lanes220_profiles.open();
+  };
+  entry.append(button);
+  $('#tools-list [aria-label="Lanes"]').append(entry);
+});
+window.addEventListener("pywebviewready", () => {
   if (!window.Lanes210_workspace?.available()) return;
   const group = $('#tools-list [aria-label="Workspace"]');
   const entry = document.createElement("div");

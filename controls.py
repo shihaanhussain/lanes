@@ -462,6 +462,23 @@ ConvertTo-Json -InputObject $d -Compress
                 "Mouse":mouse_text,"Audio output":device("output"),"Microphone":device("input"),
                 "Output volume":str(audio["volume"])+"%" if audio.get("volume") is not None else "Keep current level"}
 
+    def profiles220_state(self, mode=None):
+        import profiles220
+        try:
+            return profiles220.state(mode)
+        except profiles220.Problem as exc:
+            return {"error": str(exc)}
+
+    def profiles220_edit(self, mode, revision, changes, approve=False):
+        import profiles220
+        try:
+            if type(approve) is not bool:
+                raise profiles220.Problem(profiles220.INVALID)
+            return profiles220.edit(mode, revision, changes, save=approve,
+                                    activation_lock=getattr(self, "_activation_lock", None))
+        except profiles220.Problem as exc:
+            return {"error": str(exc)}
+
     def slot_rules(self,mode=None,slot=None,expected=None):
         import mode_devices
         return mode_devices.rules(mode,slot,expected)
