@@ -106,7 +106,7 @@ class WorkspacePlusTests(unittest.TestCase):
 
     def test_large_snapshot_and_unconfirmed_explorer_request(self):
         row = self.save(folders=[self.folder()["id"]], devices=[DEVICE["id"]])
-        self.provider.snapshot.return_value.update(str(i) for i in range(511))
+        self.provider.snapshot.return_value.update(str(i) for i in range(3072))
         self.effects.folder.side_effect = OSError("No confirmation")
         self.assertIn("Confirmed 0 of 1", self.restore(row))
 
@@ -200,7 +200,11 @@ class WorkspacePlusTests(unittest.TestCase):
                                               dict(id=[], label="bad"), dict(id="bad", label="\n")]
         self.assertEqual(plus._device_choices(), [DEVICE])
         self.provider.choices.return_value = [DEVICE] * (plus.MAX_DEVICE_CHOICES + 1)
-        self.assertEqual(plus._device_choices(), [])
+        with self.assertRaisesRegex(ValueError, "3,073"):
+            plus._device_choices()
+        self.provider.snapshot.return_value = {str(i) for i in range(3074)}
+        with self.assertRaisesRegex(ValueError, "3,073"):
+            plus._connected()
 
     def test_bridge_uses_native_picker_and_honors_cancel(self):
         api = runpy.run_path(str(ROOT / "lanes_app.pyw"))["API"]
