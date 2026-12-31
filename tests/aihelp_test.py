@@ -65,7 +65,15 @@ if sys.platform != "win32":
 profiles = {"Code": {}, "音楽": {}, "Riot Client": {}, "special": {"boost": ["vgc.exe"]},
             "Gaming": {"limit_net": True}, "Focus": {"pause_updates": True}, "measure": {"measure": True}}
 running = {8: ("normal.exe", 0, 0)}
-lanes = sys.modules["lanes"] = SimpleNamespace(profiles=lambda: profiles, ACTIVE=None, GAMES=["cs2.exe"],
+# Restore filters Smart Profile preferences by the modes in the backup.
+# This stand-in keeps its AI test modes in memory, outside the backup.
+def valid_backup_profiles(data):
+    assert data == {}, "Unexpected persisted modes in the AI control fixture"
+    return {}
+
+
+lanes = sys.modules["lanes"] = SimpleNamespace(profiles=lambda: profiles, _valid_profiles=valid_backup_profiles,
+    ACTIVE=None, GAMES=["cs2.exe"],
     load=lambda *a: {}, STATE="", _snapshot=lambda: running)
 sys.modules["psutil"] = SimpleNamespace(cpu_percent=lambda t: 21, virtual_memory=lambda: SimpleNamespace(percent=53, available=2**31))
 sys.modules["hw"] = SimpleNamespace(gpu=lambda: {"load": 60, "name": "Riot", "other": "private"})

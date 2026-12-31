@@ -69,9 +69,11 @@ for u in ("https://bad.example\\@github.com/", "https://github.com:1234/", "http
 check("a trick address doesn't open", not opened, opened)
 link(None, "https://github.com/shihaanhussain/lanes/releases?q=a%20b"); link(None, "ms-settings:privacy-webcam")
 check("Lanes' own links still open", len(opened) == 2, opened)
-me = NS(_activation_lock=threading.RLock(), _plug=NS(owned=True), running=lambda: True, _manual={"j"}, _thread=NS(join=lambda timeout: None), _job=lambda i: None)
+me = NS(_activation_lock=threading.RLock(), _plug=NS(owned=True), _studio220=NS(clear=Mock()),
+        running=lambda: True, _manual={"j"}, _thread=NS(join=lambda timeout: None), _job=lambda i: None)
 act = cut("activate")
 check("a mode that is gone doesn't replace the one that is on", act(me, "Removed") == "Focus" and act(me, ["x"]) == "Focus" and act(me, "Code") == "Code" and act(me, None) is None)
+check("only valid manual mode changes clear the Studio selection", me._studio220.clear.call_args_list == [call(), call()])
 cut("start_stop")(me)
 check("stopping the engine lets go of jobs paused by hand", L.resume.call_args.args[0] == {7} and L.job_hold.call_args.args == ({7}, False) and not me._manual and L.STOP.is_set(), L.job_hold.call_args)
 end = cut("end_job")
