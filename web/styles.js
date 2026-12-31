@@ -71,7 +71,25 @@ function apply() {
 }
 const save = () => { try { localStorage.setItem("lanes-style", JSON.stringify(P)); } catch { toast("This look will last until Lanes closes."); } };
 const paint = c => { Look.L.own = c; Look.apply(); Look.save(); apply(); };
-const setLight = v => { localStorage.setItem("lanes-theme", v); call("set_theme", v); };
+const setLight = v => {
+  localStorage.setItem("lanes-theme", v);
+  call("set_theme", v).catch(() => {}); // call already reports bridge failures.
+};
+function chooseLight(value, fromHeader = false) {
+  const custom = ["Yours", "Night sky", "Northern lights"].includes(Look.L.back);
+  if (fromHeader && custom) {
+    Look.L.manualBackdrop = Look.L.back;
+    Look.save();
+  } else if (Look.L.manualBackdrop) {
+    delete Look.L.manualBackdrop;
+    Look.save();
+  }
+  setLight(value);
+  if (typeof Productivity !== "undefined") Productivity.overrideSchedule(fromHeader);
+  Look.apply();
+  apply();
+}
+q("#header-theme").onclick = () => chooseLight(root.dataset.theme === "dark" ? "light" : "dark", true);
 function change(go) {  // the new look wipes down over the old one
   const all = () => { go(); Look.apply(); Look.save(); save(); apply(); dispatchEvent(new Event("resize")); };
   if (!document.startViewTransition || calm.matches || P.move === "Off" || quiet()) { all(); return enter(); }
@@ -79,9 +97,9 @@ function change(go) {  // the new look wipes down over the old one
 }
 own.oninput = () => paint(own.value); q("#lk-more").onclick = () => Look.open(true);
 look.addEventListener("click", e => { const b = e.target.closest("[data-lk]"); if (!b) return; const k = b.dataset.lk, v = b.dataset.to;
-  if (k === "theme") return change(() => { const t = THEMES[v]; P.style = t[0]; P.bar = t[3]; P.frame = t[4]; P.font = "Own"; Look.L.own = t[1]; Look.L.back = t[5]; setLight(t[2].toLowerCase()); });
+  if (k === "theme") return change(() => { const t = THEMES[v]; P.style = t[0]; P.bar = t[3]; P.frame = t[4]; P.font = "Own"; Look.L.own = t[1]; delete Look.L.manualBackdrop; Look.L.back = t[5]; setLight(t[2].toLowerCase()); });
   if (k === "style") return P.style === v ? 0 : change(() => { P.style = v; });
-  if (k === "colour") return paint(v); if (k === "light") { setLight(v.toLowerCase()); Look.apply(); return apply(); }
+  if (k === "colour") return paint(v); if (k === "light") return chooseLight(v.toLowerCase());
   P[k] = v; save(); apply(); if (k === "move") enter(); });
 q("#look").addEventListener("click", () => setTimeout(apply)); q("#look").addEventListener("input", () => setTimeout(apply));
 
@@ -159,5 +177,5 @@ document.addEventListener("click", e => { const g = e.target.closest("#h-alt .go
 
 if (typeof Productivity !== 'undefined') Productivity.mountSchedule();
 addEventListener("pywebviewready", apply); apply(); if (shellAt === "settings") shellDraw();
-return { P, apply, enter, next() { const all = Object.values(COLOURS); paint(all[(all.indexOf(Look.colour().toLowerCase()) + 1) % all.length]); }, on };
+return { P, apply, enter, chooseLight, next() { const all = Object.values(COLOURS); paint(all[(all.indexOf(Look.colour().toLowerCase()) + 1) % all.length]); }, on };
 })();

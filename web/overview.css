@@ -15,6 +15,22 @@
 .app[data-workspace] #h-clock { font:600 15px var(--display); letter-spacing:0; white-space:nowrap }
 .app:not(.clock) #h-clock,.app:not([data-view=overview]) #h-clock { display:none }
 .app[data-workspace] #h-clock small { margin-top:2px; font-size:12px }
+#header-theme {
+  display:inline-flex; align-items:center; flex:none; padding:3px; gap:2px;
+  height:36px; background:var(--soft); border:1px solid var(--line); border-radius:20px;
+  color:var(--ink-2); cursor:pointer;
+}
+#header-theme .i { width:28px; height:28px; padding:5px; border-radius:50%; pointer-events:none }
+#header-theme[aria-checked=false] .i:first-child,
+#header-theme[aria-checked=true] .i:last-child {
+  color:var(--accent); background:var(--card); box-shadow:0 1px 3px #0002, inset 0 0 0 1px var(--line);
+}
+#header-theme:hover { border-color:var(--accent) }
+#header-theme:focus-visible { outline:2px solid var(--focus-blue); outline-offset:2px }
+@media(forced-colors:active){
+  #header-theme[aria-checked=false] .i:first-child,
+  #header-theme[aria-checked=true] .i:last-child { outline:2px solid Highlight; outline-offset:-2px }
+}
 #header-quit .i { pointer-events:none }
 .app[data-workspace] #srch-btn { display:none }
 .app[data-workspace]:not([data-view=overview]) #sheet { margin:var(--gap) var(--edge) 14px; padding:20px var(--edge) 0; border:1px solid var(--line); border-radius:15px }

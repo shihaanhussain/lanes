@@ -7,6 +7,27 @@ for(const [hour,minute,expected] of [[6,59,"dark"],[7,0,"light"],[18,59,"light"]
   assert.notEqual(period({...rule,light:"19:00",dark:"07:00"},date),expected);
 }
 for(const invalid of [null,{}, {...rule,light:"24:00"}, {...rule,dark:"07:00"}, {...rule,enabled:false}])assert.equal(period(invalid),null);
+// The header override also expires when the next boundary is tomorrow.
+{
+  const {schedule,overrideSchedule}=require("../web/productivity.js");
+  const Clock=Date;
+  let time;
+  global.Date=class extends Clock {
+    constructor(...args){ super(...(args.length ? args : [time])); }
+    static now(){return time;}
+  };
+  global.localStorage={getItem:()=>JSON.stringify(rule)};
+  try {
+    for (const [hour,day,next,expected] of [[12,1,19,"dark"],[23,2,7,"light"]]) {
+      time=+new Clock(2026,0,1,hour);
+      overrideSchedule(true);
+      time=+new Clock(2026,0,day,next)-1;
+      assert.equal(schedule(),null);
+      ++time;
+      assert.equal(schedule(),expected);
+    }
+  } finally { global.Date=Clock; delete global.localStorage; }
+}
 const row={key:"sig",text:"Line 1\nLine 2"};
 assert.deepEqual(records([null,{},row,{...row,text:" "},{...row,key:"a".repeat(49)}]),[row]);
 assert.equal(records(Array(101).fill(row)).length,100);

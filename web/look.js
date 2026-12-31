@@ -28,6 +28,10 @@ const Look = (() => {
     return [to, to, to];
   }
   const isDark = () => {
+    if (L.manualBackdrop === L.back && ["light", "dark"].includes(light())) {
+      const scheduled = typeof Productivity !== "undefined" && Productivity.schedule();
+      return (scheduled || light()) === "dark";
+    }
     if (L.back === "Yours" && photo) return !!photo.dark;
     const scheduled = typeof Productivity !== "undefined" && Productivity.schedule();
     if (scheduled) return scheduled === "dark";
@@ -46,6 +50,11 @@ const Look = (() => {
     const a = colour(), c = rgb(a), dark = isDark(), ink = darkInk(c), black = (typeof Productivity === 'undefined' || !Productivity.schedule()) && light() === "black" && dark;
     root.dataset.theme = dark ? "dark" : "light";
     root.toggleAttribute("data-black", black);
+    const toggle = $("#header-theme");
+    if (toggle) {
+      toggle.setAttribute("aria-checked", String(dark));
+      toggle.title = dark ? "Switch to light mode" : "Switch to dark mode";
+    }
     root.style.setProperty("--a", a);
     root.style.setProperty("--accent", css(readable(c, dark ? [56, 59, 68] : [224, 227, 234])));
     root.style.setProperty("--on-a", ink ? "#14161b" : "#fff");
@@ -100,6 +109,9 @@ const Look = (() => {
       }
       g.globalCompositeOperation = "source-over"; ridge(H * .8, 60, .005, "#041016");
     }
+    if (!dark && (L.back === "Night sky" || L.back === "Northern lights")) {
+      g.fillStyle = "#ffffffb8"; g.fillRect(0, 0, W, H);
+    }
     if (L.back === "Paper hills") {
       const mix = n => `color-mix(in oklab, ${colour()} ${n}%, ${dark ? "#0c0d11" : "#fbfaf8"})`;
       g.fillStyle = mix(8); g.fillRect(0, 0, W, H);
@@ -108,7 +120,7 @@ const Look = (() => {
     }
     if (L.back === "Yours" && photo) {
       const s = Math.max(W / photo.im.width, H / photo.im.height), w = photo.im.width * s, h = photo.im.height * s;
-      g.drawImage(photo.im, (W - w) / 2, (H - h) / 2, w, h); g.fillStyle = photo.dark ? "#0000004d" : "#ffffff59"; g.fillRect(0, 0, W, H);
+      g.drawImage(photo.im, (W - w) / 2, (H - h) / 2, w, h); g.fillStyle = dark === photo.dark ? (dark ? "#0000004d" : "#ffffff59") : (dark ? "#000000b8" : "#ffffffb8"); g.fillRect(0, 0, W, H);
     }
   }
   function usePhoto(url) {  // its own brightness decides between light and dark words
@@ -130,7 +142,7 @@ const Look = (() => {
     URL.revokeObjectURL(url);
     if (!ok) return toast("Lanes couldn't open that picture. Try a JPG or PNG.");
     const { im } = photo;
-    L.back = "Yours"; apply(); save();
+    delete L.manualBackdrop; L.back = "Yours"; apply(); save();
     for (const most of [2560, 1920, 1280]) {  // kept as large as this page's storage allows
       const s = Math.min(1, most / Math.max(im.width, im.height)), c = Object.assign(document.createElement("canvas"), { width: Math.round(im.width * s), height: Math.round(im.height * s) });
       c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
@@ -304,10 +316,11 @@ const Look = (() => {
     if (b.classList.contains("x")) return open(false);
     if (b.dataset.t) { $$("section", panel).forEach((s, i) => { s.hidden = i !== +b.dataset.t; }); $$("[data-t]", panel).forEach(x => x.setAttribute("aria-selected", x === b)); return; }
     if ("place" in b.dataset) return askPlace();
+    if (b.dataset.k === "back") delete L.manualBackdrop;
     if (b.id === "own-photo") return photo && L.back !== "Yours" ? (L.back = "Yours", apply(), save()) : $("#photo-file").click();
     if (b.id === "look-styles") { open(false); window.shellGo("settings"); return window.openSection("Look"); }
     if (b.id === "look-dock") { open(false); return window.toolsOpen(true, true); }
-    if (b.closest("#theme")) { localStorage.setItem("lanes-theme", b.dataset.v); call("set_theme", b.dataset.v); return apply(); }
+    if (b.closest("#theme")) return window.Styles.chooseLight(b.dataset.v);
     if (b.dataset.k === "mood" && b.dataset.v === "Live weather" && !weather?.place) { await readPlace(); if (!weather?.place && !await askPlace()) return; }
     if (b.dataset.k === "layout") window.Home.picking = false;
     if (b.dataset.s) { L[b.dataset.s] = !L[b.dataset.s]; if (b.dataset.s === "clock" && L.clock) readWeather(); }

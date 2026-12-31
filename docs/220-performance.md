@@ -6,6 +6,10 @@ In **Settings → General**, **Release tray memory sooner** is off by default. T
 
 Drafts, open dialogs, pending replies and running work retain their existing protections. A suspended window holding a draft or dialog has no repeating release check. Open Lanes from the tray or use its existing hotkey to resume the window or reload it after release. Tray Quit continues to use the existing recovery and reply-draining path. The preference survives restart and stays local when a backup is restored.
 
+## Light and dark mode
+
+Use the sun and moon switch beside Worksets to change Lanes only. It saves the same Light or Dark preference as Settings > Look. Windows and True black remain available in the Look panel. With a daily schedule enabled, the switch temporarily overrides it until the next scheduled change, a schedule edit, or a reload of the window, whichever comes first. The schedule stays enabled.
+
 ## Verification
 
 - `python -B tests/run_checks.py performance220` uses a disposable profile with fake tray windows and counters.
