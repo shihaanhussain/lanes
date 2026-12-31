@@ -1,0 +1,7 @@
+#timeline210 .modal { overflow-wrap: anywhere; }
+#timeline210 h4 { margin: 16px 0 6px; }
+#timeline210 details { padding: 8px 0; border-top: 1px solid var(--line); }
+#timeline210 summary { cursor: pointer; }
+#timeline210 details p { margin: 8px 0; }
+#timeline210 ul { padding-inline-start: 22px; }
+#timeline210 li { margin-block: 5px; }

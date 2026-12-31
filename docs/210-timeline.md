@@ -1,0 +1,11 @@
+# Lanes Timeline
+
+Open **All tools → System → Lanes Timeline**, choose 7 or 30 days, then select **Read local history**. Each press opts in to one local read. Opening Timeline starts no collection. It saves no report or consent and adds no polling, hooks, network requests, or Windows settings changes.
+
+**Slower measurements** compares consecutive usable readings within the selected period. Windows boot duration (Diagnostics-Performance event 100) must increase by at least 20% and 5 seconds. Average FPS from existing Lanes sessions must fall by at least 15% and 5 FPS for the same game and mode, with at least 30 measured seconds per session. Timeline compares the full recorded game path when available and shows only the filename. If a session recorded only a filename, separate games with that filename cannot be distinguished. The date is when the slower boot or game session started. Startup types and game scenes can differ.
+
+Expand a measurement to see up to eight of the closest changes within 24 hours before or after it, inside the selected period. Changes include successful MSI installs and removals (Application events 1033/1034), successful Windows Update installs (System event 19), and active power plan switches (System event 12). Same-plan resets are excluded. Timing alone cannot establish cause.
+
+**Evidence and gaps** reports unavailable sources, empty results, unreadable records, retained log coverage, and scan limits where known. Timeline scans up to 200 events per Windows source and 1,000 retained Lanes sessions and shows up to 100 slower measurements. Sessions larger than 64 KiB or containing duplicate fields are skipped. Disabled logs may still contain readable events. If the database is changing and cannot be read safely, Windows evidence remains available. Other installation methods, general desktop responsiveness, and most settings have no coverage here. Older or cleared history, short game captures, and unmeasured sessions can leave gaps.
+
+Desktop entry point is `window.Lanes210_timeline.open()` in `web/feature_timeline.js`. The read-only desktop bridge is `timeline210_read(period, consent)`. Run `python -B tests/run_checks.py timeline210` and `node tests/timeline210.cjs` for isolated backend, bridge and UI checks.
