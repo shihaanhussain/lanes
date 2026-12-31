@@ -54,6 +54,7 @@ const TOOLS = [
   ]],
   ["Lanes", [
     ["Modes", "zap", "modes"],
+    ["Lanes Automations", "zap", "", () => window.Lanes210_rules.open()],
     ["Queue", "clock", "modes", () => { shellGo("modes"); $("#jobs-card").scrollIntoView({ block: "start" }); }],
     ["Look and feel", "spark", "", () => Look.open(true), "Look"],
     ["Hotkeys", "code", "settings", "Hotkeys"],
