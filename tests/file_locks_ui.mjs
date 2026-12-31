@@ -27,6 +27,7 @@ class Dialog extends Element {
       this.controls.set("progress", new Element());
       return;
     }
+    assert.match(html, /data-lock="check" aria-describedby="fx-lock-file fx-lock-help"/);
     for (const [selector, element] of [
       ["output", /<output[^>]*>/], ["ul", /<ul[^>]*>/], ['[role="status"]', /<p role="status"[^>]*>/],
       ['[data-lock="close"]', /<button[^>]*data-lock="close"[^>]*>/],

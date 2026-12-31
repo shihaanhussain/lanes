@@ -43,7 +43,10 @@ changes mid-copy, a partial file may remain beside the backup for manual inspect
   choose one local or USB file in the dialog and select **Check file**. The dialog shows the selected path, application names,
   and process IDs reported by Windows Restart Manager. Use **Check again** for a fresh
   result after saving your work and closing an app yourself. The check runs on demand.
-  Windows can miss handles even when the result is empty. Network paths,
+  Lanes excludes its own process and holds the file against renaming during the check
+  when sharing permits. If an exclusive lock prevents that, Lanes compares file identities
+  before and after the query. A temporary swap restored between checks can go undetected.
+  If the file changed, choose it again. Windows can miss handles even when the result is empty. Network paths,
   folders, links, junctions, cloud placeholders, and encrypted files are outside this check.
 - This copies ordinary local file data, modification times and Windows download markers.
   It is not a system image. Windows permissions, additional data streams and open database

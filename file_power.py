@@ -69,6 +69,9 @@ def _checked_path(path, parents, *, extended=False, file_only=False):
     # handles open for the entire Restart Manager session, including retries.
     for parent in reversed(p.parents):
         parents.enter_context(_pin_folder(parent))
+    if file_only:
+        # Validate the opened object before any path-based inspection of the leaf.
+        verify = parents.enter_context(_pin_lock_file(p))
     s = os.lstat(filer._long(p) if extended else p)
     if s.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise ValueError("Links, junctions and cloud placeholders are not supported.")
@@ -80,7 +83,7 @@ def _checked_path(path, parents, *, extended=False, file_only=False):
         raise ValueError("Choose one file.")
     if why := filer._allowed(str(p)):
         raise ValueError(why)
-    return p
+    return (p, verify) if file_only else p
 
 
 def _id(s):
@@ -599,6 +602,55 @@ def recover(source, folder):
             _recovery = None
 
 
+class _FileInfo(ct.Structure):
+    # BY_HANDLE_FILE_INFORMATION, including the volume and 64-bit file index.
+    _fields_ = [("attributes", wt.DWORD), ("created", wt.FILETIME),
+                ("accessed", wt.FILETIME), ("written", wt.FILETIME),
+                ("volume", wt.DWORD), ("size_high", wt.DWORD), ("size_low", wt.DWORD),
+                ("links", wt.DWORD), ("high", wt.DWORD), ("low", wt.DWORD)]
+
+
+_kernel.GetFileInformationByHandle.argtypes = [wt.HANDLE, ct.POINTER(_FileInfo)]
+
+
+def _lock_identity(handle):
+    info = _FileInfo()
+    if not _kernel.GetFileInformationByHandle(handle, ct.byref(info)):
+        raise ct.WinError(ct.get_last_error())
+    if info.attributes & (_UNSUPPORTED_ATTRIBUTES | stat.FILE_ATTRIBUTE_DIRECTORY):
+        raise ValueError("Choose one ordinary local file without links or encryption.")
+    if not (info.high or info.low):
+        raise ValueError("Windows could not verify this file's identity.")
+    return info.volume, info.high, info.low
+
+
+@contextmanager
+def _pin_lock_file(path):
+    # FILE_READ_DATA enforces deny-delete sharing without reading any bytes.
+    # An exclusive owner may deny data access. Keep a no-follow metadata handle
+    # then, and compare the live name against it before releasing any result.
+    try:
+        handle = _open_handle(path, 1, 3, _OPEN_EXISTING)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 32:
+            raise
+        handle = _open_handle(path, 0, 7, _OPEN_EXISTING)
+    def verify():
+        current = _open_handle(path, 0, 7, _OPEN_EXISTING)
+        try:
+            if _lock_identity(current) != identity:
+                raise ValueError("The selected file changed. Choose the file again.")
+        finally:
+            _kernel.CloseHandle(current)
+
+    try:
+        identity = _lock_identity(handle)
+        yield verify
+        verify()
+    finally:
+        _kernel.CloseHandle(handle)
+
+
 def lockers(path):
     """Windows Restart Manager, report only. Never request process shutdown."""
     class Process(ct.Structure):
@@ -613,21 +665,17 @@ def lockers(path):
         if error:
             raise ct.WinError(error)
 
-    if type(path) is not str or not 3 <= len(path) <= 1024 or "\x00" in path:
-        return {"error": "Choose one local file."}
-    if not _lock_query.acquire(False):
-        return {"error": "A file check is already running. Try again."}
-    parents = ExitStack()
-    try:
-        p = _checked_path(path, parents, file_only=True)
+    def query(p, verify):
         rm = ct.WinDLL("rstrtmgr.dll", winmode=0x800)
         handle, key = wt.DWORD(), ct.create_unicode_buffer(33)
         check(rm.RmStartSession(ct.byref(handle), 0, key))
         try:
+            verify()
             check(rm.RmRegisterResources(handle, 1, (wt.LPCWSTR * 1)(str(p)), 0, None, 0, None))
             count, needed, reasons = wt.UINT(), wt.UINT(), wt.DWORD()
             results = None
             for _ in range(4):
+                verify()
                 err = rm.RmGetList(handle, ct.byref(needed), ct.byref(count), results, ct.byref(reasons))
                 if err != 234:
                     check(err)
@@ -636,6 +684,8 @@ def lockers(path):
                     apps = {}
                     for i in range(count.value):
                         pid = results[i].process.pid
+                        if pid == os.getpid():
+                            continue  # Our own validation handle may appear in the list.
                         name = results[i].name or "Process"
                         apps.setdefault((pid, name), {"pid": pid, "name": name})
                     return {"apps": list(apps.values())}
@@ -646,6 +696,15 @@ def lockers(path):
             raise ValueError("The list changed. Try again.")
         finally:
             rm.RmEndSession(handle)
+
+    if type(path) is not str or not 3 <= len(path) <= 1024 or "\x00" in path:
+        return {"error": "Choose one local file."}
+    if not _lock_query.acquire(False):
+        return {"error": "A file check is already running. Try again."}
+    try:
+        with ExitStack() as parents:
+            p, verify = _checked_path(path, parents, file_only=True)
+            return query(p, verify)
     except FileNotFoundError:
         return {"error": "That file is no longer available."}
     except PermissionError:
@@ -655,5 +714,4 @@ def lockers(path):
     except ValueError as exc:
         return {"error": str(exc)}
     finally:
-        parents.close()
         _lock_query.release()
