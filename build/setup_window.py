@@ -187,7 +187,7 @@ class Setup:
         if not good:
             self.clear("Setup couldn't finish", result)
             row = self.row()
-            self.button("again", "Back", self.again, row, main=True)
+            self.button("again", "Back", self.again, row, main=True).focus_set()
             return self.button("close", "Close", self.close, row)
         if name == "uninstall":
             text = "You can close this window."

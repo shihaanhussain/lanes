@@ -19,7 +19,7 @@ def register(subkey,values):
                 except FileNotFoundError:
                     saved[name]=None
                 winreg.SetValueEx(k,name,0,winreg.REG_SZ if isinstance(value,str) else winreg.REG_DWORD,value)
-        except OSError:
+        except BaseException:  # Roll back even on Ctrl+C, then propagate the interruption.
             for name,old in reversed(saved.items()):
                 try:
                     if old is None:
@@ -104,23 +104,28 @@ def _commit(payload,shortcuts,make_link,subkey,values,*,probe=False):
                 if dest.exists():
                     backup=dest.with_name(".lanes-"+uuid.uuid4().hex+".bak")
                     shutil.copy2(dest,backup)
-                try:
-                    # Frozen apps reopen their executable for lazy imports during shutdown.
-                    if backup and dest.name.casefold()=="lanes.exe" and running(dest):
-                        raise OSError("Lanes is still running. Quit Lanes and retry setup.")
-                    replace_file(tmp,dest)
-                except OSError:
-                    if backup and dest.exists():
-                        backup.unlink(missing_ok=True)
-                    raise
-                changed.append((dest,backup))
+                # Record intent first. Only a successful os.replace consumes the staged file.
+                changed.append((dest,backup,tmp))
+                # Frozen apps reopen their executable for lazy imports during shutdown.
+                if backup and dest.name.casefold()=="lanes.exe" and running(dest):
+                    raise OSError("Lanes is still running. Quit Lanes and retry setup.")
+                replace_file(tmp,dest)
             if probe:
                 verify_launch(next(iter(payload)))
             register(subkey,values)
-        except Exception as exc:
+        except BaseException as exc:
             issues=[]
-            for dest,backup in reversed(changed):
+            for dest,backup,tmp in reversed(changed):
                 try:
+                    try:
+                        tmp.stat()
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        # A blocked swap left the original in place. Preserve its identity.
+                        if backup and dest.exists():
+                            backup.unlink(missing_ok=True)
+                        continue
                     if backup:
                         replace_file(backup,dest)
                     else:
@@ -130,7 +135,7 @@ def _commit(payload,shortcuts,make_link,subkey,values,*,probe=False):
             if issues:
                 raise OSError("Setup failed. Check these recovery files: "+", ".join(issues)) from exc
             raise
-        for _,backup in changed:
+        for _,backup,_ in changed:
             if backup:
                 try:
                     backup.unlink(missing_ok=True)
