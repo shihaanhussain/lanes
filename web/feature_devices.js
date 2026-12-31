@@ -5,7 +5,8 @@
     ["inventory", "Connected devices", drawInventory],
     ["batteries", "Battery levels", drawBatteries],
     ["profiles", "Device profiles", drawProfiles],
-    ["firmware", "Firmware features", drawFirmware]
+    ["firmware", "Firmware features", drawFirmware],
+    ["automation", "Device Automation", drawAutomation]
   ];
   const bridge = () => window.pywebview?.api;
   let active;
@@ -148,11 +149,29 @@
     else message(box, "No supported firmware features could be read on this PC.");
   }
 
-  async function read(section, cancelled) {
+  function drawAutomation(box, data, ui, actions) {
+    const studio = window.Lanes220_studio;
+    if (typeof studio?.open === "function") {
+      actions.append(button("Open Automation Studio", () => {
+        ui.returnFocus = false;
+        ui.dialog.close();
+        studio.open();
+      }));
+    }
+    if (!Array.isArray(data) || data.length > 512 || data.some(row =>
+      typeof row?.id !== "string" || !row.id.length || row.id.length > 80 ||
+      typeof row.label !== "string" || !row.label.length || row.label.length > 320 || [...row.label].length > 160)) {
+      return message(box, "Device triggers are unavailable. Select Refresh to try again.");
+    }
+    if (!data.length) return message(box, "No connected devices are available as triggers.");
+    list(box, data.map(row => row.label));
+  }
+
+  async function read(request, cancelled) {
     let timer;
     try {
       const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), 30000); });
-      return await Promise.race([bridge().devices210_read(section), timeout, cancelled]);
+      return await Promise.race([request(), timeout, cancelled]);
     } catch {
       return null;
     } finally {
@@ -189,8 +208,9 @@
       const box = element("div");
       const actions = element("div", null, "toolrow");
       card.append(title, box, actions);
+      card.hidden = key === "automation";
       grid.append(card);
-      return {key, box, actions, draw};
+      return {key, card, box, actions, draw};
     });
 
     // A lost bridge reply must never block another refresh or a new dialog.
@@ -207,12 +227,17 @@
       refresh.hidden = false;
       actionStatus.textContent = "";
       status.textContent = "Reading devices…";
-      await Promise.all(cards.map(async ({key, box, actions, draw}) => {
+      await Promise.all(cards.map(async ({key, card, box, actions, draw}) => {
+        const automation = key === "automation";
+        card.hidden = automation && typeof bridge()?.device_choices220 !== "function";
+        if (card.hidden) return;
+        const request = automation ? () => bridge().device_choices220() :
+          () => bridge().devices210_read(key);
         box.replaceChildren();
         actions.replaceChildren();
         box.setAttribute("aria-busy", "true");
         message(box, "Reading…");
-        const result = await read(key, cancelled);
+        const result = await read(request, cancelled);
         if (!dialog.open || current !== cancel) return;
         box.replaceChildren();
         draw(box, result, ui, actions);

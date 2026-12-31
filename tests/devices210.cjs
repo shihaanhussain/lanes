@@ -69,6 +69,7 @@ async function test() {
   const dialog = body.children[0];
   assert.equal(dialog.getAttribute("aria-labelledby"), "devices210-title");
   assert.equal(byText(dialog, "Refresh").hidden, true);
+  assert.equal(find(dialog, node => node.getAttribute("aria-labelledby") === "devices210-automation").hidden, true);
   assert.match(dialog.textContent, /require the Lanes desktop connection/);
   assert.equal(byText(dialog, "Bluetooth settings"), undefined);
 
@@ -152,6 +153,46 @@ async function test() {
   assert.equal(hardware.open, true);
   assert.deepEqual(actions.slice(-2), ["pc", "Device controls"]);
   assert.equal(body.children.length, 0);
+  let choices = [];
+  let scans = 0;
+  window.pywebview.api.device_choices220 = () => {
+    scans++;
+    if (choices instanceof Error) throw choices;
+    return choices;
+  };
+  readings.inventory = {rows: []};
+  window.Lanes210_devices.open();
+  const automationDialog = body.children[0];
+  await nextTurn();
+  const automation = find(automationDialog, node => node.getAttribute("aria-labelledby") === "devices210-automation");
+  assert.equal(automation.hidden, false);
+  assert.match(automation.textContent, /No connected devices are available as triggers/);
+  assert.equal(byText(automation, "Open Automation Studio"), undefined);
+  assert.equal(scans, 1);
+
+  choices = new Error("Synthetic Windows failure");
+  await byText(automationDialog, "Refresh").onclick();
+  assert.match(automation.textContent, /Device triggers are unavailable/);
+  choices = [{id: {}, label: "Invalid device"}];
+  await byText(automationDialog, "Refresh").onclick();
+  assert.match(automation.textContent, /Device triggers are unavailable/);
+  const unicode = "Headphones · " + "🎧".repeat(90);
+  choices = [{id: "headphones:unicode", label: unicode}, {id: "usb:dock", label: "USB · Dock"}];
+  await byText(automationDialog, "Refresh").onclick();
+  assert.ok(automation.textContent.includes(unicode));
+  assert.ok(automation.textContent.includes("USB · Dock"));
+  choices = [{id: "headphones:test", label: "<img src=synthetic>"}];
+  window.Lanes220_studio = {open(...args) {
+    assert.equal(args.length, 0);
+    assert.equal(body.children.length, 0);
+    actions.push("studio");
+  }};
+  await byText(automationDialog, "Refresh").onclick();
+  assert.equal(find(automation, node => node.tag === "li").textContent, "<img src=synthetic>");
+  assert.equal(scans, 5);
+  byText(automation, "Open Automation Studio").onclick();
+  assert.equal(actions.at(-1), "studio");
+  assert.equal(timers.size, 0);
   console.log("Device Centre dialog passed");
 }
 

@@ -224,6 +224,16 @@ ConvertTo-Json -InputObject $d -Compress
         return devices210.read(section, lambda: self.connected_devices(include_other=True))
 
 
+    def device_choices220(self):
+        try:
+            import device_events220
+        except ModuleNotFoundError as exc:
+            if exc.name != "device_events220":
+                raise
+            raise RuntimeError("Windows device discovery is unavailable.") from None
+        return device_events220.choices()
+
+
     def playback(self, action=None, expected=None):
         import quick
         return quick.run(quick.media(action,expected))

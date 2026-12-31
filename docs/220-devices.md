@@ -1,0 +1,12 @@
+# Device Automation
+
+Open **All tools → Device Centre → Device Automation** to see Windows devices available as connection triggers. Connect the device and select **Refresh** if it is missing. **Open Automation Studio** opens the rule editor when the Studio module is available. Choose the device and configure the rule there. Opening Device Centre, refreshing it, or opening Studio makes no hardware or preference changes. Device discovery stores no settings, rule state or consent. Automation Studio owns rule creation, enabling, restore, restart recovery and polling.
+
+- **Headphones and headsets** use present Windows playback endpoints, including disabled ones, so re-enabling a plugged-in headset does not count as a new connection. A headphone, headset or earbuds label is a fallback only when Windows reports no specific form factor. Some drivers expose a shared speaker jack, keep wireless endpoints active, or do not identify headphones separately. Those drivers may not expose a usable headphone connection event.
+- **Monitors** use present Windows display device nodes. This can include built-in or virtual displays. Windows can retain a node while a monitor is asleep.
+- **Chargers** use Windows AC-line state on battery-equipped PCs. This is one system-level trigger, including power through a dock.
+- **USB devices** use present hardware USB nodes, one per Windows USB instance. Built-in USB hardware and receivers can appear. Windows may assign a different identity to devices without a serial number when moved to another port. A USB headset or dock can appear in more than one category.
+
+`device_events220.snapshot()` returns a set of machine-local trigger IDs. It raises when Windows cannot supply a complete reading, including when another discovery is in progress or the inventory exceeds Studio’s 512-device limit. A successful empty set means there were no matches. Automation Studio should skip failed samples and take a baseline before evaluating connections after startup or restore. `device_events220.choices()` and the desktop `device_choices220()` bridge return lists of objects with string `id` and `label` fields. Choices cover currently connected devices. Labels are limited to 160 characters and disambiguated after truncation. Labels can change and must not be used as keys. IDs can change after driver or Windows reinstallation. Device Centre calls the optional `window.Lanes220_studio.open()` entry point without arguments.
+
+Run the synthetic checks with `python -B tests/run_checks.py devices220` and `node tests/devices210.cjs`.
