@@ -3,8 +3,8 @@
 .workspace210-dialog form { display: grid; gap: 12px; }
 .workspace210-dialog fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
 .workspace210-dialog ul { margin: 0 0 8px; padding-left: 20px; overflow-wrap: anywhere; }
-.workspace210-apps li { margin-bottom: 6px; }
-.workspace210-apps button { margin-left: 8px; }
+.workspace210-apps li, .workspace210-folders li { margin-bottom: 6px; }
+.workspace210-apps button, .workspace210-folders button { margin-left: 8px; }
 .workspace210-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .workspace210-item { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
 .workspace210-item p { margin-bottom: 6px; }

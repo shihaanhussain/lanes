@@ -1200,6 +1200,16 @@ class Api(controls.Controls):
         import workspace210
         return workspace210.launch(ident, revision, self.activate, layout_only)
 
+    def workspace220_pick_folder(self, retained=()):
+        import workspace220
+        return workspace220.pick_folder(self.pick_folder, retained)
+
+    def workspace220_restore(self, ident, revision, options):
+        import workspace210
+        if options is None:
+            raise ValueError("Choose what to restore in Workspaces.")
+        return workspace210.launch(ident, revision, self.activate, options=options)
+
     def layouts_state(self):
         import window_layouts
         return window_layouts.state()
