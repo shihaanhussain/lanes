@@ -281,6 +281,14 @@ ConvertTo-Json -InputObject $d -Compress
         import local_tools
         return local_tools.privacy_report()
 
+    def privacy210_snapshot(self):
+        import privacy210
+        return privacy210.snapshot()
+
+    def privacy210_open_settings(self, section):
+        import privacy210
+        return privacy210.open_settings(section)
+
     def compare_paths(self):
         import path_check
         return path_check.compare()

@@ -31,6 +31,7 @@ const TOOLS = [
     ["Installed apps", "layers", "pc", "Installed apps", "Installed"],
     ["Temperatures", "thermo", "pc", "Temperatures", "Heat"],
     ["Startup apps", "power", "settings", "Startup apps", "Startup"],
+    ...(window.Lanes210_privacy ? [["Privacy Dashboard", "shield", "", window.Lanes210_privacy.open]] : []),
     ["Quick controls", "sliders", "", () => window.openQuick?.(), "Controls"]
   ]],
   ["Connections", [
