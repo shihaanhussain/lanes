@@ -354,9 +354,12 @@ def _groups(value):
 
 
 def _restore_audio(prior, incoming, protected):
-    audio = dict(incoming)
-    for field in ("ceiling", "calls"):
-        if field not in audio and field in prior:
+    # An imported routing flag, volume cap or mute setting can affect local
+    # endpoints even while the imported device selection awaits review.
+    audio = {key: incoming[key] for key in ("input", "output", "gain", "mic_mute") if key in incoming}
+    audio["calls"] = prior.get("calls") is True
+    for field in ("ceiling", "mute"):
+        if field in prior:
             audio[field] = prior[field]
     pending = []
     for field in AUDIO:
@@ -392,8 +395,9 @@ def restore_rows(con, source, incoming):
     """Merge only settings for restored modes. Never trust an incoming approval."""
     original, _ = _read(con, recovering=True)
     restored, _ = _read(source, KEYS[:-1])
-    modes = {name for name, profile in restored["profiles"].items()
-             if _mode_name(name) and name != "Baseline" and type(profile) is dict}
+    # The engine can activate Baseline and hand-edited names that are not
+    # eligible for the editor. Apply identical protections to every mode.
+    modes = set(lanes._valid_profiles(restored["profiles"]))
     local = {name: _groups(fields) for name, fields in original[APPROVAL].items()
              if name in modes and isinstance(original["profiles"].get(name), dict) and _groups(fields)}
     con.execute("UPDATE settings SET value=?, updated=? WHERE key=?", (json.dumps(
@@ -402,10 +406,10 @@ def restore_rows(con, source, incoming):
     def merge(key):
         data = restored[key]
         if key != "profiles":
-            data = {name: value for name, value in data.items() if name in modes or name == "Baseline"}
+            data = {name: value for name, value in data.items() if name in modes}
         for mode in modes:
             fields = local.get(mode, set())
-            prior = original[key].get(mode) if mode in original["profiles"] else None
+            prior = original[key].get(mode) if isinstance(original["profiles"].get(mode), dict) else None
             if key == "profiles":
                 for field in ("boost", "limit_net", "power_plan"):
                     if field in _dict(prior):

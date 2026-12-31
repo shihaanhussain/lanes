@@ -224,6 +224,51 @@ class SmartProfiles(unittest.TestCase):
             self.assertIsNone(applied["input"])
             self.assertNotIn("gain", applied)
 
+    def test_restore_protects_all_engine_modes_including_baseline(self):
+        names = ["Baseline", "Focus", "constructor", "Off", "x"*129, "Mode\nName"]
+        store.put("profiles", {name: {"limit_net": False} for name in names})
+        store.put("mode_looks", {"Baseline": "Local look"})
+        store.put("slot_rules", {"Baseline": {"desktop": True}})
+        backup = store.backup(self.folder / "all-modes.db")
+        incoming = {
+            "profiles": {name: dict(limit_net=True, boost=["foreign.exe"], power_plan="foreign") for name in names},
+            "mode_looks": {name: "Foreign look" for name in names},
+            "slot_rules": {name: {"slot": 3} for name in names},
+            "sound_profiles": {name: dict(output="new-device", volume=99, calls=True, mute=True,
+                                           ceiling=1, review_devices220=[]) for name in names},
+        }
+        with closing(sqlite3.connect(backup)) as db, db:
+            db.executemany("INSERT OR REPLACE INTO settings VALUES (?,?,0)",
+                           [(key, json.dumps(value)) for key, value in incoming.items()])
+        store.restore(backup)
+        self.assertEqual(store.get("mode_looks"), {"Baseline": "Local look"})
+        self.assertEqual(store.get("slot_rules"), {"Baseline": {"desktop": True}})
+        with patch.object(sound_modes, "apply") as apply, patch.object(sound_modes, "restore"):
+            for name in names:
+                with self.subTest(mode=name):
+                    self.assertEqual(store.get("profiles")[name], {"limit_net": False})
+                    sound = store.get("sound_profiles")[name]
+                    self.assertEqual(sound["review_devices220"], ["output"])
+                    lanes.ON_MODE[0] = name
+                    sound_modes.switch(None, name)
+                    applied = apply.call_args.args[1]
+                    self.assertIsNone(applied["volume"])
+                    self.assertIsNone(applied["output"])
+                    self.assertFalse(applied["calls"])
+                    self.assertNotIn("mute", applied)
+                    self.assertNotIn("ceiling", applied)
+
+    def test_restore_communications_routing_uses_local_preference(self):
+        for local in ({}, {"calls": False}, {"calls": True}):
+            prior = dict(output="local-speakers", ceiling=72, **local)
+            incoming = dict(output="backup-speakers", calls=not local.get("calls"), ceiling=5, mute=True)
+            restored = profiles._restore_audio(prior, incoming, set())
+            self.assertEqual(restored["output"], "local-speakers")
+            self.assertIs(restored["calls"], local.get("calls", False))
+            self.assertEqual(restored["ceiling"], 72)
+            self.assertNotIn("mute", restored)
+            self.assertNotIn("review_devices220", restored)
+
     def test_restore_does_not_resurrect_removed_modes(self):
         self.edit(self.read(), {"volume": 19}, True)
         backup = store.backup(self.folder / "absent.db")
