@@ -66,7 +66,9 @@ class DeviceAutomationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "^Windows device discovery is unavailable\\.$"):
                 read()
         self.headphones.side_effect = None
-        with devices._READING, self.assertRaises(RuntimeError):
+        with devices._READING:
+            self.assertIn("power:ac", devices.snapshot())
+        with devices._READING, devices._READING, self.assertRaises(RuntimeError):
             devices.snapshot()
         self.usb *= 513
         with self.assertRaises(RuntimeError):
@@ -91,11 +93,16 @@ class DeviceAutomationTests(unittest.TestCase):
         self.assertTrue(all(len(row["label"]) <= 160 for row in options))
         self.assertIn("usb · dock (aaaaaaaa)", labels)
 
-    def test_excess_inventory_raises_instead_of_returning_partial_studio_set(self):
-        self.usb[:] = [(rf"USB\VID_1234&PID_5678\{i}", "Dock") for i in range(512)]
-        for read in (devices.snapshot, devices.choices):
-            with self.assertRaises(RuntimeError):
-                read()
+    def test_accepts_full_provider_capacity_and_rejects_excess(self):
+        self.usb[:] = [(rf"USB\VID_1234&PID_5678\{i}", "Dock") for i in range(1024)]
+        self.monitor[:] = [(rf"DISPLAY\TEST\{i}", "Monitor") for i in range(1024)]
+        self.audio[:] = [(f"HEADSET{i}", "Headset") for i in range(1024)]
+        choices = devices.choices()
+        self.assertEqual(len(choices), 3073)
+        self.assertEqual(devices.snapshot(), {row["id"] for row in choices})
+        self.audio.append(("EXTRA", "Extra headset"))
+        with self.assertRaises(RuntimeError):
+            devices.snapshot()
 
     def test_missing_optional_backend_reports_unavailable(self):
         with patch.dict(sys.modules, {"device_events220": None}):

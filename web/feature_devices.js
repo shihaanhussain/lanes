@@ -158,7 +158,7 @@
         studio.open();
       }));
     }
-    if (!Array.isArray(data) || data.length > 512 || data.some(row =>
+    if (!Array.isArray(data) || data.length > 3073 || data.some(row =>
       typeof row?.id !== "string" || !row.id.length || row.id.length > 80 ||
       typeof row.label !== "string" || !row.label.length || row.label.length > 320 || [...row.label].length > 160)) {
       return message(box, "Device triggers are unavailable. Select Refresh to try again.");

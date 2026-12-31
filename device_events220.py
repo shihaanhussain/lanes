@@ -4,16 +4,18 @@ from collections import Counter
 from ctypes import wintypes as W
 from functools import lru_cache
 from hashlib import sha256
-from threading import Lock
+from threading import BoundedSemaphore
 
 _LIMIT = 1024  # Maximum per device family; fail rather than return a partial snapshot.
-_STUDIO_LIMIT = 512
+_STUDIO_LIMIT = 3 * _LIMIT + 1  # USB, displays, audio and AC power
 _NAME_LIMIT = 160
 _ID_LIMIT = 200  # Windows MAX_DEVICE_ID_LEN, including the terminator.
 _POWER_ID = "power:ac"
 _HEADPHONE_WORDS = {"headphone", "headphones", "headset", "headsets", "earbud", "earbuds"}
 _UNAVAILABLE = "Windows device discovery is unavailable."
-_READING = Lock()
+# Reserve capacity for a retry if one driver call stalls, and for validation
+# while a device chooser is refreshing. Never spawn workers in this provider.
+_READING = BoundedSemaphore(2)
 
 
 class _DeviceInfo(C.Structure):
@@ -193,8 +195,10 @@ def _discover():
         if _charger_connected():
             found[_POWER_ID] = "AC power (charger)"
         if len(found) > _STUDIO_LIMIT:
-            raise RuntimeError(_UNAVAILABLE)
+            raise OverflowError
         return found
+    except OverflowError:
+        raise RuntimeError("Device inventory exceeds the 3,073-device limit.") from None
     except Exception:
         # A driver failure is not an empty or partial inventory. Keep raw IDs out of errors.
         raise RuntimeError(_UNAVAILABLE) from None
