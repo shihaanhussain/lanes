@@ -32,7 +32,7 @@ import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies,
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy, native_tray, rules210
 from tray_page import TrayPage
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
