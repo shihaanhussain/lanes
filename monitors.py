@@ -534,7 +534,7 @@ def _info(m):
 
 def _decorate(info):
     before = (store.get("mon_before") or {}).get(info["id"]) or {}
-    info["changed"] = bool(before) or info["layer"]["on"]
+    info["changed"] = bool(before) or info["layer"]["on"] or info["id"] in (store.get("mon_ramp_before") or {})
     info["looks"] = looks(info) if info["ok"] or info["layer"]["ok"] else []
     info["look"] = (store.get("mon_look_on") or {}).get(info["id"])
     return info
@@ -631,11 +631,22 @@ def _target(mid, p, st=1.0):
 
 def _ramp_apply(m, p):
     """Send the curve; Windows refuses curves that stray too far from plain, so step back until it takes one.
-    How much of the picture it took, 0 when none."""
+    Return the verified strength and whether any write might have changed the display."""
+    acknowledged = False
     for st in (1.0, 0.85, 0.7, 0.55, 0.4, 0.25):
-        if m.ramp_set(_target(m.id, p, st)):
-            return st
-    return 0.0
+        target = _target(m.id, p, st)
+        if m.ramp_set(target):
+            acknowledged = True
+            actual = m.ramp_get()
+            if actual is None:
+                break  # Stop writing if Windows stopped reporting the curve.
+            if _close(actual, target):
+                return st, True
+    return 0.0, acknowledged
+
+
+def _restore_curve(m, curve):
+    return m.ramp_set(curve) and _close(m.ramp_get(), curve)
 
 
 def _layer_apply(m, p, *, keep_failed=True):
@@ -649,7 +660,7 @@ def _layer_apply(m, p, *, keep_failed=True):
             return 1.0  # Lanes never touched this screen's colours: nothing to undo, a calibration stays
         old = before.get(m.id)
         # no curve on record: Lanes has already put it back, so what the screen shows now is its own
-        if m.id in before and not m.ramp_set(old if isinstance(old, list) and len(old) == 768 else IDENTITY):
+        if m.id in before and not _restore_curve(m, old if isinstance(old, list) and len(old) == 768 else IDENTITY):
             return None
         layers.pop(m.id, None)
         store.put("mon_layer", layers)
@@ -657,7 +668,6 @@ def _layer_apply(m, p, *, keep_failed=True):
         before.pop(m.id, None)
         store.put("mon_ramp_before", before)
         return 1.0
-    original_before = before
     if m.id not in before:
         cur = m.ramp_get()
         if cur is None:
@@ -665,10 +675,13 @@ def _layer_apply(m, p, *, keep_failed=True):
         mine = layers.get(m.id)  # a curve Lanes itself left on the screen is not the one to go back to
         store.put("mon_ramp_before", {**before, m.id: IDENTITY if mine and _close(cur, build_ramp(mine, _STRENGTH.get(m.id, 1.0))) else cur})
     store.put("mon_layer", {**layers, m.id: p})  # on disk before the change
-    st = _ramp_apply(m, p)
+    st, acknowledged = _ramp_apply(m, p)
     if not st and not keep_failed:
         store.put("mon_layer", layers)
-        store.put("mon_ramp_before", original_before)
+        # If an unverified write may have changed the display, keep Put back
+        # available without scheduling another application of the failed profile.
+        if m.id not in before and (not acknowledged or m.ramp_get() == cur):
+            store.put("mon_ramp_before", before)
         return st
     _STRENGTH[m.id] = st
     return st
@@ -734,7 +747,7 @@ def release_layers():
         before = store.get("mon_ramp_before") or {}
         for m in shown:
             old = before.get(m.id)
-            if isinstance(old, list) and len(old) == 768 and m.ramp_set(old):
+            if isinstance(old, list) and len(old) == 768 and _restore_curve(m, old):
                 before.pop(m.id)
                 _STRENGTH.pop(m.id, None)
                 done += 1
@@ -986,8 +999,13 @@ def apply_profile(name):
                     # Picture sliders hold the requested values, even when Windows
                     # only took a reduced curve. Verify the actual full curve before
                     # skipping a retry (for example, after leaving HDR).
-                    if current[key] == value and (key != "layer" or is_neutral(value) or
-                            (info["layer"]["strength"] == 1 and _close(m.ramp_get(), _target(m.id, value)))):
+                    matched = current[key] == value
+                    if matched and key == "layer":
+                        if is_neutral(value):
+                            matched = m.id not in (store.get("mon_ramp_before") or {})
+                        else:
+                            matched = info["layer"]["strength"] == 1 and _close(m.ramp_get(), _target(m.id, value))
+                    if matched:
                         accepted += 1
                         continue
                     if key == "layer":

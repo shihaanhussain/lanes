@@ -410,5 +410,31 @@ check("explicit reapply after HDR switches off retries the full curve",
       applied["applied"] == 3 and c.ramps > count and c.ramp == full and by(c.name)["layer"]["strength"] == 1)
 check("HDR retry keeps the original calibration for Put back", monitors.restore(c.id)["ok"] and c.ramp == CAL)
 
+# Some drivers acknowledge a curve without applying it. Verify the actual result.
+c.hdr = (True, True)
+c.ramp_set = lambda curve: True
+check("an ignored HDR write fails without scheduling the ignored curve",
+      monitors.apply_profile("Contrast")["failed"] == 1 and c.ramp == CAL and
+      c.id not in store.get("mon_layer") and c.id not in store.get("mon_ramp_before"))
+c.ramp_set = lambda curve: True if curve == full else Fake.ramp_set(c, curve)
+check("ignored full curve steps down to a verified partial curve",
+      monitors.apply_profile("Contrast")["partial"] == 1 and c.ramp != CAL and c.ramp != full)
+c.ramp_set = lambda curve: True
+check("ignored Put back and shutdown writes retain the user's calibration",
+      monitors.restore(c.id)["left"] == ["picture"] and monitors.release_layers() == 0 and
+      store.get("mon_ramp_before")[c.id] == CAL)
+del c.ramp_set
+assert monitors.restore(c.id)["ok"] and c.ramp == CAL
+
+count = c.ramps
+c.ramp_get = lambda: Fake.ramp_get(c) if c.ramps == count else None
+check("lost readback stops writes and keeps Put back without a deferred profile",
+      monitors.apply_profile("Contrast")["failed"] == 1 and c.ramps == count + 1 and
+      c.id not in store.get("mon_layer") and store.get("mon_ramp_before")[c.id] == CAL and
+      by(c.name)["changed"])
+del c.ramp_get
+check("Put back after lost readback restores the original calibration",
+      monitors.restore(c.id)["ok"] and c.ramp == CAL)
+
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
