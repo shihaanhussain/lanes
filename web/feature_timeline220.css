@@ -1,0 +1,12 @@
+#timeline220 .modal { overflow-wrap: anywhere; }
+#timeline220 fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; min-width: 0; }
+#timeline220 canvas { width: 100%; display: block; color: var(--ink); background: var(--soft); cursor: crosshair; }
+#timeline220 [data-sample] { width: 100%; }
+#timeline220 output { display: block; }
+#timeline220 .timeline220-table { overflow-x: auto; }
+#timeline220 table { border-collapse: collapse; width: 100%; text-align: start; }
+#timeline220 caption { text-align: start; margin-bottom: 6px; }
+#timeline220 th, #timeline220 td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: start; }
+#timeline220 .timeline220-apps { display: flex; flex-wrap: wrap; gap: 12px 28px; }
+#timeline220 ul { padding-inline-start: 22px; }
+#timeline220 [hidden] { display: none; }

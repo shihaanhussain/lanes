@@ -1803,6 +1803,31 @@ class Api(controls.Controls):
         import timeline210
         return timeline210.report(period, consent, frame_seconds)
 
+    def timeline220_read(self, period="24h", pivot=None, minutes=60, device=None):
+        import timeline220
+        return timeline220.RECORDER.read(period, pivot, minutes, device)
+
+    def timeline220_record(self, enabled=None):
+        import timeline220
+        if enabled is True:
+            return timeline220.confirm_action(
+                "Start recording hardware readings, foreground app names, and available device connections locally? "
+                "Recording resumes when Lanes restarts until you stop it or the history is full.",
+                lambda: timeline220.RECORDER.record(True))
+        return timeline220.RECORDER.record(enabled)
+
+    def timeline220_clear(self, confirm=False):
+        import timeline220
+        if confirm is True:
+            return timeline220.confirm_action(
+                "Permanently clear the saved performance samples from this Lanes profile?",
+                lambda: timeline220.RECORDER.clear(True))
+        return timeline220.RECORDER.clear(confirm)
+
+    def timeline220_status(self):
+        import timeline220
+        return timeline220.RECORDER.status()
+
     def event_viewer(self):
         try:
             os.startfile("eventvwr.msc")
@@ -3256,6 +3281,8 @@ def quit_all():
             attempt("archives", sys.modules["archive_jobs"].shutdown)
         if "file_power" in sys.modules:
             attempt("backups", sys.modules["file_power"].shutdown)
+        if "timeline220" in sys.modules:
+            attempt("performance timeline", sys.modules["timeline220"].RECORDER.close)
         attempt("files", filer.stop)
         attempt("convert", convert.stop)
         if "apphub" in sys.modules:
@@ -3524,6 +3551,8 @@ def main():
         if ctypes.windll.user32.GetSystemMetrics(0x2000):  # Windows is shutting down or signing out
             API._backup_schedule.stop()
             controls.close_meter()
+            if "timeline220" in sys.modules:
+                sys.modules["timeline220"].RECORDER.close()
             # don't hold it up, and put things back now: apps resumed, the mode's Windows changes undone
             QUITTING[0] = True
             try:
@@ -3574,6 +3603,8 @@ def main():
     API._load_drive_alerts()
     if "--selftest" not in sys.argv:
         API._backup_schedule.start()
+        import timeline220
+        timeline220.RECORDER.boot()
     if "--selftest" not in sys.argv and store.get("file_power_plan"):
         import file_power
         file_power.schedule()

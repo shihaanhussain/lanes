@@ -32,6 +32,7 @@ const TOOLS = [
     ...(window.Lanes210_replace ? [["Lanes App Replacement", "layers", "", () => window.Lanes210_replace.open()]] : []),
     ["Temperatures", "thermo", "pc", "Temperatures", "Heat"],
     ...(window.Lanes210_timeline ? [["Lanes Timeline", "clock", "", window.Lanes210_timeline.open]] : []),
+    ...(window.Lanes220_timeline ? [["Performance Timeline", "activity", "", window.Lanes220_timeline.open]] : []),
     ["Startup apps", "power", "settings", "Startup apps", "Startup"],
     ...(window.Lanes210_privacy ? [["Privacy Dashboard", "shield", "", window.Lanes210_privacy.open]] : []),
     ["Quick controls", "sliders", "", () => window.openQuick?.(), "Controls"]
