@@ -32,7 +32,7 @@ import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies,
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
 import power_policy, native_tray
 from tray_page import TrayPage
-VERSION = "1.96.0"
+VERSION = "1.99.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -2761,11 +2761,13 @@ class Api(controls.Controls):
         if not r:
             return None
         try:
-            store.restore(r[0])
+            saved = store.restore(r if isinstance(r, str) else r[0])
+        except store.RestoreError as exc:
+            return str(exc)
         except Exception:
             return "That file isn't a Lanes backup. Nothing changed."
         self._load_drive_alerts()
-        return "Restored: modes, mouse curves, vibrance, settings and history are back."
+        return f"Restored settings and history. Your previous database is in Open backups as {saved.name}."
 
     def log_error(self, text):
         log_crash("page", str(text)[:4000])
@@ -3416,6 +3418,9 @@ def main():
     w = webview.create_window("Lanes", str(WEB / "index.html"), js_api=API, width=1120, height=_fit_height(900),
                               min_size=(940, 600), background_color="#0e1015" if dark else "#f3f4f8",
                               hidden="--min" in sys.argv)
+    if "--selftest" not in sys.argv:
+        import window_placement
+        window_placement.attach(w, lanes.HOME / "main-window.json", lanes.load, lanes.save, log_crash)
     API._window = w
     API._page = TrayPage(w, page_busy, log_crash)
     siteview.opener[0] = siteview.window(lambda address: webview.create_window(

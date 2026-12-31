@@ -1,0 +1,61 @@
+/* The last folder owns the details. Ancestor columns keep their navigational width. */
+.fx-detail-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 260px;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+.fx-detail-pane > .fx-col:last-child { flex: 1 1 0; min-height: 0; scrollbar-gutter: stable; }
+.fx-detail-pane .fx-sort {
+  display: flex;
+  gap: 8px;
+  padding: 0 22px;
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+.fx-sort button {
+  padding: 0;
+  border: 0;
+  min-height: 34px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+.fx-sort button[aria-pressed=true], .fx-sort button:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+.fx-sort button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fx-detail-pane .fx-r { min-height: 32px; contain-intrinsic-height: 32px; font-size: 13px; gap: 8px; }
+.fx-detail-pane .n { flex: 1 1 auto; }
+.fx-detail-pane .fx-size, .fx-detail-pane .fx-date {
+  flex: 0 0 86px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fx-detail-pane .fx-date { flex-basis: 160px; }
+@container (max-width: 495px) {
+  .fx-detail-pane .fx-r .fx-date { display: none; }
+  .fx-detail-pane .fx-sort .fx-date { order: -1; flex-basis: auto; }
+  .fx-detail-pane .fx-sort .n { order: -2; }
+}
+@container (max-width: 340px) {
+  .fx-detail-pane .fx-r .fx-size { display: none; }
+  .fx-detail-pane .fx-sort .fx-size { flex-basis: auto; }
+  .fx-detail-pane .fx-sort .fx-date { order: 0; }
+}
+.fx-foot [data-failures] { flex: none; }
+.fx-failures ol { max-height: 48vh; overflow: auto; padding-inline-start: 3.25em; overflow-wrap: anywhere; }
+.fx-failures li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.fx-failures strong { display: block; }
+.fx-failures [role=status] { flex: 1; text-align: center; font-variant-numeric: tabular-nums; }

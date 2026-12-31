@@ -2,6 +2,7 @@
 Usage: py filer_test.py <lanes dir> <work dir>"""
 import ctypes, os, shutil, sys, time
 from pathlib import Path
+from unittest.mock import patch
 
 WORK = Path(sys.argv[2]).resolve() / "filertest"
 shutil.rmtree(WORK, ignore_errors=True)
@@ -136,6 +137,41 @@ filer.stop(); j = done()
 check("stopping leaves nothing half-made", not (D / "New one/big.bin").exists() and big.exists() and "Stopped" in j["said"], j)
 big.unlink()
 
+# A drive can run out of room after the initial free-space check.
+batch = [put(f"batch/{i}.txt") for i in range(7)]
+real_one = filer._one
+def interrupted(a, b, size, move):
+    if Path(a).name == "0.txt":
+        return real_one(a, b, size, move)
+    raise ctypes.WinError(112 if Path(a).name == "4.txt" else 5)
+
+with patch.object(filer, "_one", side_effect=interrupted):
+    check("partial batch starts", filer.put(batch, D / "New one", False) == "")
+    partial = done()
+check("only finished selections count", partial["completed"] == 1 and partial["unattempted"] == 2
+      and "Copied 1 item." in partial["said"] and "2 not started." in partial["said"], partial)
+check("all failures available behind brief summary", [name for name, reason in partial["errors"]] ==
+      ["1.txt", "2.txt", "3.txt", "4.txt"] and "4.txt" not in partial["error"] and "1 more" in partial["error"], partial)
+(D / "empty").mkdir()
+check("empty folder counts and previous errors clear", filer.put([D / "empty"], D / "New one", False) == ""
+      and (empty := done())["completed"] == 1 and not empty["errors"] and "Copied 1 item." in empty["said"])
+
+from contextlib import contextmanager
+@contextmanager
+def cancelled_scan(path):
+    def entries():
+        filer.stop()
+        yield object()  # touching entry metadata after cancellation is a failure
+    yield entries()
+
+with patch.object(filer.os, "scandir", cancelled_scan), patch.dict(filer._JOB, stop=False):
+    try:
+        filer._tree(str(D / "batch"))
+    except filer._Stopped:
+        check("stop interrupts a flat directory scan", True)
+    else:
+        check("stop interrupts a flat directory scan", False)
+
 # recycling
 gone = []
 dupes.to_recycle_bin = lambda p, ask=False: gone.append(p) or True
@@ -144,5 +180,16 @@ r = filer.recycle([D / "b10.txt", os.environ["SystemRoot"], D / "Riot Games"])
 check("the Recycle Bin gets what may go, and nothing else", r["done"] == 1 and len(r["errors"]) == 2 and gone == [str(D / "b10.txt")], r)
 tobin.keep_add(str(D / "alpha"))
 check("the keep list holds here too", filer.recycle([D / "alpha"])["done"] == 0 and filer.rename(D / "alpha", "beta")["error"])
+# A single flat folder used to bypass the search deadline and the result cap.
+for i in range(210):
+    put(f"wide/match-{i}.txt")
+with patch.object(finder, "search", side_effect=AssertionError("no index lookup after budget")):
+    with patch.object(filer, "_row", wraps=filer._row) as make_row:
+        batch = filer.find(D / "wide", "match")
+        check("flat search stops after 200 rows", len(batch["items"]) == make_row.call_count == 200 and batch["more"])
+    with patch.object(filer.time, "monotonic", side_effect=[0, 0, 0, filer.FIND_S + 1]):
+        limited = filer.find(D / "wide", "match")
+        check("flat search checks the deadline inside the folder", len(limited["items"]) == 1 and limited["more"])
+
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

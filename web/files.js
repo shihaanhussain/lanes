@@ -11,7 +11,11 @@ const FX_TAGS = new Set(["amber", "green", "blue", "red", "purple", "grey"]);
 const fxDot = n => { const t = FX.p.tags.find(t => t.name === n), c = FX_TAGS.has(t?.colour) ? t.colour : "grey"; return t ? `<i class="fx-dot" style="--c:var(--tag-${c})"></i>` : ""; };
 const fxDots = r => r.tags?.length ? `<span class="fx-dots" title="${esc(r.tags.join(", "))}">${r.tags.map(fxDot).join("")}</span>` : "";
 const fxN = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
-const fxChosen = () => FX.sel.map(p => fxFind(p)).filter(Boolean);
+function fxChosen() {
+  if (FX.sel.length < 2) return FX.sel.map(fxFind).filter(Boolean);
+  const byPath = new Map((FX.hits ? FX.hits.items : FX.cols.flatMap(c => c.items)).map(r => [r.path, r]));
+  return FX.sel.map(p => byPath.get(p)).filter(Boolean);
+}
 const fxFind = p => (FX.hits ? FX.hits.items : FX.cols.flatMap(c => c.items)).find(r => r.path === p);
 const fxHere = () => FX.cols.at(-1)?.path || "";  // the folder on the right, where new things go
 
@@ -52,8 +56,43 @@ function fxChain(p) {  // the columns that lead to a folder: from the nearest st
   return [root, ...out];
 }
 
+// ---------- file details ----------
+const fxOrder = { key: "name", direction: 1 };
+const fxCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const fxStamp = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" });
+function fxSize(n) {
+  if (!Number.isFinite(n) || n < 0) return "—";
+  if (n < 1024) return n + " B";
+  const i = Math.min(4, Math.floor(Math.log2(n) / 10));
+  return (n / 1024 ** i).toFixed(1) + " " + ["B", "KB", "MB", "GB", "TB"][i];
+}
+function fxDetailCells(r) {
+  const modified = Number.isFinite(r.mtime) && r.mtime > 0 && r.mtime <= 8640000000000 ? fxStamp.format(r.mtime * 1000) : "—";
+  return `<span class="fx-size">${r.dir ? "—" : fxSize(r.size)}</span><span class="fx-date">${esc(modified)}</span>`;
+}
+function fxCompare(a, b) {
+  if (!!a.dir !== !!b.dir) return a.dir ? -1 : 1;
+  const {key, direction} = fxOrder;
+  if (key === "name") return direction * fxCollator.compare(a.name, b.name);
+  if (key !== "size" || !a.dir) {
+    const min = key === "size" ? 0 : 1;
+    const hasA = Number.isFinite(a[key]) && a[key] >= min, hasB = Number.isFinite(b[key]) && b[key] >= min;
+    if (hasA !== hasB) return hasA ? -1 : 1;
+    if (hasA && a[key] !== b[key]) return direction * (a[key] - b[key]);
+  }
+  return fxCollator.compare(a.name, b.name);
+}
+function fxSortHeader() {
+  const buttons = [["name", "Name", "n"], ["size", "Size", "fx-size"], ["mtime", "Modified", "fx-date"]].map(([key, label, cls]) => {
+    const active = key === fxOrder.key, asc = fxOrder.direction === 1;
+    const order = active ? (asc ? ", ascending" : ", descending") : "";
+    return `<button type="button" class="${cls}" data-fx-sort="${key}" aria-label="Sort by ${label}${order}" aria-pressed="${active}">${label}${active ? (asc ? " ↑" : " ↓") : ""}</button>`;
+  });
+  return `<div class="fx-sort" role="group" aria-label="Sort files">${buttons.join("")}</div>`;
+}
+
 // ---------- drawing ----------
-const fxRow = (r, was, small = "", id = "") => `<button${id ? ` id="${id}"` : ""} class="fx-r${was ? " was" : ""}${FX.sel.includes(r.path) ? " s" : ""}${FX.clip?.move && FX.clip.paths.includes(r.path) ? " cut" : ""}" data-p="${esc(r.path)}" draggable="true" tabindex="-1" role="option" aria-selected="${FX.sel.includes(r.path)}">${["image", "video"].includes(r.kind) && !r.cloud ? `<span class="fx-t" data-pic="${esc(r.path)}"></span>` : icon(fxIcon(r))}<span class="n">${esc(r.name)}${small}</span>${fxDots(r)}${r.cloud ? `<small title="Only in the cloud. Opening it downloads it.">Cloud</small>` : ""}</button>`;
+const fxRow = (r, was, small = "", id = "", details = false, selected = FX.sel.includes(r.path)) => `<button${id ? ` id="${id}"` : ""} class="fx-r${was ? " was" : ""}${selected ? " s" : ""}${FX.clip?.move && FX.clip.paths.includes(r.path) ? " cut" : ""}" data-p="${esc(r.path)}" draggable="true" tabindex="-1" role="option" aria-selected="${selected}">${["image", "video"].includes(r.kind) && !r.cloud ? `<span class="fx-t" data-pic="${esc(r.path)}"></span>` : icon(fxIcon(r))}<span class="n">${esc(r.name)}${small}</span>${fxDots(r)}${r.cloud ? `<small title="Only in the cloud. Opening it downloads it.">Cloud</small>` : ""}${details ? fxDetailCells(r) : ""}</button>`;
 function fxSyncActive() {  // keep aria-activedescendant pointed at the active option in each listbox
   const pick = FX.now && FX.sel.includes(FX.now) ? FX.now : FX.sel[0];
   for (const box of [$("#fx-hits"), ...$$("#fx-cols .fx-col")]) {
@@ -71,8 +110,15 @@ function fxDraw() {
     + `<h3>Tags</h3>` + FX.p.tags.map(x => side("tag:" + x.name, fxDot(x.name), x.name)).join("") + `<button class="fx-r" data-newtag>${icon("plus")}<span class="n muted">New tag</span></button>`);
   const box = $("#fx-cols"), tops = $$(".fx-col", box).map(c => [c.dataset.c, c.scrollTop]), had = document.activeElement?.closest?.(".fx-col")?.dataset.c;
   box.hidden = !!FX.hits; $("#fx-hits").hidden = !FX.hits;
-  if (FX.hits) fxHits(); else box.innerHTML = FX.cols.map((c, i) => `<div class="fx-col" data-c="${esc(c.path)}" role="listbox" aria-multiselectable="true" aria-label="${esc(c.name || c.path)}" tabindex="0">${c.error ? `<p class="fx-none">${esc(c.error)}</p>`
-    : c.items.map((r, j) => fxRow(r, FX.cols[i + 1]?.path === r.path, "", `fx-o-${i}-${j}`)).join("") || `<p class="fx-none">${c.path.startsWith("tag:") ? "Nothing has this tag yet." : "This folder is empty."}</p>`}${c.more ? `<p class="fx-none">Only the first ${c.items.length.toLocaleString()} show. Search finds the rest.</p>` : ""}</div>`).join("");
+  const selected = new Set(FX.sel);
+  if (FX.hits) fxHits(); else box.innerHTML = FX.cols.map((c, i) => {
+    const details = i === FX.cols.length - 1 && !c.error;
+    // Keep pointer, keyboard and Shift selection in the same order as the rendered list.
+    if (details) c.items.sort(fxCompare);
+    const list = `<div class="fx-col" data-c="${esc(c.path)}" role="listbox" aria-multiselectable="true" aria-label="${esc(c.name || c.path)}" tabindex="0">${c.error ? `<p class="fx-none">${esc(c.error)}</p>`
+    : c.items.map((r, j) => fxRow(r, FX.cols[i + 1]?.path === r.path, "", `fx-o-${i}-${j}`, details, selected.has(r.path))).join("") || `<p class="fx-none">${c.path.startsWith("tag:") ? "Nothing has this tag yet." : "This folder is empty."}</p>`}${c.more ? `<p class="fx-none">Only the first ${c.items.length.toLocaleString()} show. Try a more specific search.</p>` : ""}</div>`;
+    return details ? `<div class="fx-detail-pane">${fxSortHeader()}${list}</div>` : list;
+  }).join("");
   fxSyncActive();
   tops.forEach(([p, y]) => { const c = $$(".fx-col", box).find(c => c.dataset.c === p); if (c) c.scrollTop = y; });
   if (had) ($$(".fx-col", box).find(c => c.dataset.c === had) || $$(".fx-col", box).at(-1))?.focus({ preventScroll: true });
@@ -84,12 +130,16 @@ const fxEye = new IntersectionObserver(es => es.forEach(async e => {  // small p
   if (!e.isIntersecting) return;
   fxEye.unobserve(e.target);
   const p = e.target.dataset.pic;
-  if (!FX.pics.has(p)) FX.pics.set(p, api.files_picture(p).catch(() => ""));
+  if (!FX.pics.has(p)) {
+    if (FX.pics.size >= 256) FX.pics.delete(FX.pics.keys().next().value);
+    FX.pics.set(p, api.files_picture(p).catch(() => ""));
+  }
   const u = await FX.pics.get(p);
   if (u) e.target.style.backgroundImage = `url("${u}")`; else e.target.outerHTML = icon("file");
 }), { rootMargin: "120px" });
 function fxMark() {  // only the choice changed: no need to draw every row again
-  $$("#v-files .fx-r[data-p]").forEach(b => { const on = FX.sel.includes(b.dataset.p); b.classList.toggle("s", on); b.setAttribute("aria-selected", on); });
+  const selected = new Set(FX.sel);
+  $$("#v-files .fx-r[data-p]").forEach(b => { const on = selected.has(b.dataset.p); b.classList.toggle("s", on); b.setAttribute("aria-selected", on); });
   fxSyncActive();
 }
 const fxWhen = t => { const d = new Date(t * 1000), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5), h = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); return days === 0 ? `today, ${h}` : days === 1 ? `yesterday, ${h}` : d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }); };
@@ -230,12 +280,47 @@ const fxPoll = pagePoll("files", 250, () => call("files_job"), j => {
   if (!FX.follow || FX.done === j.id) return void (el.hidden = true);
   FX.follow = false;
   FX.done = j.id;
-  el.innerHTML = `<span>${esc([j.said, j.error].filter(Boolean).join(" "))}</span>${j.what === "Moving" && j.undo ? `<button class="btn sm ghost" data-undo>Undo</button>` : ""}<button class="btn sm ghost" data-hush>OK</button>`; el.hidden = false;
+  const failures = j.errors || [];
+  const details = failures.length ? `<button class="btn sm" data-failures aria-haspopup="dialog">View ${failures.length} error${failures.length === 1 ? "" : "s"}</button>` : "";
+  el.innerHTML = `<span>${esc([j.said, j.error].filter(Boolean).join(" "))}</span>${details}${j.what === "Moving" && j.undo ? `<button class="btn sm ghost" data-undo>Undo</button>` : ""}<button class="btn sm ghost" data-hush>OK</button>`; el.hidden = false;
+  if (failures.length) el.querySelector("[data-failures]").onclick = () => fxFailures(failures);
   const pSeq = ++FX.pSeq;
   call("files_places").then(p => {
     if (tab === "files" && FX.pSeq === pSeq) { FX.p = p; if (!FX.hits) fxAll(); else fxDraw(); }
   });
 });
+function fxFailures(errors) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "modal fx-failures";
+  dialog.setAttribute("aria-labelledby", "fx-errors-title");
+  dialog.innerHTML = `<div class="card-head"><h3 id="fx-errors-title">File transfer errors</h3>
+    <div class="spacer"></div><button class="btn ghost" autofocus>Close</button></div>
+    <ol tabindex="0" aria-label="Files and reasons"></ol>
+    <div class="card-head"><button class="btn sm" data-prev>Previous</button>
+    <span role="status" aria-atomic="true"></span><button class="btn sm" data-next>Next</button></div>`;
+  const list = dialog.querySelector("ol"), status = dialog.querySelector("[role=status]");
+  const prev = dialog.querySelector("[data-prev]"), next = dialog.querySelector("[data-next]");
+  const count = 20;
+  let start = 0;
+  function show(offset) {
+    start = offset;
+    const page = errors.slice(start, start + count);
+    list.start = start + 1;
+    list.innerHTML = page.map(([file, reason]) => `<li><strong>${esc(file || "Transfer")}</strong> ${esc(reason)}</li>`).join("");
+    list.scrollTop = 0;
+    status.textContent = `${start + 1}–${start + page.length} of ${errors.length} error${errors.length === 1 ? "" : "s"}`;
+    prev.disabled = !start;
+    next.disabled = start + count >= errors.length;
+    prev.hidden = next.hidden = errors.length <= count;
+  }
+  prev.onclick = () => { show(start - count); if (prev.disabled) next.focus(); };
+  next.onclick = () => { show(start + count); if (next.disabled) prev.focus(); };
+  dialog.querySelector("[autofocus]").onclick = () => dialog.close();
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  show(0);
+  document.body.append(dialog);
+  dialog.showModal();
+}
 async function fxUndo() { const why = await call("files_undo"); toast(why || "Put back where it was."); $("#fx-foot").hidden = true; fxAll(); }
 function fxRename(p) {
   const r = fxFind(p), b = $$("#v-files .fx-r[data-p]").find(b => b.dataset.p === p); if (!r || !b) return;
@@ -357,6 +442,15 @@ const fxPage = $("#v-files");
 fxPage.addEventListener("click", e => {
   const b = e.target.closest("button"), d = b?.dataset;
   if (!b) { if (e.target.matches(".fx-col")) { ++FX.seq; FX.sel = []; fxMark(); fxPreview(); } return; }
+  if (d.fxSort && !FX.hits) {
+    const key = d.fxSort;
+    fxOrder.direction = fxOrder.key === key ? -fxOrder.direction : key === "name" ? 1 : -1;
+    fxOrder.key = key;
+    fxDraw();
+    $("#fx-cols .fx-detail-pane .fx-col").scrollTop = 0;
+    $(`#fx-cols [data-fx-sort="${key}"]`).focus({ preventScroll: true });
+    return;
+  }
   if (d.p) { b.parentNode.focus({ preventScroll: true }); return fxPick(d.p, e); }
   if (d.go) { FX.sel = []; return fxGo([d.go]); }
   if (d.tab) { FX.at = +d.tab; FX.sel = []; return fxGo([...fxTab()], { keep: true }); }
@@ -471,9 +565,9 @@ async function fxPower(initial="", initialIsFile=false) {
   dialog.id="fx-power-panel";
   dialog.className="modal";
   dialog.setAttribute("aria-labelledby","fp-title");
-  dialog.innerHTML=`<div class="card-head"><h3 id="fp-title">File Power</h3><div class="spacer"></div>
+  dialog.innerHTML=`<div class="card-head"><h3 id="fp-title">Copy, backup & recovery</h3><div class="spacer"></div>
     <button class="btn ghost" data-fp="close">Close</button></div>
-    <p>Copy a file or back up a folder to a separate local or USB folder. Changed files get a new version alongside the first. Existing files stay untouched.</p>
+    <p>Choose a file to copy it or check which app has it locked. Choose a folder to back it up. Use Recover from backup to restore earlier versions.</p>
     <div class="fp-line"><b>Source</b><button class="btn" data-fp="file">Choose file</button><button class="btn" data-fp="source">Choose folder</button></div>
     <div id="fp-source"></div>
     <div class="fp-line"><b>Destination</b><button class="btn" data-fp="folder">Choose folder</button></div>
@@ -534,7 +628,7 @@ async function fxPower(initial="", initialIsFile=false) {
     if(!dialog.open)return;
     if(pending){timer=setTimeout(refresh,600);return;}
     try{render(await call("power_state"));}
-    catch{result.textContent="Could not refresh. Close and reopen File Power.";}
+    catch{result.textContent="Could not refresh. Close and reopen Copy, backup & recovery.";}
   }
   dialog.addEventListener("close",()=>{clearTimeout(timer);dialog.remove();});
   dialog.addEventListener("click",async e=>{
@@ -569,7 +663,7 @@ async function fxPower(initial="", initialIsFile=false) {
   controls();
   try{
     render(await call("power_state"),true);
-  }catch{result.textContent="File Power is unavailable.";}
+  }catch{result.textContent="Copy, backup & recovery is unavailable.";}
   finally{pending=false;controls();}
 }
 
@@ -727,3 +821,7 @@ function fxRecover() {
   dialog.showModal();
 }
 $("#fx-power")?.addEventListener("click",()=>fxPower());
+if ($("#fx-power")) {
+  $("#fx-power").textContent = "Copy & backup";
+  $("#fx-power").title = "Copy files, back up folders, recover versions or check file locks";
+}

@@ -141,6 +141,48 @@ def check_recovery_edges():
             assert store.recover_history(source.name) == 0
 
 
+def check_full_restore():
+    with patch.object(store, "DB", store.DB.parent / "restore" / "lanes.db"), patch.object(store, "_ready", False):
+        store.put("example", "incoming")
+        store.add_session({"start": 1, "profile": "Focus"})
+        source = safe.before_upgrade(store.DB)
+        store.put("example", "original")
+        store.put("rate_undo", 125)
+        store.add_session({"start": 2, "profile": "Code"})
+        directory = source.parent
+
+        def refused(reason, path=source):
+            try:
+                store.restore(path)
+            except store.RestoreError as exc:
+                assert reason in str(exc), exc
+            else:
+                raise AssertionError("restore should have failed")
+            assert store.get("example") == "original" and store.get("rate_undo") == 125
+            assert store.backup_status()["count"] == 2
+
+        refused("active Lanes database", store.DB)
+        with patch.object(safe.shutil, "disk_usage", return_value=SimpleNamespace(free=1 << 30)):
+            refused("Not enough space")
+        with patch.object(safe, "before_upgrade", return_value=None):
+            refused("safety copy")
+        assert list(directory.iterdir()) == [source]
+        with store._db() as db:
+            db.execute("CREATE TRIGGER fail_restore BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'abort'); END")
+        refused("rolled back")
+        with store._db() as db:
+            db.execute("DROP TRIGGER fail_restore")
+            saved = store.restore(source)
+        assert saved.parent == directory and saved.name.startswith("before-restore-")
+        assert len(list(directory.glob("before-restore-*.db"))) == 2
+        assert store.get("example") == "incoming" and store.get("rate_undo") == 125
+        assert store.backup_status()["count"] == 1
+        assert store.history_backups() == [source.name]
+        store.restore(saved)
+        assert store.get("example") == "original" and store.backup_status()["count"] == 2
+        assert saved.exists()
+
+check_full_restore()
 check_recovery_edges()
 check_history_recovery()
 for i in range(105):

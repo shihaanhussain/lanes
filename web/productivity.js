@@ -112,9 +112,9 @@ const Productivity = (() => {
     const box = dialog("Text shortcuts"), body = $(".pd-content",box);
     body.innerHTML = `<p>Stored on this PC as plain text. Avoid passwords and sensitive details. Nothing monitors your typing.</p>
       <input class="field" placeholder="Type a shortcut and press Enter to copy" aria-label="Find a shortcut">
-      <div class="pd-list"></div><label>Shortcut<input class="field" maxlength="48" placeholder="e.g. thanks"></label>
-      <label>Expanded text<textarea class="field" maxlength="8192" spellcheck="false"></textarea></label>
-      <div role="status"></div><div class="acts"><button class="btn ghost" data-undo hidden>Undo</button><button class="btn ghost" data-remove hidden>Remove</button><button class="btn ghost" data-new>New</button><button class="btn primary" data-save hidden>Save</button></div>`;
+      <div class="pd-list"></div><label>Shortcut (required)<input class="field" maxlength="48" placeholder="e.g. thanks"></label>
+      <label>Expanded text (required)<textarea class="field" maxlength="8192" spellcheck="false"></textarea></label>
+      <div role="status"></div><div class="acts"><button class="btn ghost" data-undo hidden>Undo</button><button class="btn ghost" data-remove hidden>Remove</button><button class="btn ghost" data-new>New</button><button class="btn primary" data-save disabled>Save</button></div>`;
     const [query,key] = $$("input",body), field = $("textarea",body), list = $(".pd-list",body);
     const status = $("[role=status]",body), remove = $("[data-remove]",body);
     const undo = $("[data-undo]",body), save = $("[data-save]",body);
@@ -138,7 +138,7 @@ const Productivity = (() => {
     function syncActions() {
       remove.hidden = !editing;
       undo.hidden = !previous || !!editing || !!key.value || !!field.value;
-      save.hidden = stored === undefined || !validShortcut(key.value, field.value);
+      save.disabled = stored === undefined || !validShortcut(key.value, field.value);
     }
     function edit(row) {
       editing = row; key.value = row?.key || ""; field.value = row?.text || "";
@@ -174,7 +174,7 @@ const Productivity = (() => {
         localStorage.setItem(textKey, raw);
         stored = raw;
       } catch {
-        status.textContent = "This choice could not be saved on this PC.";
+        status.textContent = "Your text could not be saved locally. Copy your text before reopening Text shortcuts.";
         return;
       }
       previous = restore ? null : rows;

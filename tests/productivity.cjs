@@ -64,7 +64,7 @@ async function testShortcuts() {
   shortcuts();
   assert.match(body.innerHTML, /<button[^>]*data-undo hidden>Undo<\/button>/);
   assert.equal(active, query);
-  assert.ok(undo.hidden && remove.hidden && save.hidden);
+  assert.ok(undo.hidden && remove.hidden && save.disabled);
   assert.equal(writes, 0);
   assert.equal(list.children[1].children[1].attributes["aria-label"], "Copy <other>");
 
@@ -78,10 +78,10 @@ async function testShortcuts() {
   list.children[0].children[0].onclick();
   assert.equal(active, key);
   fill("signature", "<b>Updated</b>\n");
-  assert.ok(!save.hidden && !remove.hidden);
+  assert.ok(!save.disabled && !remove.hidden);
   save.onclick();
   assert.deepEqual(contents(), [{key: "signature", text: "<b>Updated</b>\n"}, original[1]]);
-  assert.ok(!undo.hidden && save.hidden && remove.hidden);
+  assert.ok(!undo.hidden && save.disabled && remove.hidden);
   assert.equal(key.value + field.value + query.value, "");
   assert.equal(active, query);
   undo.onclick();
@@ -163,7 +163,7 @@ async function testShortcuts() {
     fresh.onclick();
     fill("sig", "No replacement");
     assert.match(status.textContent, /could not be read/);
-    assert.ok(save.hidden && undo.hidden);
+    assert.ok(save.disabled && undo.hidden);
     save.onclick();
     undo.onclick();
     assert.equal(writes, count);
@@ -176,7 +176,7 @@ async function testShortcuts() {
   stored = null;
   shortcuts();
   fill("first", "First shortcut");
-  assert.ok(!save.hidden);
+  assert.ok(!save.disabled);
   save.onclick();
   assert.deepEqual(contents(), [{key:"first", text:"First shortcut"}]);
   close.onclick();

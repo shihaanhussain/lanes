@@ -208,6 +208,7 @@ function shellDraw() {
   dockMark();
 }
 function shellTab(v) {
+  window.Worksets?.visit(v);
   shellAt = v; shellSec = "";
   shellDraw();
   $(".scroll").scrollTop = 0;

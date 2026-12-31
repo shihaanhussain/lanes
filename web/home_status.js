@@ -3,7 +3,7 @@
 window.HomeStatus = (() => {
   "use strict";
   const interval = 60_000;
-  const cache = new Map();
+  let cache = new Map();
 
   function read() {
     const temp = typeof S !== "undefined" ? S?.kpi?.gpu?.temp : null;
@@ -23,9 +23,9 @@ window.HomeStatus = (() => {
 
   async function sample(bridge, method, format) {
     try {
-      cache.set(method, format(await bridge[method]()));
+      return [method, format(await bridge[method]())];
     } catch {
-      cache.delete(method);
+      return [method, ""];
     }
   }
 
@@ -38,13 +38,15 @@ window.HomeStatus = (() => {
     last = now;
     const bridge = window.pywebview.api;
     // S.jobs is the program queue. Only dl_live counts running downloads.
-    await Promise.all([
+    const batch = await Promise.all([
       sample(bridge, "dl_live", rows => Array.isArray(rows)
         ? `${rows.length} transfer${rows.length === 1 ? "" : "s"}` : ""),
       sample(bridge, "power_state", backup),
       sample(bridge, "home_display_count", count => Number.isSafeInteger(count) && count > 0
         ? `${count} display${count === 1 ? "" : "s"}` : "")
     ]);
+    // Publish a single sampling cycle. A slow response must never roll back a newer batch.
+    if (last === now) cache = new Map(batch);
   }
 
   return {read, refresh};

@@ -7,7 +7,7 @@ Runtime hand-offs between Lanes' own processes (state.json, the queue, the admin
 live frame times) stay as small files in ~/.lanes: they change every second and are not worth remembering.
 SQLite in WAL mode, a fresh connection per call, so the window, the engine thread and the watcher can share it.
 """
-import heapq, json, math, os, re, sqlite3, stat, sys, threading, time
+import errno, heapq, json, math, os, re, sqlite3, stat, sys, threading, time
 from collections import Counter
 import db_safety
 from pathlib import Path
@@ -456,36 +456,77 @@ def recover_history(name):
     return added
 
 
-def restore(src):
-    """Replace settings and history with a backup made by backup(). Refuses a file that isn't a Lanes backup."""
-    other = sqlite3.connect(Path(src).resolve().as_uri()+"?mode=ro", uri=True)
-    try:
-        db_safety.check_version(other)
-        tables = {r[0] for r in other.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if not {"settings", "sessions"} <= tables:
-            raise ValueError("not a Lanes backup")
-        # Row by row, never the file as a whole: only the two known tables, every value must be JSON, and
-        # settings that name a folder on the PC the backup came from stay as they are here.
-        settings = []
-        for key, value, when in other.execute("SELECT key, value, updated FROM settings"):
-            if not isinstance(key, str) or not isinstance(value, str):
-                raise ValueError("not a Lanes backup")  # damaged: nothing here is replaced
-            if _stays(key) or key == "history_limit":  # require fresh consent after restoring history
-                continue
-            json.loads(value)
-            settings.append((key, value, float(when or 0)))
-        sessions = []
-        for start, end, profile, game, data in other.execute("SELECT start, end, profile, game, data FROM sessions"):
-            if not isinstance(json.loads(data), dict):
-                raise ValueError("not a Lanes backup")
-            sessions.append((start, end, None if profile is None else str(profile),
-                             None if game is None else str(game), data))
-    finally:
-        other.close()
-    with _db() as con:  # one transaction: all of it or none
-        old = [(k,) for k, in con.execute("SELECT key FROM settings").fetchall() if not _stays(k)]
-        con.executemany("DELETE FROM settings WHERE key=?", old)
-        con.execute("DELETE FROM sessions")
-        con.executemany("INSERT INTO settings VALUES (?,?,?)", settings)
-        con.executemany("INSERT INTO sessions (start, end, profile, game, data) VALUES (?,?,?,?,?)", sessions)
+class RestoreError(ValueError):
+    """A restore failure that can be shown without disclosing database contents."""
 
+
+def _before_restore(size):
+    from file_power import _pin_folder
+    directory = DB.parent / "backups"
+    with ExitStack() as pins:
+        for parent in reversed(directory.parents):
+            pins.enter_context(_pin_folder(parent))
+        directory.mkdir(exist_ok=True)
+        pins.enter_context(_pin_folder(directory))
+        saved = db_safety.before_upgrade(DB, restore_size=size)
+        if not saved or not saved.is_file():
+            raise RestoreError("Could not verify a safety copy. Restore stopped.")
+        return saved
+
+
+def restore(src):
+    """Restore a consistent snapshot and return the verified pre-restore copy."""
+    saved = None
+    try:
+        if DB.exists() and Path(src).samefile(DB):
+            raise RestoreError("Choose a backup file instead of the active Lanes database.")
+        with closing(sqlite3.connect(Path(src).resolve().as_uri()+"?mode=ro", uri=True)) as other:
+            other.execute("PRAGMA trusted_schema=OFF")
+            other.execute("BEGIN")
+            db_safety.check_version(other)
+            tables = {r[0] for r in other.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {"settings", "sessions"} <= tables or other.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise ValueError("not a Lanes backup")
+            size = other.execute("PRAGMA page_count").fetchone()[0] * other.execute("PRAGMA page_size").fetchone()[0]
+
+            def settings():
+                for key, value, when in other.execute("SELECT key, value, updated FROM settings"):
+                    if not isinstance(key, str) or not isinstance(value, str):
+                        raise ValueError("not a Lanes backup")
+                    if _stays(key) or key == "history_limit":  # require fresh consent after restoring history
+                        continue
+                    json.loads(value)
+                    yield key, value, float(when or 0)
+
+            def sessions():
+                for start, end, profile, game, data in other.execute("SELECT start, end, profile, game, data FROM sessions"):
+                    if not isinstance(json.loads(data), dict):
+                        raise ValueError("not a Lanes backup")
+                    yield start, end, None if profile is None else str(profile), None if game is None else str(game), data
+
+            # Validate before making a permanent copy. Both passes stream the same read transaction.
+            for rows in (settings(), sessions()):
+                for _ in rows:
+                    pass
+            with _db() as con:
+                # Exclude other writers from snapshot through commit. SQLite rolls back on failure.
+                con.execute("BEGIN IMMEDIATE")
+                try:
+                    saved = _before_restore(size)
+                except (ValueError, OSError, sqlite3.Error) as exc:
+                    if getattr(exc, "errno", None) == errno.ENOSPC:
+                        raise RestoreError("Not enough space for a safe restore. Free space and try again.") from exc
+                    raise RestoreError("Could not verify a safety copy. Check the backups folder and free space.") from exc
+                old = [(k,) for k, in con.execute("SELECT key FROM settings").fetchall() if not _stays(k)]
+                con.executemany("DELETE FROM settings WHERE key=?", old)
+                con.execute("DELETE FROM sessions")
+                con.executemany("INSERT INTO settings VALUES (?,?,?)", settings())
+                con.executemany("INSERT INTO sessions (start, end, profile, game, data) VALUES (?,?,?,?,?)", sessions())
+    except RestoreError:
+        raise
+    except (ValueError, TypeError, OSError, sqlite3.Error, RecursionError, OverflowError) as exc:
+        if saved:
+            raise RestoreError(f"Restore failed. Changes rolled back. Safety copy in backups: {saved.name}") from exc
+        raise RestoreError("Restore stopped. Check that the backup is readable and compatible with this version of Lanes.") from exc
+    WRITES[0] += 1
+    return saved

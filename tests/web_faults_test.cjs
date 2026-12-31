@@ -446,6 +446,11 @@ async function runAll() {
   const onphoneHtml = readWeb("onphone.html");
   const styleCss = readWeb("style.css");
   const appJs = readWeb("app.js");
+  const pollSlice = appJs.slice(appJs.indexOf("const pagePolls"), appJs.indexOf("function toast"));
+  // The queue slice also registers the daily backup poll. Load the production helper.
+  const jobsFixture = appJs.slice(appJs.indexOf("const $ ="), appJs.indexOf("// ---------- small UI"))
+    + "\n" + pollSlice + "\n" + appJs.slice(appJs.indexOf("function rowsDiff"), appJs.indexOf("function renderSettings"))
+    + "\nfunction setS(v){ S = v; }";
 
   // ========== 1. KEYBOARD-ONLY ACCESSIBILITY ==========
   await test("F01", "showHogs Processes sort headers are keyboard operable with aria-sort", async () => {
@@ -551,12 +556,9 @@ async function runAll() {
   await test("F05", "renderJobs preserves focus on Queue action button across 1s redraws", async () => {
     const doc = new FakeDoc();
     doc.body.innerHTML = `<table id="jobs"><tbody></tbody></table><div id="jobs-empty"></div>`;
-    const slice = appJs.slice(appJs.indexOf("const $ ="), appJs.indexOf("// ---------- small UI"))
-      + "\n" + appJs.slice(appJs.indexOf("function rowsDiff"), appJs.indexOf("function renderSettings"))
-      + "\nfunction setS(v){ S = v; }";
     const ctx = { document: doc, window: null };
     ctx.window = ctx;
-    vm.runInNewContext(slice, ctx);
+    vm.runInNewContext(jobsFixture, ctx);
     ctx.setS({ jobs: [{ id: "j1", state: "Running", kind: "app", ram: "1.0 GB", cmd: "a.exe", running: true, heavy: false }] });
     ctx.renderJobs();
     const btn = doc.querySelector('[data-job="pause"]');
@@ -955,11 +957,8 @@ async function runAll() {
     // 1. app.js renderJobs (j.id from queue/*.json)
     const doc1 = new FakeDoc();
     doc1.body.innerHTML = `<table id="jobs"><tbody></tbody></table><div id="jobs-empty"></div>`;
-    const slice1 = appJs.slice(appJs.indexOf("const $ ="), appJs.indexOf("// ---------- small UI"))
-      + "\n" + appJs.slice(appJs.indexOf("function rowsDiff"), appJs.indexOf("function renderSettings"))
-      + "\nfunction setS(v){ S = v; }";
     const c1 = { document: doc1, window: null }; c1.window = c1;
-    vm.runInNewContext(slice1, c1);
+    vm.runInNewContext(jobsFixture, c1);
     c1.setS({ jobs: [{ id: payload, state: "Waiting", kind: "app", ram: "—", cmd: "x", running: false, heavy: false }] });
     c1.renderJobs();
     assert.equal(doc1.querySelectorAll("img").length, 0, "renderJobs must not inject HTML from j.id");
@@ -1467,7 +1466,6 @@ async function runAll() {
       },
     };
     ctxAi.window = ctxAi;
-    const pollSlice = appJs.slice(appJs.indexOf("const pagePolls"), appJs.indexOf("function toast"));
     runExpose(pollSlice + "\n" + readWeb("ai.js"), ctxAi, ["AI", "loadAi", "aiDraw"]);
     await ctxAi.loadAi();
     ctxAi.AI.work = "add"; ctxAi.aiDraw();

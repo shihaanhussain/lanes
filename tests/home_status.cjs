@@ -87,6 +87,16 @@ async function test() {
   await refresh();
   counts(5);
   labels("0 transfers", "Backup · Off", "GPU · —", "3 displays");
+  now += 60_000;
+  let finish;
+  response.power_state = () => new Promise(resolve=>{finish=resolve;});
+  response.home_display_count = () => 4;
+  const batch = refresh();
+  await new Promise(resolve=>setImmediate(resolve));
+  labels("0 transfers", "Backup · Off", "GPU · —", "3 displays");
+  finish({hourly:true,busy:false});
+  await batch;
+  labels("0 transfers", "Backup · Hourly", "GPU · —", "4 displays");
   console.log("PASS Home status visibility, throttling, display data and error recovery");
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });

@@ -3569,11 +3569,31 @@ async function nowClick(k, el) {
 const TAB_NAMES = { overview: "Home", files: "Files", apps: "Apps", torrents: "Torrents", phone: "Phone", ai: "AI", proxies: "Proxies", toolbox: "Toolbox", convert: "Convert", shots: "Screenshots", record: "Screen recorder", speed: "Internet speed", modes: "Modes", optimize: "Optimizer", mouse: "Mouse", vibrance: "Vibrance", monitors: "Monitors", smooth: "Smoothness", focus: "Focus", clean: "Clean", search: "Search", downloads: "Downloads", pc: "PC", settings: "Settings" };
 function searchItems() {
   const out = [];
+  // Search navigates to the control. It never restores data or changes the schedule.
+  const backupControl = selector => {
+    shellGo("settings");
+    openSection("Backup");
+    const target = $(selector);
+    if (target.hidden || target.disabled) {
+      const card = $("#bk-in").closest(".card");
+      card.tabIndex = -1;
+      card.focus();
+      toast(target.hidden ? "No session backups available." : "This backup control is currently unavailable.");
+      return;
+    }
+    target.scrollIntoView({block:"nearest"});
+    target.focus({preventScroll:true});
+  };
   for (const [v, name] of Object.entries(TAB_NAMES)) {
     out.push({ label: name, kind: "Tab", run: () => goTab(v) });
     $$(`#v-${v} .card-head h2`).forEach(h => out.push({ label: h.textContent.trim(), kind: name, run: () => goTab(v, h.closest(".card")) }));
   }
   const acts = [
+    ["Backups", "Files", () => {shellGo("files"); return fxPower();}],
+    ["File locks", "Files", () => {shellGo("files"); return fxLocks();}],
+    ["Recover sessions", "Settings", () => backupControl("#bk-recover")],
+    ["Restore backup", "Settings", () => backupControl("#bk-in")],
+    ["Daily backup", "Settings", () => backupControl("#bk-daily")],
     ["Clipboard history", "Tools", () => openUtility("clips")],
     ["Window layouts", "Tools", () => openUtility("windows")],
     ["Image viewer", "Tools", () => openUtility("viewer")],
@@ -3624,9 +3644,10 @@ function searchItems() {
   (S.modes || []).forEach(m => out.push({ label: `${m.name} mode`, kind: "Turn on", run: async () => { S.armed = await call("activate", m.name); renderTiles(); loadNow(); toast(`${m.name} is on`); } }));
   (NOW?.curves || []).forEach(c => out.push({ label: c, kind: "Mouse curve", run: async () => { toast(await call("now_curve", c) || `Mouse curve: ${c}`); loadNow(); } }));
   (NOW?.looks || []).forEach(l => out.push({ label: `${l} look`, kind: "Every screen", run: async () => { const r = await call("now_look", l); toast(`${l} on ${r.ok} of ${r.of} screens.`); loadNow(); } }));
+  if(window.Worksets) out.push(...window.Worksets.commands());
   return out;
 }
-let pendingQuickSearch=false;
+let pendingQuickSearch=false, quickToolList=null;
 window.requestQuickSearch=()=>{
   if(!S){pendingQuickSearch=true;return;}
   const current=$(".srch-bg input");
@@ -3642,14 +3663,15 @@ function showSearch() {
   const bg=document.createElement("div");
   bg.className="modal-bg srch-bg";
   bg.innerHTML=`<div class="srch-box" data-layout="${layout}">
-    <div class="srch-in">${icon("search")}<input placeholder="Search apps, files, modes and tools" aria-label="Quick Search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="srch-list" maxlength="160" spellcheck="false" autocomplete="off"><kbd>Esc</kbd></div>
+    <div class="srch-in">${icon("search")}<input placeholder="Search apps, files, modes and tools" aria-label="Quick Search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="srch-list" aria-describedby="srch-help" maxlength="160" spellcheck="false" autocomplete="off"><kbd>Esc</kbd></div>
     <div class="qs-filters" role="group" aria-label="Search in">${categories.map(c=>`<button aria-pressed="${c==="All"}">${c}</button>`).join("")}</div>
     <div class="qs-body"><div class="srch-list" id="srch-list" role="listbox" aria-label="Search results"></div><div class="qs-preview"></div></div>
-    <div class="qs-foot"><span>↑ ↓ Navigate · Enter to select</span><span role="status"></span></div></div>`;
+    <div class="qs-foot"><span id="srch-help">↑ ↓ Navigate · Enter to select</span><span role="status"></span></div></div>`;
   const inp=$("input",bg), list=$(".srch-list",bg), preview=$(".qs-preview",bg);
   const labels={Apps:"apps",Files:"file",Modes:"zap",Settings:"sliders",Toolbox:"layers"};
   let hits=[],at=0,category="All",files=[],revision=0,timer,worker,workerTimer,closed=false,moved=false;
-  const pending=new Set(),failed=new Set();
+  const pending=new Set(),failed=new Set(),started=new Set();
+  const wanted=group=>category===group || (category==="All" && !!query());
   const query=()=>inp.value.trim().toLowerCase();
   const score=(h,q)=>{
     const label=h.label.toLowerCase();
@@ -3658,18 +3680,32 @@ function showSearch() {
       label.includes(q)?3:h.group==="Files"?2:h.kind.toLowerCase().includes(q)?1:0;
     return rank && rank+(h.group==="Apps"?0.5:h.group==="Modes"?0.25:0);
   };
-  function render(){
+  function render(moveOnly=false){
+    const waiting=[...pending].some(wanted), unavailable=[...failed].filter(wanted);
+    const hint=category==="Files"&&query().length<2;
+    if(!moveOnly)inp.removeAttribute("aria-activedescendant");
+    if(moveOnly){
+      const old=$(".on",list), next=list.children[at];
+      old?.classList.remove("on");
+      old?.setAttribute("aria-selected","false");
+      next.classList.add("on");
+      next.setAttribute("aria-selected","true");
+    }else list.innerHTML=hits.map((h,i)=>`<button id="srch-opt-${i}" role="option" tabindex="-1" data-i="${i}" aria-selected="${i===at}" class="${i===at?"on":""}">
+      ${icon(labels[h.group])}<span>${esc(h.label)}${layout==="filters"&&h.path?`<small>${esc(h.folder)}</small>`:""}</span><small>${esc(h.kind)}</small></button>`).join("") ||
+      `<div class="muted small srch-none">${hint?"Type at least two characters to search indexed files.":waiting?"Searching…":"No matches"}</div>`;
+    // Only reference active options after they exist in the list.
     inp.setAttribute("aria-expanded",String(!!hits.length));
     if(hits.length)inp.setAttribute("aria-activedescendant","srch-opt-"+at);
-    else inp.removeAttribute("aria-activedescendant");
-    list.innerHTML=hits.map((h,i)=>`<button id="srch-opt-${i}" role="option" tabindex="-1" data-i="${i}" aria-selected="${i===at}" class="${i===at?"on":""}">
-      ${icon(labels[h.group])}<span>${esc(h.label)}${layout==="filters"&&h.path?`<small>${esc(h.folder)}</small>`:""}</span><small>${esc(h.kind)}</small></button>`).join("") ||
-      `<div class="muted small srch-none">${pending.size?"Searching…":"No matches"}</div>`;
     const h=hits[at];
     preview.innerHTML=h&&layout==="preview"?`${icon(labels[h.group])}<b>${esc(h.label)}</b><small>${esc(h.path||h.kind)}</small>
       <button class="btn primary" data-action="open">${esc(h.verb||(h.group==="Modes"?"Turn on":"Open"))}</button>
       ${h.path&&!h.reveal?'<button class="btn ghost" data-action="folder">Show in folder</button>':""}`:"";
-    $(".qs-foot [role=status]",bg).textContent=failed.size?[...failed].join(", ")+" unavailable":pending.size?"Searching…":hits.length+" results";
+    if(!moveOnly){
+      const status=$(".qs-foot [role=status]",bg);
+      const message=hint?"Type at least two characters":unavailable.length?unavailable.join(", ")+" unavailable":
+        waiting?"Searching…":hits.length===1?"1 result":hits.length+" results";
+      if(status.textContent!==message)status.textContent=message;
+    }
     list.children[at]?.scrollIntoView({block:"nearest"});
     if(layout==="preview")preview.scrollTop=0;
   }
@@ -3683,10 +3719,8 @@ function showSearch() {
     if(keep&&!hits.includes(keep))hits.splice(Math.min(at,29),0,keep);
     at=keep?hits.indexOf(keep):0;
     render();
-    if(category==="Files"&&q.length<2)list.innerHTML='<div class="muted srch-none">Type at least two characters to search indexed files.</div>';
   }
   function finish(){closed=true;clearTimeout(timer);clearTimeout(workerTimer);worker?.terminate();unmount();}
-  const unmount=mountModal(bg,finish,inp);
   const go=async(i,folder=false)=>{
     const h=hits[i];
     if(!h||closed)return;
@@ -3697,7 +3731,14 @@ function showSearch() {
     }catch{/* call reports the failure */}
   };
   function filter(){
+    if(closed)return;
     moved=false;files=[];clearTimeout(timer);
+    // Empty All only displays tabs and actions. No app scan or worker until needed.
+    for(const group of ["Apps","Toolbox"]){
+      if(!wanted(group)||started.has(group))continue;
+      started.add(group);pending.add(group);
+      if(group==="Apps")loadApps();else loadTools();
+    }
     const q=query(),mine=++revision;
     pending.delete("Files");failed.delete("Files");
     if(q.length>=2 && (category==="All"||category==="Files")){
@@ -3725,40 +3766,53 @@ function showSearch() {
     if(e.isComposing)return;
     if(e.key==="Enter"){e.preventDefault();return go(at);}
     if(!["ArrowDown","ArrowUp"].includes(e.key)||!hits.length)return;
-    e.preventDefault();moved=true;at=Math.max(0,Math.min(hits.length-1,at+(e.key==="ArrowDown"?1:-1)));render();
+    e.preventDefault();moved=true;
+    const next=Math.max(0,Math.min(hits.length-1,at+(e.key==="ArrowDown"?1:-1)));
+    if(next!==at){at=next;render(true);}
   };
   list.onpointerdown=e=>{
     const b=e.target.closest("[data-i]");
-    if(b){at=+b.dataset.i;moved=true;}
+    if(!b||e.button!==0)return;
+    if(e.pointerType==="mouse")e.preventDefault();
+    moved=true;
+    if(at!==+b.dataset.i){at=+b.dataset.i;render(true);}
   };
   list.onclick=e=>{const b=e.target.closest("[data-i]");if(b)go(+b.dataset.i);};
   preview.onclick=e=>{const b=e.target.closest("[data-action]");if(b)go(at,b.dataset.action==="folder");};
   bg.onpointerdown=e=>{if(e.target===bg)finish();};
-  pending.add("Apps");pending.add("Toolbox");filter();
-  (async()=>{
+  async function loadApps(){
     try{
       const apps=await api.quick_apps();
       if(closed)return;
       source.push(...apps.map(a=>({label:a.name,kind:"App",group:"Apps",verb:"Open app",
         run:async()=>{const msg=await call("quick_launch",a.id);if(msg)toast(msg);}})));
     }catch{failed.add("Apps");}
-    pending.delete("Apps");draw();
-  })();
-  function toolsReady(rows){
-    clearTimeout(workerTimer);worker?.terminate();
-    if(closed)return;
-    if(!Array.isArray(rows))failed.add("Toolbox");
-    else source.push(...rows.map(t=>({label:t.name,kind:t.category+" · Toolbox",group:"Toolbox",
-      run:()=>{window.pendingTool=t.category+"/"+t.name;shellGo("toolbox");}})));
-    pending.delete("Toolbox");draw();
+    pending.delete("Apps");if(wanted("Apps"))draw();
   }
-  try{
-    worker=new Worker("kit_worker.js");
-    worker.onmessage=e=>toolsReady(e.data.list);
-    worker.onerror=e=>{e.preventDefault();toolsReady();};
-    workerTimer=setTimeout(()=>toolsReady(),5000);
-    worker.postMessage({list:true});
-  }catch{toolsReady();}
+  function toolsReady(rows,fromCache=false){
+    clearTimeout(workerTimer);worker?.terminate();
+    if(closed||!pending.has("Toolbox"))return;
+    if(!Array.isArray(rows))failed.add("Toolbox");
+    else {
+      quickToolList=rows;
+      source.push(...rows.map(t=>({label:t.name,kind:t.category+" · Toolbox",group:"Toolbox",
+        run:()=>{window.pendingTool=t.category+"/"+t.name;shellGo("toolbox");}})));
+    }
+    pending.delete("Toolbox");if(!fromCache&&wanted("Toolbox"))draw();
+  }
+  function loadTools(){
+    if(quickToolList)return toolsReady(quickToolList,true);
+    try{
+      worker=new Worker("kit_worker.js");
+      worker.onmessage=e=>toolsReady(e.data.list);
+      worker.onerror=e=>{e.preventDefault();toolsReady();};
+      workerTimer=setTimeout(()=>toolsReady(),5000);
+      worker.postMessage({list:true});
+    }catch{toolsReady();}
+  }
+  // Mount with the initial rows ready, so focusing only forces one layout.
+  filter();
+  const unmount=mountModal(bg,finish,inp);
 }
 let actionKeys;
 function paintKeys(){
@@ -4237,7 +4291,12 @@ wirePC();
   $("#dh-read").hidden = false;
   $("#bat-read").onclick = e => busy(e.currentTarget, () => loadBattery(true));
   $("#dh-body").addEventListener("click", e => { const o = e.target.closest("[data-opt]"); if (o) return optimizeDrive(o.dataset.opt); });
-  document.addEventListener("keydown", e => { if (!$("dialog[open], .modal-bg, .pop") && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); showSearch(); } });
+  document.addEventListener("keydown", e => {
+    if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "k") return;
+    if ($("dialog[open], .modal-bg:not(.srch-bg), .pop")) return;
+    e.preventDefault();
+    window.requestQuickSearch();
+  });
   let nowTimer = 0;
   const syncNowTimer = () => { clearInterval(nowTimer); nowTimer = document.hidden ? 0 : setInterval(loadNow, 4000); };
   document.addEventListener("visibilitychange", () => { syncNowTimer(); if (!document.hidden) loadNow(); });
@@ -4485,7 +4544,7 @@ wirePC();
     await loadBackupStatus();
   });
   $("#bk-in").onclick = e => busy(e.currentTarget, async () => {
-    if (!await modal({ title: "Restore a backup?", danger: true, body: "Your current modes, mouse curves, vibrance, settings and history are replaced by the backup's.", ok: "Choose file…" })) return;
+    if (!await modal({ title: "Restore a backup?", danger: true, body: "Lanes saves a safety snapshot before replacing your modes, mouse curves, vibrance, settings and history with the selected backup.", ok: "Choose file…" })) return;
     const r = await call("backup_import"); if (r) { toast(r, 5000); await loadBackupStatus(); }
   });
   $("#bk-recover").onclick = e => busy(e.currentTarget, recoverSessionHistory);

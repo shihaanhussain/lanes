@@ -5,6 +5,7 @@ what goes, goes to the Recycle Bin (tobin.py, with the same list of things that 
 by Windows' own calls, so dates, notes about where a file came from, and other hidden parts stay with it. The last move
 or rename can be undone. Links inside a folder are left out and counted. File Explorer stays as it is."""
 import base64, ctypes, io, os, string, threading, time
+from collections import deque
 from ctypes import wintypes as w
 
 import cleaner, finder, store, tobin
@@ -19,7 +20,7 @@ COLOURS = ("amber", "green", "blue", "red", "purple", "grey")
 TAGS = [{"name": "To do", "colour": "amber"}, {"name": "Important", "colour": "red"}, {"name": "Done", "colour": "green"}]
 BAD = set('<>:"/\\|?*') | {chr(i) for i in range(32)}
 _LOCK = threading.Lock()
-_JOB = {"running": False, "what": "", "done": 0, "total": 0, "files": 0, "name": "", "stop": False, "error": "", "said": "", "id": 0}
+_JOB = {"running": False, "what": "", "done": 0, "total": 0, "files": 0, "name": "", "stop": False, "error": "", "errors": [], "completed": 0, "unattempted": 0, "said": "", "id": 0}
 _UNDO = []           # [(now at, was at)] of the last move or rename
 _THUMBS = {}
 
@@ -120,14 +121,18 @@ def find(path, q):
     if _allowed(path) or not q:
         return {"items": [], "more": False}
     root, marks, words = os.path.abspath(str(path)), _marks(), q.casefold().split()
-    end, rows, seen, todo, late = time.monotonic() + FIND_S, [], set(), [root], False
-    while todo and len(rows) < 200:
+    end, rows, seen, todo, late = time.monotonic() + FIND_S, [], set(), deque([root]), False
+    while todo and len(rows) < 200 and not late:
         if time.monotonic() > end:
             late = True
             break
         try:
-            with os.scandir(todo.pop(0)) as it:
+            with os.scandir(todo.popleft()) as it:
                 for e in it:
+                    # One flat directory can exceed both limits on its own.
+                    if len(rows) >= 200 or time.monotonic() > end:
+                        late = True
+                        break
                     try:
                         st = e.stat(follow_symlinks=False)
                         if st.st_file_attributes & (HIDDEN | SYSTEM) or cleaner._never_name(e.name):
@@ -141,8 +146,13 @@ def find(path, q):
                         continue
         except OSError:
             continue
+    if late or len(rows) >= 200 or time.monotonic() > end:
+        return {"items": rows, "more": True}
     base = tobin.norm(root)
     for i in finder.search(q, 300)["items"]:
+        if len(rows) >= 200 or time.monotonic() > end:
+            late = True
+            break
         n = tobin.norm(i["path"])
         if n not in seen and tobin.inside(n, base) and os.path.isfile(i["path"]):
             rows.append({"name": i["name"], "path": i["path"], "dir": False, "ext": i["ext"], "kind": KIND.get(i["ext"], "file"), "size": i["size"], "mtime": i["mtime"],
@@ -514,7 +524,7 @@ def put(paths, folder, move, taken="both"):
     with _LOCK:
         if _JOB["running"]:
             return "Lanes is still copying. Wait until that's done."
-        _JOB.update(running=True, what="Moving" if move else "Copying", done=0, total=0, files=0, name="", stop=False, error="", said="", id=_JOB["id"] + 1)
+        _JOB.update(running=True, what="Moving" if move else "Copying", done=0, total=0, files=0, name="", stop=False, error="", errors=[], completed=0, unattempted=0, said="", id=_JOB["id"] + 1)
     try:
         threading.Thread(target=_work, args=(todo, folder, bool(move), taken), daemon=True, name="files").start()
     except (RuntimeError, OSError):
@@ -537,6 +547,8 @@ def _tree(p):
             raise _Stopped
         with os.scandir(_long(todo.pop())) as it:
             for e in it:
+                if _JOB["stop"]:
+                    raise _Stopped
                 real = e.path[4:] if e.path.startswith("\\\\?\\") else e.path
                 if e.is_symlink() or e.is_junction():
                     links += 1
@@ -572,9 +584,12 @@ def _one(a, b, size, move):
 
 def _work(todo, folder, move, taken):
     undo, links, skipped, bad = [], 0, 0, []
+    attempted = completed = 0  # top-level selections, independent of nested file progress
     try:
         plan = []
         for p in todo:
+            if _JOB["stop"]:
+                raise _Stopped
             name, isdir = os.path.basename(p), os.path.isdir(p)
             same = os.path.splitdrive(p)[0].lower() == os.path.splitdrive(folder)[0].lower()
             if move and same:
@@ -590,6 +605,7 @@ def _work(todo, folder, move, taken):
         for p, name, isdir, tree in plan:
             if _JOB["stop"]:
                 raise _Stopped
+            attempted += 1
             if os.path.lexists(_long(os.path.join(folder, name))) and taken == "skip":
                 skipped += 1
                 _JOB["done"] += sum(s for _, s in tree[1]) if tree else 0
@@ -600,6 +616,7 @@ def _work(todo, folder, move, taken):
                     os.rename(_long(p), _long(to))
                     _JOB["files"] += 1
                     undo.append((to, p))
+                    completed += 1
                     _follow_tags(p, to)
                     continue
                 dirs, files, n = tree
@@ -607,8 +624,12 @@ def _work(todo, folder, move, taken):
                     _one(p, to, files[0][1], move)
                 else:
                     for d in dirs:
+                        if _JOB["stop"]:
+                            raise _Stopped
                         os.mkdir(_long(to + d[len(p):]))
                     for f, size in files:
+                        if _JOB["stop"]:
+                            raise _Stopped
                         _one(f, to + f[len(p):], size, move)
                     if move:
                         for d in reversed(sorted(dirs, key=len)):
@@ -616,6 +637,7 @@ def _work(todo, folder, move, taken):
                                 os.rmdir(_long(d))  # only ever an empty folder; one that still holds a link stays
                             except OSError:
                                 pass
+                completed += 1
                 if move:
                     undo.append((to, p))
                     _follow_tags(p, to)
@@ -632,10 +654,22 @@ def _work(todo, folder, move, taken):
         bad.append(("", "Lanes couldn't finish that."))
     if undo:
         _UNDO[:] = undo
-    n = _JOB["files"]
-    notes = [f"{skipped} left where a name was taken." if skipped else "", f"{links} link{'s' * (links != 1)} left out." if links else ""]
-    _JOB.update(error=" ".join(f"{a}: {b}" if a else b for a, b in bad[:3]) + (f" And {len(bad) - 3} more." if len(bad) > 3 else ""),
-                said=" ".join(filter(None, [_JOB["said"] or (f"{'Moved' if move else 'Copied'} {len(todo) - skipped - len(bad)} item{'s' * (len(todo) - skipped - len(bad) != 1)}." if n else ""), *notes])), running=False)
+    unattempted = len(todo) - attempted
+    notes = [_JOB["said"]]
+    if completed:
+        notes.append(f"{'Moved' if move else 'Copied'} {completed} item{'s' if completed != 1 else ''}.")
+    if skipped:
+        notes.append(f"{skipped} left where a name was taken.")
+    if links:
+        notes.append(f"{links} link{'s' if links != 1 else ''} left out.")
+    if unattempted:
+        notes.append(f"{unattempted} not started.")
+    # Keep the status line short. The job API retains every failure for details.
+    summary = " ".join(f"{a}: {b}" if a else b for a, b in bad[:3])
+    if len(bad) > 3:
+        summary += f" And {len(bad) - 3} more."
+    _JOB.update(error=summary, errors=bad, completed=completed, unattempted=unattempted,
+                said=" ".join(filter(None, notes)), running=False)
 
 
 def job():

@@ -1,4 +1,5 @@
 """Verify a self-contained snapshot before any upgrade touches an existing database."""
+import errno
 import os
 import sqlite3
 import shutil
@@ -17,7 +18,7 @@ def check_version(con):
     return version
 
 
-def before_upgrade(db=None, *, cancelled=None, publish=None):
+def before_upgrade(db=None, *, cancelled=None, publish=None, restore_size=None):
     if db is None:
         home = Path(os.environ.get("LANES_HOME") or Path.home()/".lanes")
         db = Path(os.environ.get("LANES_DB") or home/"lanes.db")
@@ -25,7 +26,9 @@ def before_upgrade(db=None, *, cancelled=None, publish=None):
         return None
     directory = db.parent/"backups"
     directory.mkdir(exist_ok=True)
-    with tempfile.NamedTemporaryFile(prefix=time.strftime("lanes-%Y%m%d-%H%M%S-"),
+    prefix = "before-restore-" if restore_size is not None else "lanes-"
+    guarded = bool(publish) or restore_size is not None
+    with tempfile.NamedTemporaryFile(prefix=time.strftime(prefix + "%Y%m%d-%H%M%S-"),
                                      suffix=".tmp", dir=directory, delete=False) as tmp:
         part = Path(tmp.name)
     dest = part.with_suffix(".db")
@@ -40,18 +43,23 @@ def before_upgrade(db=None, *, cancelled=None, publish=None):
             check_version(src)
             def progress(status, remaining, total):
                 check_deadline()
-                if publish and (remaining == 0 or remaining // 4096 != progress.last):
+                if guarded and (remaining == 0 or remaining // 4096 != progress.last):
                     progress.last = remaining // 4096
                     check_space(remaining)
 
             # Daily copies may grow indefinitely. Always reserve at least
             # 1 GiB or another full database, whichever is larger.
-            if publish:
+            if guarded:
                 page_size = src.execute("PRAGMA page_size").fetchone()[0]
                 pages = src.execute("PRAGMA page_count").fetchone()[0]
                 reserve = max(1 << 30, page_size * pages)
+                if restore_size is not None:
+                    # Keep space for the replacement WAL and its eventual checkpoint.
+                    reserve += 2 * restore_size
                 def check_space(left):
                     if shutil.disk_usage(directory).free < reserve + page_size * left:
+                        if restore_size is not None:
+                            raise OSError(errno.ENOSPC, "Not enough space for a safe restore.")
                         raise OSError("Not enough space for daily backup.")
                 check_space(pages)
                 progress.last = None
