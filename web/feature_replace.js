@@ -40,7 +40,7 @@
     return item;
   }
 
-  function open() {
+  function open(focusAdvisor = false) {
     if (current?.open) return;
     const launcher = document.activeElement;
     const dialog = document.createElement("dialog");
@@ -81,6 +81,7 @@
     }
 
     function checkBridge() {
+      window.Lanes220_replace?.mount(dialog, scan, focusAdvisor);
       scan.hidden = typeof window.pywebview?.api?.replace210_scan !== "function";
       status.textContent = scan.hidden ? "The app scanner is unavailable in this window." : "";
     }
@@ -143,13 +144,11 @@
     find("[data-close]").onclick = dismiss;
     dialog.addEventListener("cancel", event => { event.preventDefault(); dismiss(); });
     dialog.addEventListener("close", cleanup, { once: true });
-    if (!window.pywebview?.api) {
-      window.addEventListener("pywebviewready", checkBridge, { once: true, signal: lifetime.signal });
-    }
-    checkBridge();
+    window.addEventListener("pywebviewready", checkBridge, { signal: lifetime.signal });
     current = dialog;
     document.body.append(dialog);
     dialog.showModal();
+    checkBridge();
   }
 
   window.Lanes210_replace = { open };
