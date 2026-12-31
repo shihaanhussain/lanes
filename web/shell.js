@@ -225,6 +225,10 @@ function toolsOpen(on = !frame.classList.contains("tools-on"), choose = false) {
   $("#tools-pins").textContent = on && choose ? "Done" : "Choose the dock's tools"; dockMark(); Look.play();
   if (was && !on) (window.Workspace?.launcher() || $("#tools-open"))?.focus({ preventScroll: true });
   if (on) { renderNow(); $("#srch-all").focus({ preventScroll: true, focusVisible: false }); }
+  if (was !== on) {
+    window.syncHomeControls?.();
+    if (on && api) loadNow();
+  }
 }
 window.toolsOpen = toolsOpen;
 dock.addEventListener("click", e => { const b = e.target.closest("button"); if (b) "all" in b.dataset ? toolsOpen() : runTool(b.dataset.tool); });

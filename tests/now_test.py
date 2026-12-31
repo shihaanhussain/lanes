@@ -66,6 +66,19 @@ monitors.list_monitors = lambda: [{"id": "a"}, {"id": "b"}]
 monitors.apply_look = lambda mid, name: (looked.append((mid, name)), {"ok": mid == "a"})[1]
 
 api = app.Api()
+# Isolate unrelated live hardware and folder probes.
+api._drives_level = api._sys_disk = api._net_total = lambda: None
+app.battery.live = app.nextup.loose = lambda: None
+from unittest.mock import patch
+with patch.object(api, "_mouse_label", return_value="Example") as read, patch.object(lanes, "ra_dir", return_value="fixture") as discover:
+    hidden = api.now(False, False)
+    read.assert_not_called()
+    discover.assert_not_called()
+    check("hidden chips still provide Home and search data", hidden["game"] and "curves" in hidden and hidden["looks"])
+    check("clipped chip skips the native read", api.now(True, False)["mouse"] is None)
+    read.assert_not_called()
+    check("visible chip reads current curve", api.now(True, True)["mouse"] == "Example")
+    read.assert_called_once_with()
 api._MOUSE_NOW[:] = [0.0, None, False]
 n = api.now()
 check("answers at once while the mouse is read in the background", n["mouse"] is None and n["mouse_set"])

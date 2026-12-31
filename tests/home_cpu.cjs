@@ -57,7 +57,35 @@ async function memory(modern){
   await read();
   assert.match(html,/Example.*3072/);
 }
-Promise.all([media(),memory(true),memory(false)]).then(()=>console.log("Home polling passed"));
+async function chips() {
+  const app = source("app");
+  const sourceCode = app.slice(app.indexOf("async function loadNow()"), app.indexOf("function syncHomeControls()"));
+  const calls = [];
+  let open = false;
+  const nodes = {
+    ".app": {classList:{contains:name => name === "tools-on" && open}},
+    "#tools": {inert:false}, "#now": {getClientRects:() => [{}]}
+  };
+  const ctx = {document:{hidden:false}, performance:{now:()=>1000}, $:s=>nodes[s],
+    call:async (...args)=>{calls.push(args);return {};}, renderNow(){}};
+  const load = vm.runInNewContext(sourceCode+";loadNow",ctx);
+  await load();
+  open=true;
+  await load();
+  const mouse = nodes['#now [data-now="mouse"]'] = {hidden:true,getClientRects:()=>[{}]};
+  await load();
+  mouse.hidden=false;
+  await load();
+  nodes["#tools"].inert=true;
+  await load();
+  nodes["#tools"].inert=false;
+  ctx.document.hidden=true;
+  await load();
+  assert.deepEqual(calls, [["now",false,false],["now",true,true],["now",true,false],
+    ["now",true,true],["now",false,false],["now",false,false]]);
+  assert.match(source("shell"), /if \(on && api\) loadNow\(\)/);
+}
+Promise.all([media(),memory(true),memory(false),chips()]).then(()=>console.log("Home polling passed"));
 
 // Exercise the real timer with a monotonic clock, active work and tray hiding.
 {
