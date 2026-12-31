@@ -30,7 +30,7 @@ import backup_schedule
 import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies, tweaks, gpu, hw, startup, vibrance, updater, cleaner, monitors, mousecurve, gamescreen, disks, battery, modelook, temps, netuse, installed, mousedpi, machine, tobin, junk, finder, fetch, filedl, dltools, ramkeep, tune, boxes, tidy, cli, pagecache, reddit, siteview, speed, browserlink, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
-import power_policy, native_tray
+import power_policy, native_tray, rules210
 from tray_page import TrayPage
 VERSION = "2.0.0"
 HERE = Path(__file__).resolve().parent
@@ -443,6 +443,7 @@ class Api(controls.Controls):
         self._thread, self._manual, self._window = None, set(), None
         self._plug=power_policy.PlugSwitch()
         self._activation_lock=threading.RLock()
+        self._rules210 = rules210.Rules(self._activation_lock)
         self._keep_picker_lock = threading.Lock()
         self._backup_schedule = backup_schedule.BackupSchedule(store.DB)
         self._drive_lock = threading.Lock()
@@ -517,10 +518,12 @@ class Api(controls.Controls):
         if _look_hook not in lanes.MODE_HOOKS:
             lanes.MODE_HOOKS.append(_look_hook)
         try:
-            lanes.daemon()
+            lanes.daemon(app_rules=self._rules210)
         except SystemExit:  # another Lanes is already running
             msgbox("Lanes is already open. Look for its icon by the clock.")
             os._exit(0)
+        finally:
+            self._rules210.clear()
 
     @store.one()
     def state(self):
@@ -560,6 +563,26 @@ class Api(controls.Controls):
         }
 
     # -- modes ------------------------------------------------------------------
+    def rules210_state(self):
+        state = self._rules210.state(lanes.profiles())
+        state["running"] = self.running() and not lanes.STOP.is_set()
+        state["manual"] = bool(lanes.ACTIVE)
+        return state
+
+    def rules210_save(self, exe, mode, enabled, previous=None):
+        try:
+            self._rules210.save(lanes.profiles(), exe, mode, enabled, previous)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        return self.rules210_state()
+
+    def rules210_remove(self, exe):
+        try:
+            self._rules210.remove(exe)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        return self.rules210_state()
+
     def activate(self, name):
         with self._activation_lock:
             if name and (not isinstance(name, str) or name not in lanes.profiles()):

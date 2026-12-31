@@ -19,6 +19,7 @@ NEVER_TOUCH programs are never paused or trimmed (safe with anti-cheat).
 import re
 import ctypes, json, os, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
+from contextlib import nullcontext
 
 import psutil
 
@@ -1386,10 +1387,11 @@ def _own_tree():
         return {me.pid}
 
 
-def _snapshot(family=False):
+def _snapshot(family=False, session=None):
     """{pid: (exe name, CPU time in 100 ns units, RAM bytes)} for every process from one NtQuerySystemInformation
     call, the way Task Manager reads it. Opening each process instead costs 10-20 ms apiece on a busy PC.
-    family: each entry also carries (parent pid, start time in Windows' 100 ns units)."""
+    family: each entry also carries (parent pid, start time in Windows' 100 ns units).
+    session: include only processes in this Windows session."""
     import struct
     nt, size = ctypes.windll.ntdll, ctypes.c_ulong(0)
     buf = None
@@ -1406,14 +1408,15 @@ def _snapshot(family=False):
     out, off, raw = {}, 0, buf.raw
     while True:  # SYSTEM_PROCESS_INFORMATION, 64-bit layout
         nxt = struct.unpack_from("<I", raw, off)[0]
-        user, kern = struct.unpack_from("<qq", raw, off + 40)
-        nlen, ptr = struct.unpack_from("<H", raw, off + 56)[0], struct.unpack_from("<Q", raw, off + 64)[0]
-        pid = struct.unpack_from("<Q", raw, off + 80)[0]
-        ram = struct.unpack_from("<Q", raw, off + 144)[0]
-        name = ctypes.wstring_at(ptr, nlen // 2) if ptr and nlen else ""
-        out[pid] = (name, user + kern, ram)
-        if family:
-            out[pid] += (struct.unpack_from("<Q", raw, off + 88)[0], struct.unpack_from("<q", raw, off + 32)[0])
+        if session is None or struct.unpack_from("<I", raw, off + 100)[0] == session:
+            user, kern = struct.unpack_from("<qq", raw, off + 40)
+            nlen, ptr = struct.unpack_from("<H", raw, off + 56)[0], struct.unpack_from("<Q", raw, off + 64)[0]
+            pid = struct.unpack_from("<Q", raw, off + 80)[0]
+            ram = struct.unpack_from("<Q", raw, off + 144)[0]
+            name = ctypes.wstring_at(ptr, nlen // 2) if ptr and nlen else ""
+            out[pid] = (name, user + kern, ram)
+            if family:
+                out[pid] += (struct.unpack_from("<Q", raw, off + 88)[0], struct.unpack_from("<q", raw, off + 32)[0])
         if not nxt:
             return out
         off += nxt
@@ -1684,6 +1687,11 @@ def safe_to_close(name, path):
 def _session(pid):
     s = ctypes.c_ulong()
     return s.value if ctypes.windll.kernel32.ProcessIdToSessionId(int(pid), ctypes.byref(s)) else -1
+
+
+def _rules210_snapshot():
+    session = _session(os.getpid())
+    return _snapshot(session=session) if session > 0 else {}
 
 
 def _closable(pid, name):
@@ -2495,7 +2503,7 @@ def spawn_watcher():
         log(f"watcher: {e}")
 
 
-def daemon():
+def daemon(app_rules=None):
     HOME.mkdir(parents=True, exist_ok=True)
     QUEUE.mkdir(exist_ok=True)
     old = load(STATE, {})
@@ -2528,7 +2536,7 @@ def daemon():
     vib = threading.Thread(target=vibrance_loop, daemon=True)
     vib.start()
     try:
-        loop([], paused, boosted, focus)
+        loop([], paused, boosted, focus, app_rules)
     finally:
         STOP.set()
         _JOB_PROCS.clear()
@@ -2557,9 +2565,10 @@ def current_game(triggers, names, front, previous):
                 previous if previous in matches else next(iter(matches), None))
 
 
-def loop(running, paused, boosted, focus):
+def loop(running, paused, boosted, focus, app_rules=None):
     global ACTIVE
     applied_rule=None
+    applied_app = None
     cur = None  # name of the profile currently in effect
     state = load(STATE, {})
     pending_tweaks = state.get("tweaks") or {}
@@ -2616,26 +2625,41 @@ def loop(running, paused, boosted, focus):
                 next_mouse_retry = time.monotonic() + 5
                 _retry_mouse()
             stats = load(STATS, {}) if running else None
-            active = ACTIVE
-            profs = profiles() if active else {}
+            manual = active = ACTIVE
+            automatic = None
+            rules_enabled = app_rules is not None and not active and app_rules.enabled()
+            profs = profiles() if active or rules_enabled else {}
+            if app_rules is not None:
+                if rules_enabled:
+                    automatic, names = app_rules.match(profs, _rules210_snapshot)
+                else:
+                    app_rules.clear()
+            if automatic:
+                app, active = automatic
+                snapshot_failed = names is None
+                names = names or {}
+            else:
+                names = by_name() if profs.get(active) else {}
             prof = profs.get(active) if active else None
-            names = by_name() if prof else {}
-            trig = [t.lower() for t in prof.get("trigger", [])] if prof else []
+            trig = [app] if automatic else [t.lower() for t in prof.get("trigger", [])] if prof else []
             gaming = bool(prof and game_mode(active, prof))
             previous = sess.get("game") if sess and active == cur else None
             front = front_pid() if gaming else None
             rule = None
             if prof and active == "Gaming":
                 import graphics_pref
-                rule = graphics_pref.match(names, front, previous)
-                if rule:
+                if automatic and snapshot_failed:
+                    rule = applied_rule if app == previous else None
+                else:
+                    rule = graphics_pref.match({app: names.get(app, [])} if automatic else names, front, previous)
+                if rule and not automatic:
                     trig.insert(0, Path(rule[0]).name.lower())
-            if prof and prof.get("auto_games"):
+            if not automatic and prof and prof.get("auto_games"):
                 trig += [g for g in auto_games() if g not in trig]  # never paused or calmed either
             waits = bool(trig) or bool(prof and prof.get("auto_games"))  # off until a game runs
-            want = active if prof and (not waits or any(t in names for t in trig)) else None
+            want = active if prof and (automatic or not waits or any(t in names for t in trig)) else None
 
-            target = current_game(trig, names, front, previous) if gaming else None
+            target = (app if automatic else current_game(trig, names, front, previous)) if gaming else None
             if rule:
                 if Path(rule[0]).name.lower() == target:
                     profs = dict(profs, Gaming=graphics_pref.tune(prof, rule[1]))
@@ -2666,73 +2690,83 @@ def loop(running, paused, boosted, focus):
                     restore_priority(boosted)
                 if calmed:
                     restore_priority(calmed)
-            if want != cur or rule != applied_rule or target != previous:
-                applied_rule=rule
-                if cur:
-                    print(f"{cur} OFF: resuming")
-                    paused.intersection_update(resume(paused))
-                    restore_priority(boosted)
-                    mouse(mouse_off)
-                    last, sess = close_session(), None
-                    p_cur = profs.get(cur, {})
-                    if not want and ONE_MATCH and ACTIVE == cur and (p_cur.get("trigger") or p_cur.get("auto_games")):
-                        ACTIVE = None  # the game closed: switch off until the next Activate
-                if cur!=want:
-                    mode_changed(cur, want)
-                cur = want
-                if cur:
-                    print(f"{cur} ON")
-                    sess = {"profile": cur, "start": time.time(), "paused": {}, "boosted": {}, "calmed": {},
-                            "freed": 0.0, "ram_before": round(psutil.virtual_memory().available / GB, 1),
-                            "mouse": bool(profs[cur].get("rawaccel")), "peak": {"cpu": 0, "gpu": 0, "ram_gb": 0}}
-                    sess["game"] = target
-                    sess["gaming"] = gaming
-                    if rule:
-                        sess["game_rule"]=rule[1]
-                    sess["tweaks"] = {}
+            guard = app_rules.transition(automatic) if app_rules is not None else nullcontext(True)
+            with guard as current:
+                if not current or ACTIVE != manual:
+                    # A rule was edited or a manual selection arrived during this scan.
+                    # Re-evaluate before changing Windows settings.
+                    continue
+                if want != cur or rule != applied_rule or target != previous or applied_app != automatic:
+                    applied_rule=rule
+                    if cur:
+                        print(f"{cur} OFF: resuming")
+                        paused.intersection_update(resume(paused))
+                        restore_priority(boosted)
+                        mouse(mouse_off)
+                        last, sess = close_session(), None
+                        p_cur = profs.get(cur, {})
+                        if not applied_app and not want and ONE_MATCH and ACTIVE == cur and (p_cur.get("trigger") or p_cur.get("auto_games")):
+                            ACTIVE = None  # the game closed: switch off until the next Activate
+                    if cur!=want:
+                        mode_changed(cur, want)
+                    applied_app = automatic
+                    cur = want
+                    if cur:
+                        print(f"{cur} ON")
+                        sess = {"profile": cur, "start": time.time(), "paused": {}, "boosted": {}, "calmed": {},
+                                "freed": 0.0, "ram_before": round(psutil.virtual_memory().available / GB, 1),
+                                "mouse": bool(profs[cur].get("rawaccel")), "peak": {"cpu": 0, "gpu": 0, "ram_gb": 0}}
+                        sess["game"] = target
+                        sess["gaming"] = gaming
+                        if rule:
+                            sess["game_rule"]=rule[1]
+                        sess["tweaks"] = {}
 
-                    def keep(s=sess):  # each Windows change is on disk before it is made
-                        save(STATE, {**load(STATE, {}), "t": time.time(), "tweaks": s["tweaks"]})
-                    try:
-                        if pending_tweaks:  # what the last mode couldn't put back: try once more
-                            sess["tweaks"] = dict(pending_tweaks)
-                            still = {}
-                            tweaks.undo(pending_tweaks, still)
-                            sess["tweaks"] = pending_tweaks = still
-                            keep()
-                        tweaks.apply(tweaks.without(profs[cur], sess["tweaks"]), sess["tweaks"], keep)
-                    except Exception as e:  # what was changed so far is on record and will be undone
-                        log(f"tweaks: {e!r}")
-                    if profs[cur].get("measure") and sess["game"]:
-                        save(STATE, {**load(STATE, {}), "session": dict(sess, measuring=True)})
-                        why = tweaks.fps_start(sess["game"])
-                        sess["measuring"] = why is None
-                        sess["fps_why"] = why
-                    curve = game_mouse(sess["game"]) or profs[cur].get("rawaccel")  # a game's own curve wins
-                    if curve:
-                        sess["mouse"] = True
-                        save(STATE, {**load(STATE, {}), "session": sess})
-                        mouse(mouse_on, curve)
-                    if profs[cur].get("free_ram"):  # once, as the profile starts; never the apps it boosts
-                        # in the background: trimming 600 apps takes many seconds when memory is tight,
-                        # and the mode must show as on (and pause things) at once
-                        def trim_all(s=sess, keep=named_pids(names, profs[cur].get("boost", []))):
-                            if not ram_short():  # trimming when RAM is plentiful only makes apps reload later
-                                s["ram_plenty"] = True
-                                print("RAM plentiful: not trimmed")
-                                return
-                            s["freed"] = round(free_ram(keep), 1)
-                            print(f"freed {s['freed']:.1f} GB")
-                        threading.Thread(target=trim_all, daemon=True).start()
-                low = bool(profs.get(cur, {}).get("pause_heavy_jobs")) if cur else False
-                for job in running:
-                    set_priority(job, low, boosted)  # only a gaming-style profile slows other Lanes jobs
+                        def keep(s=sess):  # each Windows change is on disk before it is made
+                            save(STATE, {**load(STATE, {}), "t": time.time(), "tweaks": s["tweaks"]})
+                        try:
+                            if pending_tweaks:  # what the last mode couldn't put back: try once more
+                                sess["tweaks"] = dict(pending_tweaks)
+                                still = {}
+                                tweaks.undo(pending_tweaks, still)
+                                sess["tweaks"] = pending_tweaks = still
+                                keep()
+                            tweaks.apply(tweaks.without(profs[cur], sess["tweaks"]), sess["tweaks"], keep)
+                        except Exception as e:  # what was changed so far is on record and will be undone
+                            log(f"tweaks: {e!r}")
+                        if profs[cur].get("measure") and sess["game"]:
+                            save(STATE, {**load(STATE, {}), "session": dict(sess, measuring=True)})
+                            why = tweaks.fps_start(sess["game"])
+                            sess["measuring"] = why is None
+                            sess["fps_why"] = why
+                        curve = game_mouse(sess["game"]) or profs[cur].get("rawaccel")  # a game's own curve wins
+                        if curve:
+                            sess["mouse"] = True
+                            save(STATE, {**load(STATE, {}), "session": sess})
+                            mouse(mouse_on, curve)
+                        if profs[cur].get("free_ram"):  # once, as the profile starts; never the apps it boosts
+                            # in the background: trimming 600 apps takes many seconds when memory is tight,
+                            # and the mode must show as on (and pause things) at once
+                            keep_apps = profs[cur].get("boost", []) + ([app] if automatic else [])
+                            def trim_all(s=sess, keep=named_pids(names, keep_apps)):
+                                if not ram_short():  # trimming when RAM is plentiful only makes apps reload later
+                                    s["ram_plenty"] = True
+                                    print("RAM plentiful: not trimmed")
+                                    return
+                                s["freed"] = round(free_ram(keep), 1)
+                                print(f"freed {s['freed']:.1f} GB")
+                            threading.Thread(target=trim_all, daemon=True).start()
+                    low = bool(profs.get(cur, {}).get("pause_heavy_jobs")) if cur else False
+                    for job in running:
+                        set_priority(job, low, boosted)  # only a gaming-style profile slows other Lanes jobs
             on = profs.get(cur, {}) if cur else {}
             if cur:  # every tick, so an app opened mid-session is caught too
                 targets = named_pids(names, on.get("pause", []) + (net_pause() if on.get("limit_net") else []))
                 if on.get("pause_heavy_jobs"):
                     targets |= {p.pid for j in running if j["heavy"] for p in job_tree(j)}
                 todo = targets - paused
+                if automatic:
+                    todo.difference_update(names.get(app, ()))
                 newly = pause(todo, skip=[*trig, *CLOUD_SYNC])
                 paused.update(newly)
                 sess["paused"].update({str(pid): {"name": n, "before_gb": gb} for pid, (n, gb) in newly.items()})
@@ -2749,6 +2783,8 @@ def loop(running, paused, boosted, focus):
                         rec["now_gb"] = 0.0
                 if on.get("calm_cpu"):
                     keep = paused | set(boosted) | {front_pid()} | {p.pid for j in running for p in job_tree(j)}
+                    if automatic:
+                        keep.update(names.get(app, ()))
                     calm(calmed, keep, trig)
                     for pid in set(calmed) - set(map(int, sess["calmed"])):
                         try:
