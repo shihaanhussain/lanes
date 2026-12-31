@@ -83,7 +83,7 @@ def combine(cards,data):
 
 def readings(force=False):
     import hw
-    return combine(adapters(force),hw._read())
+    return combine(adapters(force),hw._read("vram", "engine"))
 
 def available(identity):
     for v in readings():

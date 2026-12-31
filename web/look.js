@@ -56,6 +56,7 @@ const Look = (() => {
       "no-ctl": !L.ctl, "no-dock": !L.dock, "no-top": !L.top, "no-names": !L.dnames, clock: L.clock })) app.classList.toggle(k, v);
     document.body.classList.toggle("pulse-off", reduced.matches || !L.move);
     sync(); backdrop(c, dark); clock(); bits = null;
+    window.syncHomeControls?.();
     window.Home?.layout(); window.Workspace?.readings(); play();
   }
 

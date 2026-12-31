@@ -253,7 +253,8 @@ function shellTab(v, directSection = "") {
   shellAt = v; shellSec = directSection; shellDirect = !!directSection;
   shellDraw();
   $(".scroll").scrollTop = 0;
-  if (v === "overview") { Home.layout(); Home.readControls(); window.Workspace?.readings(); }
+  window.syncHomeControls?.();
+  if (v === "overview") { Home.layout(); window.Workspace?.readings(); }
   if (v === "overview") Look.restartRoad(); else Look.play();
 }
 function openSection(name) {

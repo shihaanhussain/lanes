@@ -146,12 +146,21 @@ const Home = (() => {
     + [["sound", "Sound"], ["vib", "Vibrance"]].map(([id, n]) => `<div class="hs"><span><button id="${id === "sound" ? "dash-audio" : "h-vib-open"}" ${id === "sound" ? 'aria-haspopup="dialog" aria-controls="quick"' : ""}>${n}</button><small></small></span><input type="range" id="h-${id}" min="${id === "vib" ? 50 : 0}" max="100" aria-label="${n}" disabled></div>`).join("");
   const put = (id, v, text) => { const e = $("#h-" + id), min = +e.min; e.value = v; e.style.setProperty("--v", (e.value - min) / (100 - min)); say(e.parentNode.querySelector("small"), text); };
   const vibText = v => v <= 50 ? "Normal" : `${v}%`;
-  let busyUntil = 0, controlsRevision = 0;
+  let busyUntil = 0, controlsRevision = 0, controlRetry = 0;
+  const controlsVisible = () => !!api && !document.hidden && tab === "overview" &&
+    !app.classList.contains("no-ctl") && !$("#quick")?.open;
   async function readControls() {
-    if (document.hidden || tab !== "overview" || performance.now() < busyUntil) return;
+    clearTimeout(controlRetry);
+    controlRetry = 0;
+    if (!controlsVisible()) return;
+    const remaining = busyUntil - performance.now();
+    if (remaining > 0) {
+      controlRetry = setTimeout(readControls, Math.ceil(remaining));
+      return;
+    }
     const mine = ++controlsRevision;
     let c; try { c = (await api.home_controls()) || {}; } catch { c = {}; }
-    if (mine !== controlsRevision || performance.now() < busyUntil) return;
+    if (mine !== controlsRevision || !controlsVisible() || performance.now() < busyUntil) return;
     const d = $("#h-dnd"); d.disabled = !c.dnd?.supported; d.classList.toggle("y", !!c.dnd?.enabled); d.setAttribute("aria-pressed", !!c.dnd?.enabled); say($("small", d), !c.dnd?.supported ? "Not available" : c.dnd.enabled ? "On" : "Off");
     $("#h-sound").disabled = c.volume == null; put("sound", c.volume ?? 0, c.volume == null ? "No sound device" : c.mute ? "Muted" : `${c.volume}%`);
     const v = c.vib; $("#h-vib").disabled = v == null; $("#h-vib").parentNode.hidden = c.vib === null; ctl.classList.toggle("one", c.vib === null); put("vib", v ?? 50, v == null ? "" : vibText(v));
@@ -218,11 +227,20 @@ const Home = (() => {
   }
   const ledges = () => [...(app.classList.contains("row") ? (alt.lastChild?.children || []) : app.classList.contains("names") ? [] : $$(".ht.c", stage)), ...(app.classList.contains("no-ctl") ? [] : ctl.children)];
   let ctlTimer = 0;
-  function syncCtlTimer() { clearInterval(ctlTimer); ctlTimer = document.hidden ? 0 : setInterval(readControls, 10000); }
+  function syncControls() {
+    if (!controlsVisible()) {
+      ++controlsRevision;
+      clearTimeout(controlRetry); controlRetry = 0;
+      clearInterval(ctlTimer); ctlTimer = 0;
+      return;
+    }
+    if (ctlTimer) return;
+    ctlTimer = setInterval(readControls, 10000);
+    readControls();
+  }
   addEventListener("focus", readControls);
-  document.addEventListener("visibilitychange", () => { syncCtlTimer(); if (!document.hidden) readControls(); });
-  syncCtlTimer();
-  addEventListener("pywebviewready", async () => { try { uses = await api.mode_uses(); render(); } catch { /* the usual order */ } });
-  return { selectMode(name) { if(list().some(m=>m.name===name)){ cur=name; draw(); window.Look.restartRoad(); } }, render, layout, paint, ledges, readControls, go, turn, pick, get picking() { return picking; }, set picking(v) { picking = v; }, get current() { return cur; } };
+  document.addEventListener("visibilitychange", syncControls);
+  addEventListener("pywebviewready", async () => { syncControls(); try { uses = await api.mode_uses(); render(); } catch { /* the usual order */ } });
+  return { selectMode(name) { if(list().some(m=>m.name===name)){ cur=name; draw(); window.Look.restartRoad(); } }, render, layout, paint, ledges, readControls, syncControls, go, turn, pick, get picking() { return picking; }, set picking(v) { picking = v; }, get current() { return cur; } };
 })();
 window.Home = Home;

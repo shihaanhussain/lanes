@@ -955,6 +955,7 @@
       <div class="card">
         <div class="setting"><div class="txt"><div>Look and feel</div><div>Light or dark, the colour, the mood, the backdrop, and what Home shows.</div></div><button class="btn sm" id="look-open">Choose</button></div>
         <div class="setting"><div class="txt"><div>Start with Windows</div><div>Lanes waits by the clock, ready for your next game.</div></div><label class="switch"><input type="checkbox" id="s-boot" aria-label="Start with Windows"><span></span></label></div>
+        <div class="setting" id="performance220-release" hidden><div class="txt"><div id="performance220-label">Release tray memory sooner</div><div id="performance220-help">Unload a suspended window after 30 seconds in the tray if no work is pending. If suspension fails, the usual 10-minute delay applies. Reopening reloads the window.</div><div role="status"></div></div><label class="switch"><input type="checkbox" aria-labelledby="performance220-label" aria-describedby="performance220-help"><span></span></label></div>
         <div class="setting"><div class="txt"><div>Boost the app in front</div><div>The window you're using gets above-normal CPU priority, in any mode.</div></div><label class="switch"><input type="checkbox" id="s-focus" aria-label="Boost the app in front"><span></span></label></div>
         <div class="setting"><div class="txt"><div>Admin tweaks</div><div>Lets modes pause Windows Update, clear cached memory and measure frame rate. Windows asks you once; Lanes can then do only those things as admin.</div></div>
           <span class="pill" id="s-admin-pill"></span><button class="btn sm" id="s-admin"></button></div>
@@ -1223,6 +1224,7 @@
 <script src="dashboard.js"></script>
 <script src="plain.js"></script>
 <script src="frame_pacing.js"></script>
+<script src="performance220.js"></script>
 <script src="app.js"></script>
 <script src="controls_v2.js"></script>
 <script src="find.js"></script>
