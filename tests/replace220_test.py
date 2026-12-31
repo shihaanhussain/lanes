@@ -91,6 +91,77 @@ class AdvisorTests(unittest.TestCase):
             self.assertEqual(advisor.check("vantage")["advice"], "keep")
             setter.assert_not_called()
 
+    def test_disabling_during_discovery_skips_every_display_read(self):
+        advisor.enable(True)
+        def displays():
+            advisor.enable(False)
+            return [1, 2]
+        with patch.object(advisor.vibrance, "displays", side_effect=displays), \
+                patch.object(advisor.vibrance, "get") as read:
+            self.assertIn("error", advisor.check("vibrancegui"))
+            read.assert_not_called()
+
+    def test_cancelled_check_cannot_resume_after_reenable(self):
+        advisor.enable(True)
+        def first(display):
+            advisor.enable(False)
+            advisor.enable(True)
+            return 40
+        with patch.object(advisor.vibrance, "displays", return_value=[1, 2]), \
+                patch.object(advisor.vibrance, "get", side_effect=first) as read:
+            self.assertIn("error", advisor.check("vibrancegui"))
+            read.assert_called_once_with(1)
+            read.side_effect = None
+            read.return_value = 45
+            self.assertIn("features", advisor.check("vibrancegui"))
+            self.assertEqual(read.call_count, 3)
+
+    def test_disable_between_individual_inventory_mouse_and_driver_reads(self):
+        def stop(result):
+            advisor.enable(False)
+            return result
+
+        advisor.enable(True)
+        self.desktop.side_effect = lambda: stop(([], False))
+        self.assertIn("error", advisor.check("vantage"))
+        self.packages.assert_not_called()
+        self.desktop.side_effect = None
+        advisor.enable(True)
+        mouse = Mock()
+        mouse.get_dpi.side_effect = lambda: stop((800, 800))
+        with patch.object(advisor.mousedpi, "_mouse", return_value=mouse), \
+                patch.object(advisor.polling, "query") as poll:
+            self.assertIn("error", advisor.check("lghub"))
+            mouse.get_dpi.assert_called_once()
+            poll.assert_not_called()
+        advisor.enable(True)
+        with patch.object(advisor.system_tools, "ps", side_effect=lambda *a, **kw: stop(True)) as ps, \
+                patch.object(advisor, "_active_curve") as curve:
+            self.assertIn("error", advisor.check("rawaccel"))
+            ps.assert_called_once_with(advisor._RAWACCEL_SERVICE, timeout=10)
+            curve.assert_not_called()
+
+    def test_disable_while_pinning_prevents_wrapper_invocation(self):
+        import file_power
+        advisor.enable(True)
+        bundle = store.DB.with_name("bundle")
+        bundle.mkdir()
+        for name in ("wrapper.dll", "Newtonsoft.Json.dll"):
+            (bundle / name).touch()
+        pinned = []
+        def verify(handle):
+            pinned.append(handle)
+            if len(pinned) == 2:
+                advisor.enable(False)
+
+        with patch.object(advisor.lanes, "RA_BUNDLE", bundle), \
+                patch.object(file_power, "_lock_identity", side_effect=verify), \
+                patch.object(advisor.system_tools, "ps", return_value=True) as ps:
+            self.assertIn("error", advisor.check("rawaccel"))
+            self.assertEqual(len(pinned), 2)
+            self.assertEqual(ps.call_count, 1)
+            self.assertEqual(ps.call_args.args[0], advisor._RAWACCEL_SERVICE)
+
     def test_color_reports_partial_evidence_and_device_change(self):
         self.list_app("vibrancegui")
         advisor.enable(True)

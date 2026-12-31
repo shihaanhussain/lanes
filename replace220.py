@@ -2,7 +2,7 @@
 
 import os
 from contextlib import ExitStack
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, local
 
 import hardware_controls
 import installed
@@ -26,6 +26,7 @@ KEY = "replace220_local"
 LOCK = Lock()
 _CHECK = Lock()
 _CANCEL = Event()
+_WORKER = local()
 _TIMEOUT = 35.0
 _DEVICE_TIMEOUT = 2.0
 _DEVICE_LOCK = Lock()
@@ -114,9 +115,18 @@ def checkpoint(product, step, value):
         return current
 
 
-def _read(provider, *args):
+def _cancelled():
+    # A timed-out device worker may outlive the check that started it. Keep
+    # its own event even after the user enables a new check.
+    event = getattr(_WORKER, "cancel", None)
+    return event is not None and event.is_set()
+
+
+def _read(provider, *args, **kwargs):
+    if _cancelled():
+        return None
     try:
-        return provider(*args)
+        return provider(*args, **kwargs)
     except Exception:
         # Optional drivers and inventories can fail independently. Never forward their errors.
         return None
@@ -232,7 +242,7 @@ $r
 
 
 def _active_curve():
-    if mouse_guard.blocked():
+    if _read(mouse_guard.blocked) is not False:
         return False
     import file_power
     bundle = lanes.RA_BUNDLE
@@ -243,15 +253,21 @@ def _active_curve():
     with ExitStack() as pins:
         try:
             for folder in [*reversed(bundle.parents), bundle]:
+                if _cancelled():
+                    return False
                 pins.enter_context(file_power._pin_folder(folder))
             for name in ("wrapper.dll", "Newtonsoft.Json.dll"):
+                if _cancelled():
+                    return False
                 handle = file_power._open_handle(bundle / name, file_power._READ, 1, file_power._OPEN_EXISTING)
                 pins.callback(file_power._kernel.CloseHandle, handle)
                 file_power._lock_identity(handle)
         except (OSError, ValueError):
             return False
-        cfg = system_tools.ps(_RAWACCEL_READ, timeout=12,
-                              env={**os.environ, "LANES_REPLACE220_BUNDLE": str(bundle)})
+        cfg = _read(system_tools.ps, _RAWACCEL_READ, timeout=12,
+                    env={**os.environ, "LANES_REPLACE220_BUNDLE": str(bundle)})
+    if type(cfg) is not dict:
+        return False
     profiles = cfg["profiles"]
     if type(profiles) is not list or len(profiles) != 1:
         return False
@@ -292,9 +308,11 @@ def _device_read(fn, *args):
     if not _DEVICE_LOCK.acquire(blocking=False):
         return None
     result = None
+    cancel = getattr(_WORKER, "cancel", None)
 
     def read():
         nonlocal result
+        _WORKER.cancel = cancel
         try:
             result = _read(fn, *args)
         finally:
@@ -378,6 +396,7 @@ def check(product, device_choices=None):
 
     def run():
         nonlocal report
+        _WORKER.cancel = cancelled
         try:
             report = _read(_collect, product, device_choices, cancelled)
         finally:
