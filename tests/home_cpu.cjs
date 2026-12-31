@@ -58,3 +58,21 @@ async function memory(modern){
   assert.match(html,/Example.*3072/);
 }
 Promise.all([media(),memory(true),memory(false)]).then(()=>console.log("Home polling passed"));
+
+// Exercise the real timer with a monotonic clock, active work and tray hiding.
+{
+  const app=source("app");
+  const start=app.indexOf("const syncNowTimer =");
+  const end=app.indexOf('document.addEventListener("visibilitychange"',start);
+  assert.ok(start>=0 && end>start);
+  let timer, calls=0, now=0;
+  function loadNow(){loadNow.lastRead=now; calls++;}
+  const ctx={loadNow,document:{hidden:false},performance:{now:()=>now},S:{status:"off",jobs:[]},tab:"overview",
+    clearInterval(){timer=null;},setInterval(fn,ms){assert.equal(ms,4000);timer=fn;return 1;}};
+  const sync=vm.runInNewContext("let nowTimer;"+app.slice(start,end)+";syncNowTimer",ctx);
+  sync(); loadNow(); now=4000; timer(); assert.equal(calls,1);
+  now=8000; timer(); assert.equal(calls,2);
+  ctx.S.status="on"; now=12000; timer(); assert.equal(calls,3);
+  ctx.S.status="off"; ctx.S.jobs=[{}]; now=16000; timer(); assert.equal(calls,4);
+  ctx.document.hidden=true; sync(); assert.equal(timer,null);
+}

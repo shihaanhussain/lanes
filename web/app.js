@@ -424,7 +424,7 @@ async function tick() {
   if (document.hidden) return;
   // Idle Home has no live session clock or queue to follow.
   const idleHome = tab === "overview" && S.status !== "on" && !S.jobs?.length && !S.update_msg;
-  tick.t = setTimeout(tick, idleHome ? 2000 : 1000);
+  tick.t = setTimeout(tick, idleHome ? 5000 : 1000);
   if (!tick.shiftSaid && S.shift_keys?.length) {
     tick.shiftSaid=true;
     for (const cell of $$("#shortcut-keys td:first-child")) {
@@ -3543,6 +3543,7 @@ function renderNow() {
   if (firstWide >= 0) chips.slice(Math.max(1, firstWide)).forEach(c => c.hidden = true);
 }
 async function loadNow() {
+  loadNow.lastRead = performance.now();
   try {
     const mine = loadNow.revision = (loadNow.revision || 0) + 1;
     const n = await call("now");
@@ -4316,7 +4317,12 @@ wirePC();
     window.requestQuickSearch();
   });
   let nowTimer = 0;
-  const syncNowTimer = () => { clearInterval(nowTimer); nowTimer = document.hidden ? 0 : setInterval(loadNow, 4000); };
+  const syncNowTimer = () => { clearInterval(nowTimer); nowTimer = document.hidden ? 0 : setInterval(() => {
+    // Idle Home can skip alternate status reads. Restore full cadence for activity.
+    if (tab === "overview" && S?.status !== "on" && !S?.jobs?.length &&
+        performance.now() - (loadNow.lastRead ?? -Infinity) < 7000) return;
+    loadNow();
+  }, 4000); };
   document.addEventListener("visibilitychange", () => { syncNowTimer(); if (!document.hidden) loadNow(); });
   loadNow(); syncNowTimer();
   seg($("#tabs"), "overview", showTab);
