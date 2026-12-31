@@ -2511,6 +2511,10 @@ class Api(controls.Controls):
         return pomo_state()
 
     # -- history and per-game settings ----------------------------------------------
+    def game210_comparisons(self):
+        import game210
+        return game210.read_history(store.DB)
+
     def history(self):
         """Per game, every measured session in time order: frame rate, 1% low, peak loads, hottest GPU."""
         out = {}

@@ -1,0 +1,5 @@
+#game210-dialog { color: var(--ink); border: 1px solid var(--line); margin: auto; }
+#game210-dialog::backdrop { background: rgb(12 16 26 / .45); }
+#game210-dialog select { max-width: 100%; margin: 0 0 12px; }
+#game210-dialog .game210-metrics { overflow-x: auto; }
+#game210-dialog [data-game210="reasons"]:empty { display: none; }
