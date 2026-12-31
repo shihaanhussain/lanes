@@ -16,3 +16,9 @@ Keep the work private and free of charge. Major versions wait for end-to-end evi
 - Verify activity-specific tuning, all mode changes and restoration during normal exit and crash recovery.
 - Verify clean installation, upgrade, rollback, uninstall and Windows trust status without disabling protections.
 - Verify compatibility during real protected games without injection or changes to anti-cheat services.
+
+## Upgrade recovery fixtures
+
+Run `python -B tests/upgrade_recovery_test.py` from the project root on Windows. Check that an interrupted download preserves the prior file, an interrupted final launch check restores the previous app, and failed registration restores shortcut bytes and registration values. Setup should focus Back after a failure so Space returns to the options.
+
+The fixtures use temporary files, simulated probes and an in-memory registry. On a disposable Windows machine, separately verify forced termination between swaps and during registration, retry and repair, actual keyboard navigation, uninstall and Windows trust. A killed process cannot run Python cleanup.

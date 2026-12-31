@@ -235,9 +235,9 @@ def _install(action, stage, setup_files):
     if running():
         raise RuntimeError("Lanes is open. Quit it from the icon near the clock and retry setup.")
     old = INSTALL_ROOT / f".app-prev-{uuid.uuid4().hex[:8]}"
-    if APP_DIR.exists():
-        APP_DIR.rename(old)
     try:
+        if APP_DIR.exists():
+            APP_DIR.rename(old)
         stage.rename(APP_DIR)
         # Probe the final location while the previous app can still be restored.
         if bundled:
@@ -255,8 +255,8 @@ def _install(action, stage, setup_files):
                     raise OSError("Windows could not create the shortcut. Check folder permissions and retry.")
                 payload[link] = target
             setup_files.commit(payload, [], None, UNINSTALL_KEY, values)
-    except Exception:
-        if APP_DIR.exists():
+    except BaseException:  # Also unwind an interrupted registration or startup probe.
+        if not stage.exists() and APP_DIR.exists():
             APP_DIR.rename(stage)
         if old.exists():
             old.rename(APP_DIR)
