@@ -2,6 +2,7 @@
 Run: py tests/rest_test.py <source> <scratch>    (--real also uses a real window of its own, off the screen)"""
 import itertools, os, random, re, sys, threading, time
 from pathlib import Path
+from unittest.mock import patch
 SRC, TMP = Path(sys.argv[1]), Path(sys.argv[2])
 TMP.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(SRC))
@@ -34,6 +35,7 @@ class Win:
     def hide(s): s.did.append("hide")
     def show(s): s.did.append("show")
     def restore(s): pass
+    def destroy(s): s.did.append("destroy")
     def evaluate_js(s, js):
         s.did.append("ask" if js == wr.ASK else "ready" if js == wr.READY else js)
         return s.said if js == wr.ASK else True
@@ -72,6 +74,48 @@ check("repeated failures log once and still allow release", p.phase == "closed" 
 p, w = page(); p.hide(); slow = w.evaluate_js
 def late(js): p.show(); return slow(js)
 w.evaluate_js = late; p.tick(p.since + 4); check("shown while it was asking: it stays shown", p.phase == "shown" and "_sleep" not in w.did, w.did)
+
+p, w = page(); p.hide(); p.tick(p.since + 4); p.show(); w.did.clear()
+def query(script):
+    assert script == wr.QUIT_BRIDGE and p.stopped and not p.allow_close
+    waiting = clock.return_value < 4
+    w.did.append(waiting)
+    return waiting
+def advance(_):
+    clock.return_value += 1
+p._start_query = query
+p._query_result = lambda task, timeout: task
+with patch.object(wr.time, "monotonic", return_value=0) as clock, patch.object(wr.time, "sleep", advance):
+    p.stop()
+    check("quit seals the bridge before service cleanup", w.did == [True], w.did)
+    p.destroy()
+check("quit after wake waits beyond three seconds for pending replies", p.allow_close and w.did ==
+      [True, "_visibleFalse", "hide", True, True, True, True, False, False, "destroy"], w.did)
+
+p, w = page(); p.hide()
+p._start_query = lambda script: True
+with patch.object(wr, "QUIT_DRAIN", 0):
+    try:
+        p.destroy()
+    except TimeoutError:
+        pass
+    else:
+        check("a stalled bridge reports timeout", False)
+check("quit never destroys a window with unresolved replies", not p.allow_close and "destroy" not in w.did, w.did)
+
+p, w = page(); p.hide()
+p._start_query = lambda script: None
+p._query_result = lambda task, timeout: None
+with patch.object(wr, "QUIT_DRAIN", .02):
+    try:
+        p.destroy()
+    except TimeoutError:
+        pass
+check("unknown bridge state cannot authorize disposal", "destroy" not in w.did, w.did)
+
+p, w = page(); p.hide(); p.tick(p.since + 4); p.tick(p.since + 601); w.did.clear()
+p.destroy()
+check("quit skips the bridge after the browser has been released", w.did == ["destroy"], w.did)
 
 # any order of hiding, showing and waiting ends with a window that opens
 rnd = random.Random(170); wrong = None
