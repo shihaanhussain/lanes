@@ -7,6 +7,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const icon = id => `<svg class="i"><use href="#${esc(id)}"/></svg>`;
 let api = null, S = null, picked = null, tab = "overview";
+let syncHomeRadios;
 const HIST = { cpu: [], gpu: [], ram: [], fps: [] }, HMAX = 60;
 
 // ---------- small UI helpers ----------
@@ -3555,6 +3556,11 @@ async function loadNow() {
     renderNow();
   } catch {}
 }
+
+function syncHomeControls() {
+  window.Home?.syncControls?.();
+  syncHomeRadios?.();
+}
 async function nowClick(k, el) {
   const n = NOW;
   if (k === "game") return goTab("vibrance");
@@ -3930,19 +3936,25 @@ function wireQuick() {
       b.querySelector("small").textContent=text;
     }
   }
+  const dashboardVisible = () => !document.hidden && !panel.open && tab === "overview" && !$(".app")?.classList.contains("no-ctl");
   async function readDashboard(){
-    if(document.hidden||panel.open||tab!=="overview")return;
+    if (!dashboardVisible()) return;
     const request=++radioRequest;
     let states={};
     try{states=await apiCall("dashboard_status");}catch{}
-    if(request===radioRequest)showDashboard(states);
+    if(request===radioRequest && dashboardVisible())showDashboard(states);
   }
   let dashTimer=0, wifiRev=0, classicRev=0, pairedRev=0;
-  function syncDashTimer(){ clearInterval(dashTimer); dashTimer=document.hidden?0:setInterval(readDashboard,15000); }
-  window.addEventListener("focus",readDashboard);
-  document.addEventListener("visibilitychange",()=>{ syncDashTimer(); if(!document.hidden)readDashboard(); });
+  function syncDashTimer(){
+    if (!dashboardVisible()) { clearInterval(dashTimer); dashTimer = 0; return; }
+    if (dashTimer) return;
+    dashTimer = setInterval(readDashboard, 15000);
+    readDashboard();
+  }
+  syncHomeRadios = syncDashTimer;
+  window.addEventListener("focus", readDashboard);
+  document.addEventListener("visibilitychange", syncDashTimer);
   syncDashTimer();
-  readDashboard();
   async function radios(){
     const mine=++radioRequest;
     let states={};
@@ -4280,6 +4292,8 @@ function wireQuick() {
       const ae=document.activeElement;
       quickOpener=ae&&ae.closest?.("#tools")?(window.Workspace?.launcher()||$("#tools-open")):ae;
       panel.showModal();
+      syncDashTimer();
+      window.Home?.syncControls?.();
     }
     note("");refresh();ControlsV2.loadNativeTray();
   };
@@ -4300,7 +4314,8 @@ function wireQuick() {
     panel.querySelector(".dashboard-target")?.classList.remove("dashboard-target");
     const back=quickOpener; quickOpener=null;
     back?.focus?.({preventScroll:true});
-    readDashboard();
+    syncDashTimer();
+    window.Home?.syncControls?.();
   });
 }
 wireQuick();

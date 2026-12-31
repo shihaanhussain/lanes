@@ -30,7 +30,7 @@ import backup_schedule
 import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies, tweaks, gpu, hw, startup, vibrance, updater, cleaner, monitors, mousecurve, gamescreen, disks, battery, modelook, temps, netuse, installed, mousedpi, machine, tobin, junk, finder, fetch, filedl, dltools, ramkeep, tune, boxes, tidy, cli, pagecache, reddit, siteview, speed, browserlink, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
-import power_policy, native_tray, rules210
+import power_policy, native_tray, rules210, performance220
 from tray_page import TrayPage
 VERSION = "2.1.0"
 HERE = Path(__file__).resolve().parent
@@ -446,6 +446,7 @@ class Api(controls.Controls):
         self._rules210 = rules210.Rules(self._activation_lock)
         self._keep_picker_lock = threading.Lock()
         self._backup_schedule = backup_schedule.BackupSchedule(store.DB)
+        self._performance_lock = threading.Lock()
         self._drive_lock = threading.Lock()
         self._drive_at, self._drive_level, self._drive_reading = 0.0, None, False
         self._drive_alerts = None
@@ -560,10 +561,29 @@ class Api(controls.Controls):
             "focus": lanes.FOCUS.is_set(), "update": self._update, "update_msg": self._update_msg, "admin_old": tweaks.admin_old(),
             "quick_bound": action_keys.SEARCH_BOUND, "admin_can": tweaks.can_admin(), "hotkeys_off": HOTKEYS_OFF, "shift_keys":HOTKEYS_SHIFT,
             "theme": lanes.load(UI_PREFS, {}).get("theme", "auto"),
-            "heat": hw.heat(g), "pomo": pomo_state(), "vram": hw.vram_pressure(g),
+            "heat": hw.heat(g or {}), "pomo": pomo_state(), "vram": hw.vram_pressure(g or {}),
         }
 
     # -- modes ------------------------------------------------------------------
+    def performance220_release(self):
+        try:
+            return performance220.release_early()
+        except (OSError, sqlite3.Error):
+            return False
+
+    def performance220_set_release(self, enabled):
+        try:
+            with self._performance_lock:
+                enabled = performance220.set_release_early(enabled)
+                page = getattr(self, "_page", None)
+                if page is not None:
+                    page.release_early = enabled
+                return enabled
+        except ValueError as exc:
+            return {"error": str(exc)}
+        except (OSError, sqlite3.Error):
+            return {"error": "Could not save the setting."}
+
     def rules210_state(self):
         state = self._rules210.state(lanes.profiles())
         state["running"] = self.running() and not lanes.STOP.is_set()
@@ -2558,6 +2578,7 @@ class Api(controls.Controls):
     def pomo_start(self, work=25, brk=5):
         work, brk = max(1, min(180, int(work))), max(1, min(60, int(brk)))
         POMO.update(phase="work", ends=time.time() + work * 60, work=work, brk=brk, off_since=None)
+        POMO_WAKE.set()
         if lanes.ACTIVE != "Focus":
             self.activate("Focus")
         return pomo_state()
@@ -2941,6 +2962,7 @@ def clean_worker(ids):
 
 
 POMO = {"phase": None, "ends": None, "work": 25, "brk": 5, "off_since": None}
+POMO_WAKE = threading.Event()
 
 
 def pomo_state():
@@ -2955,7 +2977,13 @@ def pomo_state():
 def pomo_thread():
     """25/5 blocks: Focus on for each work block, off for each break. Turning Focus off yourself stops the timer."""
     while not QUITTING[0]:
+        if POMO["phase"] is None:
+            POMO_WAKE.wait()
+            POMO_WAKE.clear()
+            continue
         time.sleep(1)
+        if QUITTING[0]:
+            return
         try:
             ph, now = POMO["phase"], time.time()
             if ph == "work" and lanes.ACTIVE != "Focus":
@@ -3289,6 +3317,7 @@ def quit_all():
         if API.running():
             attempt("engine", API._thread.join, 10)
         QUITTING[0] = True
+        POMO_WAKE.set()
         if TRAY:
             attempt("tray", TRAY[0].stop)
         page = getattr(API, "_page", None)
@@ -3510,7 +3539,7 @@ def main():
         import window_placement
         window_placement.attach(w, lanes.HOME / "main-window.json", lanes.load, lanes.save, log_crash)
     API._window = w
-    API._page = TrayPage(w, page_busy, log_crash)
+    API._page = TrayPage(w, page_busy, log_crash, release_early=API.performance220_release())
     w.events.minimized += API._page.stop_media
     siteview.opener[0] = siteview.window(lambda address: webview.create_window(
         "Play the video for a few seconds, then close this window", address, width=1100, height=_fit_height(850)))
@@ -3526,6 +3555,7 @@ def main():
             controls.close_meter()
             # don't hold it up, and put things back now: apps resumed, the mode's Windows changes undone
             QUITTING[0] = True
+            POMO_WAKE.set()
             try:
                 monitors.release_layers()
             except Exception:

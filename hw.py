@@ -53,7 +53,7 @@ class _Counters:
              "zone": r"\Thermal Zone Information(*)\High Precision Temperature"}
 
     def __init__(self):
-        self.lock, self.last, self.data = threading.Lock(), 0.0, {}
+        self.lock, self.last, self.data = threading.Lock(), float("-inf"), {}
         self.q, self.c = wintypes.HANDLE(), {}
         if _pdh.PdhOpenQueryW(None, 0, ctypes.byref(self.q)):
             raise OSError("PDH query failed")
@@ -74,23 +74,27 @@ class _Counters:
         items = ctypes.cast(buf, ctypes.POINTER(_Item))
         return {items[i].name: items[i].v.value for i in range(count.value) if items[i].v.status in (0, 1)}
 
-    def read(self):
+    def read(self, *keys):
+        keys = keys or self.PATHS
         with self.lock:
-            if time.time() - self.last >= 1.0:
+            now = time.monotonic()
+            if now - self.last >= 1.0:
                 _pdh.PdhCollectQueryData(self.q)
-                self.last = time.time()
-                self.data = {k: self._array(h) for k, h in self.c.items()}
-            return self.data
+                self.last, self.data = time.monotonic(), {}
+            for key in keys:
+                if key not in self.data:
+                    self.data[key] = self._array(self.c[key]) if key in self.c else {}
+            return {key: self.data[key] for key in keys}
 
 
 _counters = None
 
 
-def _read():
+def _read(*keys):
     global _counters
     try:
         _counters = _counters or _Counters()
-        return _counters.read()
+        return _counters.read(*keys)
     except OSError:
         return {}
 
@@ -157,7 +161,7 @@ def gpu_by_pid():
     """{pid: GPU %} the way Task Manager counts it: each engine type added up per app, the busiest type is the app's
     load. Empty on the very first call (the counter needs two samples a second apart)."""
     per = {}
-    for inst, v in _read().get("engine", {}).items():
+    for inst, v in _read("engine").get("engine", {}).items():
         try:
             pid = int(inst.split("_")[1])
             kind = inst.split("engtype_")[1]
@@ -182,7 +186,7 @@ def vram_pressure(g=None):
     g = g if g is not None else gpu()
     if g and g.get("vram_total") and g.get("vram_used", 0) >= g["vram_total"] * VRAM_FULL:
         per = {}
-        for inst, v in _read().get("pvram", {}).items():
+        for inst, v in _read("pvram").get("pvram", {}).items():
             try:
                 pid = int(inst.split("_")[1])
             except (ValueError, IndexError):
@@ -208,7 +212,7 @@ def vram_pressure(g=None):
 def heat(g=None):
     """{"gpu_temp", "gpu_hot", "gpu_slowing", "cpu_limit", "cpu_slowing", "zone_temp"}; None where unknown."""
     g = g if g is not None else gpu()
-    d = _read()
+    d = _read("cpu_limit", "zone")
     limit = next(iter(d.get("cpu_limit", {}).values()), None)
     zones = [v / 10 - 273.15 for v in d.get("zone", {}).values() if v > 0]  # tenths of a kelvin
     temp = g.get("temp") if g else None

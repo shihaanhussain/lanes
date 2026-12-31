@@ -5,6 +5,7 @@ import time
 
 
 SLEEP_AFTER, CLOSE_AFTER = 3, 600
+EARLY_RELEASE_AFTER = 30
 QUIT_DRAIN = 15
 BRIDGE_WAITING = """(() => {
   const callbacks = window.pywebview?._returnValuesCallbacks;
@@ -52,7 +53,8 @@ def _controller(control):
 
 
 class TrayPage:
-    def __init__(self, window, busy, log, seconds=CLOSE_AFTER, delay=SLEEP_AFTER, auto=True):
+    def __init__(self, window, busy, log, seconds=CLOSE_AFTER, delay=SLEEP_AFTER, auto=True,
+                 release_early=False):
         self.w, self.busy, self.log = window, busy, log
         self.seconds, self.delay, self.auto = seconds, delay, auto
         self.lock = threading.RLock()
@@ -61,6 +63,8 @@ class TrayPage:
         self.allow_close = False
         self._told = set()
         self.keep = False
+        self.release_early = release_early
+        self.early = False
 
     @property
     def closed(self):
@@ -107,6 +111,7 @@ class TrayPage:
         with self.lock:
             if self.stopped or self.phase != "shown":
                 return
+            self.early = self.release_early is True
             # Hiding only the form can leave document.hidden false.
             self._try("hide browser", lambda: self._visible(False))
             self.w.hide()
@@ -118,8 +123,18 @@ class TrayPage:
         with self.lock:
             if self.stopped or self.since != since or self.closed:
                 return
-            remaining = self.seconds - (time.monotonic() - since)
+            self.timer = None
+            # A suspended document with a draft or dialog cannot make progress
+            # until Show resumes it. There is nothing to poll in the meantime.
+            if self.phase == "asleep" and self.keep:
+                return
+            remaining = self._release_after() - (time.monotonic() - since)
             self._later(remaining if self.phase == "asleep" and remaining > 0 else 5)
+
+    def _release_after(self):
+        if self.early and self.phase == "asleep":
+            return min(self.seconds, EARLY_RELEASE_AFTER)
+        return self.seconds
 
     def _ask(self):
         # A slow page must not block Show or Quit.
@@ -159,7 +174,7 @@ class TrayPage:
             # Retry failed suspends until the page can safely be released.
             can_sleep = away < self.seconds or keep or busy
             step = next_step(phase, away, waiting, keep or busy, can_sleep,
-                             self.delay, self.seconds)
+                             self.delay, self._release_after())
             if step == "sleep" and self._try("sleep", self._sleep):
                 self.phase, self.keep = "asleep", keep
             elif step == "close" and self._try("release", self._close):

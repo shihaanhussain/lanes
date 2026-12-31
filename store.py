@@ -270,7 +270,8 @@ def workspace210_write(expected, rows):
     WRITES[0] += 1
 
 
-KEEP_ON_RESTORE = ("app_mode_rules210","drive_health_alerts","file_power_plan","file_power_folders","file_power_part","file_power_last","rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo",
+PERFORMANCE220_RELEASE = "performance220_release_early"
+KEEP_ON_RESTORE = (PERFORMANCE220_RELEASE,"app_mode_rules210","drive_health_alerts","file_power_plan","file_power_folders","file_power_part","file_power_last","rawaccel_dir","sound_restore","audio_manual","rate_undo","saver_undo",
                    "slot_restore","desktop_mouse_restore","res_on","mon_before","mon_ramp_before","mon_look_on","mode_look_prev","mon_layer",
                    "tidy","tidy_seen","tidy_log","cli","phone","ai_on","ai_apps","proxies","proxy_use","proxy_undo",
                    "input_previous","onboard_previous","tone_restore","nv_fan_override","store_removed",

@@ -1328,7 +1328,40 @@ async function runAll() {
       ...timers,
     };
     ctx.window = ctx;
-    runExpose(readWeb("home.js"), ctx, ["Top"], "home.js");
+    runExpose(readWeb("home.js"), ctx, ["Top", "Home"], "home.js");
+    ctx.Home.syncControls();
+    assert.equal(timers.count("interval"), 1, "visible Home must read the controls");
+    ctx.tab = "settings";
+    ctx.Home.syncControls();
+    assert.equal(timers.count("interval"), 0, "leaving Home must stop sampling its controls");
+    ctx.tab = "overview";
+    ctx.Home.syncControls();
+    assert.equal(timers.count("interval"), 1, "returning to Home must resume sampling");
+    const quick = doc.createElement("dialog");
+    quick.id = "quick";
+    doc.body.append(quick);
+    let reads = 0;
+    ctx.api.home_controls = async () => { ++reads; return {}; };
+    quick.open = true;
+    ctx.Home.syncControls();
+    assert.equal(timers.count("interval"), 0, "Quick suspends hidden Home controls");
+    await ctx.Home.readControls();
+    assert.equal(reads, 0);
+    quick.open = false;
+    ctx.Home.syncControls();
+    assert.equal(reads, 1);
+    doc.querySelector("#h-sound").dispatchEvent({type: "input"});
+    ctx.tab = "settings";
+    ctx.Home.syncControls();
+    ctx.performance.now = () => 500;
+    timers.runAll("timeout");
+    ctx.tab = "overview";
+    ctx.Home.syncControls();
+    assert.equal(reads, 1, "returning during the cooldown must wait");
+    assert.ok([...timers.active.values()].some(t => t.kind === "timeout" && t.ms === 2000));
+    ctx.performance.now = () => 2500;
+    timers.runAll("timeout");
+    assert.equal(reads, 2, "read immediately after cooldown, before the next interval");
     // Start Top.read, then hide page while api.playback() is in flight
     const p = ctx.Top.read();
     doc.hidden = true;
@@ -1407,7 +1440,8 @@ async function runAll() {
 
   await test("F36", "app.js stops readDashboard, loadNow, and keep_awake timers while document.hidden is true", async () => {
     assert.doesNotMatch(appJs, /^\s*setInterval\(readDashboard,15000\);/m, "readDashboard must not keep a permanently running setInterval while hidden");
-    assert.match(appJs, /clearInterval\(dashTimer\);[\s\S]{0,80}document\.hidden/, "readDashboard timer must clear on document.hidden");
+    assert.match(appJs, /dashboardVisible = \(\) => !document\.hidden && !panel\.open && tab === "overview"/);
+    assert.match(appJs, /if \(!dashboardVisible\(\)\) \{ clearInterval\(dashTimer\)/, "dashboard timer must clear when Home controls are unavailable");
     assert.doesNotMatch(appJs, /setInterval\(\(\) => \{ if \(!document\.hidden\) loadNow\(\); \}, 4000\);/, "loadNow must pause its timer on visibilitychange instead of waking every 4s while hidden");
     assert.match(appJs, /clearInterval\(nowTimer\);[\s\S]{0,80}document\.hidden/, "loadNow timer must clear on document.hidden");
     assert.match(appJs, /awakeRefresh[\s\S]{0,400}document\.hidden/, "keep_awake timer must check/pause on document.hidden");
