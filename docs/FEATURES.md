@@ -160,4 +160,27 @@ are controlled separately.
 - **Command line**: `lanes status`, `mode`, `find`, `download`, `tidy` and `ram`, for you, scripts and AI apps. Off until you switch it on in Settings. Moving files asks in Lanes first, and it can't delete, uninstall or change settings.
 - **Proxies**: send most apps, Lanes' downloads and torrents each through its own proxy, or direct. HTTP and SOCKS5, with a test. Closing Lanes puts Windows' own setting back.
 
+## What's new in Lanes 2.2
+
+### Set up a mode or workspace
+
+- [Smart Profiles](220-profiles.md) lets you preview the audio, mouse, power, display, network and app preferences for an existing mode. Save while the mode is off. After a database restore, review any inactive audio devices in the Audio panel before using them.
+- [Automation Studio](220-studio.md) lets you combine triggers and conditions for a saved mode. Enable each rule explicitly. A manual mode takes priority, and missed scheduled starts are skipped. **Move to Studio** replaces an existing app rule with a disabled draft.
+- [Device Automation](220-devices.md) in Device Centre shows headphones, monitors, USB devices and AC power connections that Windows can identify. Create rules in Studio. A device already present when monitoring starts must disconnect and reconnect to trigger a rule.
+- [Workspace Plus](220-workspace.md) opens up to eight local apps and eight local folders after Windows confirmation. Preferred devices must be connected. Choose whether to apply a layout or mode on each restore. **Apply layout again** retries the layout without reopening apps or folders.
+
+### Investigate a slowdown
+
+- [Lanes Health](220-health.md) checks CPU, memory, disk space and startup entries. Choose **Check now** for a single sample. Repeating checks are off by default and stop when you leave the panel.
+- [Performance Timeline](220-timeline.md) charts CPU, GPU, memory and available temperature readings. **Start recording** requires confirmation. Lanes then stores up to one local sample per minute, including foreground executable names and available device connections. Recording continues in the tray, resumes on restart and pauses at 10,080 samples. **Stop recording** keeps your history. Clearing it leaves existing backup copies intact.
+- [Notification Centre](220-alerts.md) gathers health recommendations, cached drive information and recovery notices when you select **Check now**. Dismissing a notice leaves the underlying issue unchanged.
+- [Home and tray settings](220-performance.md) let you release an eligible suspended window after 30 seconds instead of ten minutes. Enable **Release tray memory sooner** under **Settings → General**. Drafts, dialogs and running work can delay release.
+
+### Review a change before committing
+
+- [App Replacement Advisor](220-replace.md) checks selected functions for Logitech G HUB, Lenovo Vantage, vibranceGUI and Raw Accel. Enable live checks and select **Check hardware**. Record your original settings and try the functions you need while keeping the original software and drivers available.
+- [Recovery Centre 2.0](220-recovery.md) validates a local database backup and previews appearance, selected conversion settings and mode RAM reserves. Confirm within five minutes to restore those preferences. Lanes verifies a safety copy first. This check does not cover folder backups or every database setting.
+
+**Installer notice.** The 2.2.0 Setup file lacks a Windows publisher signature. Windows may flag or block it.
+
 [Back to the front page](../README.md)
