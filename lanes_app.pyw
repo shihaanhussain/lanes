@@ -1752,6 +1752,10 @@ class Api(controls.Controls):
         import events
         return events.report(str(period), bool(fresh))
 
+    def timeline210_read(self, period=None, consent=False):
+        import timeline210
+        return timeline210.report(period, consent, frame_seconds)
+
     def event_viewer(self):
         try:
             os.startfile("eventvwr.msc")

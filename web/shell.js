@@ -28,6 +28,7 @@ const TOOLS = [
     ["Optimizer", "gauge", "optimize"],
     ["Installed apps", "layers", "pc", "Installed apps", "Installed"],
     ["Temperatures", "thermo", "pc", "Temperatures", "Heat"],
+    ...(window.Lanes210_timeline ? [["Lanes Timeline", "clock", "", window.Lanes210_timeline.open]] : []),
     ["Startup apps", "power", "settings", "Startup apps", "Startup"],
     ["Quick controls", "sliders", "", () => window.openQuick?.(), "Controls"]
   ]],
