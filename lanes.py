@@ -2590,6 +2590,16 @@ def loop(running, paused, boosted, focus):
             sess.pop("measuring", None)
         done = {**sess, "end": time.time(), "ram_after": round(psutil.virtual_memory().available / GB, 1),
                 "not_restored": left}
+        # A crash during the next mode switch (or a failed dashboard tick) must
+        # not replay successful restores. Keep only outstanding work in both files.
+        # Keep the profile name until mode_changed runs. Crash recovery uses it for RGB.
+        try:
+            save(STATE, {**load(STATE, {}), "session": None, "last": done,
+                         "paused": sorted(paused), "tweaks": pending_tweaks or None,
+                         "calmed": {str(k): v for k, v in calmed.items()},
+                         "boosted": {str(k): v for k, v in {**boosted, **focus}.items()}})
+        except OSError as e:
+            log(f"restore record not saved: {e!r}")
         try:
             store.add_session(done)
         except Exception as e:
@@ -2689,6 +2699,7 @@ def loop(running, paused, boosted, focus):
                             still = {}
                             tweaks.undo(pending_tweaks, still)
                             sess["tweaks"] = pending_tweaks = still
+                            keep()
                         tweaks.apply(tweaks.without(profs[cur], sess["tweaks"]), sess["tweaks"], keep)
                     except Exception as e:  # what was changed so far is on record and will be undone
                         log(f"tweaks: {e!r}")
@@ -2829,7 +2840,7 @@ def loop(running, paused, boosted, focus):
     if sess:  # Quit or Stop mid-profile. Apps first: undoing the Windows tweaks can wait on the admin helper
         paused.intersection_update(resume(paused))
         restore_priority(boosted)
-        save(STATE, {**load(STATE, {}), "session": None, "last": close_session(), "tweaks": pending_tweaks or None, "calmed": {str(k): v for k, v in calmed.items()}})
+        close_session()
 
 
 def submit(cmd, cwd=None, kind=None, heavy=False, mem_gb=None, video_gb=None, adapter=None):
