@@ -4,6 +4,7 @@ import json
 import os
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
@@ -18,7 +19,7 @@ def exercise(folder, crash):
     state = folder / "state.json"
     stop = Mock()
     stop.is_set.side_effect = [False, False, True] if crash else [False, True]
-    env = dict(os=os, threading=threading, time=time, json=json, STATE=state,
+    env = dict(nullcontext=nullcontext, os=os, threading=threading, time=time, json=json, STATE=state,
                _MODE_IDS={}, _LAST_UNDO=[None], _DAEMON_BORN=[None], STOP=stop,
                ACTIVE="Work", GAME_MODES=(), ONE_MATCH=False, GB=1, TICK=0, CLOUD_SYNC=(),
                profiles=lambda: {"Work": {"trigger": []}}, by_name=dict, _key=lambda p: None,
