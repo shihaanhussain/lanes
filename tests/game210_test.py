@@ -1,5 +1,6 @@
 """Game Intelligence against an isolated Lanes session database."""
 
+import json
 import os
 from pathlib import Path
 import runpy
@@ -127,6 +128,27 @@ class Game210Tests(unittest.TestCase):
         self.assertIsNone(result["error"])
         self.assertEqual(result["skipped"], 2)
         self.assertEqual(result["games"][0]["game"], "demo.exe")
+
+    def test_live_and_closed_wal_reads_preserve_sidecars(self):
+        with closing(sqlite3.connect(self.db)) as writer:
+            self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            writer.executescript(self.store.SCHEMA)
+            fps = dict(game="Demo.exe", frames=18000, seconds=300, low1=40)
+            writer.execute("INSERT INTO sessions(data) VALUES (?)",
+                           (json.dumps(dict(profile="Gaming", fps=fps)),))
+            writer.commit()
+            files = set(self.db.parent.iterdir())
+            self.assertTrue({Path(str(self.db) + suffix) for suffix in ("-wal", "-shm")} <= files)
+            live = self.game210.read_history(self.db)
+            self.assertIsNone(live["error"])
+            self.assertEqual(live["games"][0]["after"]["average_fps"], 60)
+            self.assertEqual(set(self.db.parent.iterdir()), files)
+        self.assertEqual(set(self.db.parent.iterdir()), {self.db})
+        before = self.db.read_bytes()
+        self.assertEqual(self.game210.read_history(self.db), live)
+        self.assertEqual(set(self.db.parent.iterdir()), {self.db})
+        self.assertEqual(self.db.read_bytes(), before)
 
     def test_empty_and_corrupt_history_and_scan_bound(self):
         self.assertEqual(self.game210.read_history(self.db)["games"], [])

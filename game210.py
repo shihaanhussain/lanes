@@ -3,10 +3,11 @@
 import json
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import ExitStack, closing
 from datetime import datetime
 
 import db_safety
+import timeline210
 
 
 HISTORY_LIMIT = 1000
@@ -132,7 +133,10 @@ def read_history(database):
     try:
         if not database.is_file():
             return result
-        with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as con:
+        with ExitStack() as stack:
+            # Hold the same Windows file pins as Timeline through SQLite close.
+            uri = timeline210._history_uri(stack, database.absolute())
+            con = stack.enter_context(closing(sqlite3.connect(uri, uri=True, timeout=2)))
             db_safety.check_version(con)
             # Read size from the record header. Decode TEXT inside the per-row guard.
             con.text_factory = bytes
