@@ -52,6 +52,7 @@ const TOOLS = [
     ["Queue", "clock", "modes", () => { shellGo("modes"); $("#jobs-card").scrollIntoView({ block: "start" }); }],
     ["Look and feel", "spark", "", () => Look.open(true), "Look"],
     ["Hotkeys", "code", "settings", "Hotkeys"],
+    ...(window.Lanes210_recovery ? [["Recovery Centre", "shield", "", () => window.Lanes210_recovery.open()]] : []),
     ["Settings", "sliders", "settings"]
   ]]
 ];
