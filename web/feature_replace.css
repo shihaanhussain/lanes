@@ -1,0 +1,15 @@
+.replace210 {
+  width: min(660px, calc(100vw - 32px));
+  box-sizing: border-box;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  overflow-wrap: anywhere;
+}
+.replace210::backdrop { background: #07112770; }
+.replace210 [data-status]:not(:empty) { margin-top: 12px; }
+.replace210 .field { display: block; width: 100%; margin: 4px 0 12px; }
+.replace210-list { padding: 0; margin: 0; list-style: none; }
+.replace210-app { padding: 12px 0; border-top: 1px solid var(--line); }
+.replace210-app h4 { margin: 8px 0 4px; }
+.replace210-app ul { padding-inline-start: 22px; color: var(--ink-2); }
+.replace210-app li + li { margin-top: 4px; }

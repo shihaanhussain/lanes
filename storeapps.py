@@ -9,12 +9,29 @@ import system_tools
 FRESH_S = 300
 KEEP = ("Microsoft.WindowsStore_", "Microsoft.DesktopAppInstaller_", "Microsoft.StorePurchaseApp_",
         "Microsoft.SecHealthUI_", "Microsoft.WindowsTerminal_")  # Windows leans on these: shown, not removable here
-LIST = r"""
-$n=@{}; Get-StartApps | ForEach-Object { if ($_.AppID -match '^([^!\\]+)!') { if (-not $n.ContainsKey($matches[1])) { $n[$matches[1]]=$_.Name } } }
-$r=@(Get-AppxPackage -PackageTypeFilter Main | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable -and
- [string]$_.SignatureKind -ne 'System' -and $n.ContainsKey($_.PackageFamilyName) } | ForEach-Object {
+_START_APP_NAMES = r"""
+ForEach-Object { if ($_.AppID -match '^([^!\\]+)!') { if (-not $n.ContainsKey($matches[1])) { $n[$matches[1]]=$_.Name } } }
+"""
+_START_APPS = "$n=@{}; Get-StartApps | " + _START_APP_NAMES
+_USER_APPS = r"""Get-AppxPackage -PackageTypeFilter Main | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable -and
+ [string]$_.SignatureKind -ne 'System' -and $n.ContainsKey($_.PackageFamilyName) }"""
+LIST = _START_APPS + "$r=@(" + _USER_APPS + r""" | ForEach-Object {
  @{name=$n[$_.PackageFamilyName]; full=$_.PackageFullName; version=[string]$_.Version; folder=[string]$_.InstallLocation} })
 ConvertTo-Json -InputObject $r -Depth 3 -Compress
+"""
+_INVENTORY_APPS = r"""
+$n=@{}; $menu=@(Get-StartApps | Select-Object -First 8193); $skipped=$false
+$menu | Select-Object -First 8192 | """ + _START_APP_NAMES + "$r=@(" + _USER_APPS + r""" |
+ Select-Object -First 1025 | ForEach-Object {
+ $name=$n[$_.PackageFamilyName]
+ if ($name.Length -le 240) {
+  $publisher=[string]$_.Publisher
+  if ($publisher -match '^CN=("([^"]+)"|[^,]+)') { $publisher=$matches[1].Trim('"') }
+  if ($publisher.Length -gt 240) { $publisher=''; $skipped=$true }
+  @{name=$name; family=$_.PackageFamilyName; version=[string]$_.Version; publisher=$publisher}
+ } else { $skipped=$true; @{name=''} }
+ })
+@{rows=$r; incomplete=($skipped -or $menu.Count -gt 8192)} | ConvertTo-Json -Depth 3 -Compress
 """
 _S = {"rows": None, "t": 0.0, "running": False}
 _LOCK = threading.Lock()
@@ -30,6 +47,15 @@ def read():
         out.append({"id": "STORE|" + full, "name": name, "version": str(r.get("version") or ""),
                     "folder": str(r.get("folder") or ""), "can_uninstall": not full.startswith(KEEP)})
     return out
+
+
+def read_replacement_inventory():
+    """Read current-user Store app metadata synchronously, without refreshing the Installed apps cache."""
+    result = system_tools.ps(_INVENTORY_APPS, timeout=20)
+    rows = result.get("rows") if isinstance(result, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("Windows did not return an app list.")
+    return rows[:1024], bool(result.get("incomplete")) or len(rows) > 1024
 
 
 def _load():
