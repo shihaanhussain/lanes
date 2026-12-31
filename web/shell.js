@@ -22,6 +22,7 @@ const TOOLS = [
   ]],
   ["System", [
     ["This PC", "cpu", "pc"],
+    ...(typeof window.Lanes210_health?.open === "function" ? [["Lanes Health", "activity", "", () => window.Lanes210_health.open()]] : []),
     ["Disk space", "hdd", "clean", "Disk space"],
     ["Memory", "ram", "memory"],
     ["Clean up", "broom", "clean"],
@@ -117,7 +118,7 @@ const placeOf = v => Object.keys(PLACES).find(p => p === v || PLACES[p][1].inclu
 const unitKey = u => u.id || $("h2", u)?.textContent.trim() || "main";
 const units = v => $$(`#v-${v} > .stack > *`).filter(u => !u.matches(".banner, .sec-list"));
 const secOf = (v, u) => SECTIONS[v][unitKey(u)] || [$("h2", u)?.textContent.trim() || "More", ""];
-let shellAt = "overview", shellSec = "";
+let shellAt = "overview", shellSec = "", shellDirect = false;
 const listRow = (name, what, attr) => `<button class="sec-row" ${attr}><span><b>${esc(name)}</b><small>${esc(what)}</small></span><span class="sec-go" aria-hidden="true"></span></button>`;
 
 function shellList(v) {  // one row for each section, in the page's order; two parts with one name share a row
@@ -207,9 +208,9 @@ function shellDraw() {
   $("#place-back span").textContent = back;
   dockMark();
 }
-function shellTab(v) {
+function shellTab(v, directSection = "") {
   window.Worksets?.visit(v);
-  shellAt = v; shellSec = "";
+  shellAt = v; shellSec = directSection; shellDirect = !!directSection;
   shellDraw();
   $(".scroll").scrollTop = 0;
   if (v === "overview") { Home.layout(); Home.readControls(); window.Workspace?.readings(); }
@@ -226,8 +227,14 @@ function revealSection(el) {  // a link to something inside a closed section ope
   const u = units(shellAt).find(u => u === el || u.contains(el));
   if (u) openSection(secOf(shellAt, u)[0]);
 }
-function shellGo(v) { seg($("#tabs"), v, showTab); showTab(v); }
-function shellBack() { if (!shellSec) return; const was = shellSec; openSection(""); $$(".sec-row").find(b => b.dataset.sec === was)?.focus(); }
+function shellGo(v, directSection) { seg($("#tabs"), v, showTab); showTab(v, directSection); }
+function shellBack() {
+  if (!shellSec) return;
+  const was = shellSec;
+  if (shellDirect) shellGo(shellAt);
+  else openSection("");
+  $$(".sec-row").find(b => b.dataset.sec === was)?.focus();
+}
 
 $(".scroll").append(Object.assign(document.createElement("div"), { className: "view", id: "v-optimize", innerHTML: `<div class="sec-list">${OPTIMIZE.map(([n, w, v, sec]) => listRow(n, w, `data-area="${v}" data-to="${esc(sec || "")}"`)).join("")}</div>` }));
 $("#place-back").onclick = shellBack;

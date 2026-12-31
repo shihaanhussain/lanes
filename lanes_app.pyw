@@ -1827,6 +1827,10 @@ class Api(controls.Controls):
         import pc_report
         return pc_report.scan()
 
+    def health210_snapshot(self):
+        import health210
+        return health210.snapshot()
+
     def maker_apps(self):
         ready = dict.fromkeys(machine.FEATURES, True)
         ready.update(vibrance=bool(lanes.vib_cfg().get("enabled")),

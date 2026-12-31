@@ -3338,7 +3338,7 @@ async function wireHelp() {
 }
 
 // ---------- tabs and theme ----------
-function showTab(v) {
+function showTab(v, directSection = "") {
   if(v!=="pc" && !$("#noise-stop").disabled)$("#noise-stop").click();
   if(v!=="pc" && !$("#path-stop").hidden)$("#path-stop").click();
   tab = v;
@@ -3347,8 +3347,8 @@ function showTab(v) {
   pagePolls.forEach(update => { if (update.view !== v) update(); });
   if (v !== "memory") closeHogs?.();
   if (S && v === "modes") { renderTiles(); renderOptimized(); renderJobs(); }
-  if (S && v === "settings") renderSettings();
-  window.shellTab?.(v);
+  if (S && v === "settings" && !directSection) renderSettings();
+  window.shellTab?.(v, directSection);
   if (v === "mouse") {
     loadMouse(); loadDpi();
     const mine = ++vibRevision;
@@ -3358,14 +3358,22 @@ function showTab(v) {
   if (v === "smooth") { loadSmooth(); loadHistory(); }
   if (v === "settings") {
     pollDailyBackup.stop();
-    loadBackupStatus().then(info => {
-      if (info?.schedule?.on && !savingBackupSchedule && $("#bk-daily").checked) pollDailyBackup();
-    });
-    loadCli(); loadBrowser(); loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver();
+    if (directSection === "Startup apps") loadStartup();
+    else {
+      loadBackupStatus().then(info => {
+        if (info?.schedule?.on && !savingBackupSchedule && $("#bk-daily").checked) pollDailyBackup();
+      });
+      loadCli(); loadBrowser(); loadRam(); loadKeys(); loadNet(); loadStartup(); loadDriver();
+    }
   }
   if (v === "focus") renderPomo();
-  if (v === "clean" && !CL.scan) loadClean();
-  if (v === "clean") { loadStorage(); if (!DH.r) loadDisks(); wireDriveAlerts(); loadBattery(); loadJunk(); }
+  if (v === "clean") {
+    if (directSection === "Disk space") loadStorage();
+    else {
+      if (!CL.scan) loadClean();
+      loadStorage(); if (!DH.r) loadDisks(); wireDriveAlerts(); loadBattery(); loadJunk();
+    }
+  }
   if (v === "monitors") { loadMonitors(); loadBoxes(); }
   if (v === "search") loadFind();
   if (v === "speed") loadSpeed();
