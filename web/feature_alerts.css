@@ -1,0 +1,8 @@
+/* Use the current Lanes palette in the native dialog. */
+.alerts220 { color: var(--ink); border: 1px solid var(--line); }
+.alerts220::backdrop { background: rgb(0 0 0 / .32); }
+.alerts220-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.alerts220-list { display: grid; gap: 8px; padding: 0; list-style: none; }
+.alerts220-list h4 { margin: 0 0 6px; }
+.alerts220-list .pill { display: inline-block; margin: 0 0 8px; }
+.alerts220-list p { overflow-wrap: anywhere; }

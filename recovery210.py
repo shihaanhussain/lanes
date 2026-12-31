@@ -1,4 +1,5 @@
 """Read the existing Lanes recovery records without running any recovery actions."""
+import hashlib
 import json
 import msvcrt
 import os
@@ -58,17 +59,21 @@ def _pinned_file(path, *, live=False):
         yield stream
 
 
-def _engine_state():
+def _engine_state(incidents=None):
     damaged = False
     for path in (lanes.STATE, lanes.STATE.with_suffix(".undo")):
         try:
             with _pinned_file(path) as stream:
-                record = _record(stream.read(MAX_RECORD + 1))
+                raw = stream.read(MAX_RECORD + 1)
+                record = _record(raw)
                 if (record is not None and "daemon_pid" in record
                         and (record["daemon_pid"] is None or type(record["daemon_pid"]) is int)
                         and isinstance(record.get("paused", []), list)
                         and all(record.get(key) is None or isinstance(record[key], dict)
                                 for key in ("session", "tweaks", "owners", "boosted", "calmed"))):
+                    if incidents is not None:
+                        stamp = os.fstat(stream.fileno()).st_mtime_ns
+                        incidents["mode"] = hashlib.sha256(raw + str(stamp).encode()).hexdigest()
                     return record, False
         except FileNotFoundError:
             continue
@@ -78,7 +83,7 @@ def _engine_state():
     return {}, damaged
 
 
-def _database():
+def _database(incidents=None):
     settings, failures = {}, []
     damaged = False
     path = store.DB.absolute()
@@ -96,14 +101,16 @@ def _database():
         db.execute("PRAGMA trusted_schema=OFF")
         deadline = time.monotonic() + 1
         db.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
-        for key, raw in db.execute("""
-            SELECT key, CAST(value AS BLOB) FROM settings WHERE key IN
+        for key, raw, stamp in db.execute("""
+            SELECT key, CAST(value AS BLOB), updated FROM settings WHERE key IN
             ('file_power_last', 'slot_restore', 'desktop_mouse_restore', 'sound_restore', 'native_hz_undo')
         """):
             value = _decode(raw)
             if not isinstance(value, list if key == "sound_restore" else dict):
                 damaged = True
                 continue
+            if incidents is not None and key == "file_power_last":
+                incidents["copy"] = hashlib.sha256(raw + repr(stamp).encode()).hexdigest()
             settings[key] = bool(value) if key == "sound_restore" else value
         for end, raw in db.execute("""
             SELECT end, CAST(data AS BLOB) FROM sessions WHERE id IN
@@ -120,6 +127,8 @@ def _database():
                     "end": end if type(end) in (int, float) and 0 < end < 253402300800 else None,
                     "count": len(failed),
                 })
+                if incidents is not None:
+                    failures[-1]["incident"] = hashlib.sha256(raw).hexdigest()
     return settings, failures, damaged
 
 
@@ -151,14 +160,17 @@ def _backups():
     return found[:BACKUP_LIMIT], index == BACKUP_SCAN_LIMIT or len(found) > BACKUP_LIMIT
 
 
-def snapshot(copy_busy):
+def snapshot(copy_busy, *, include_backups=True):
     """Return a bounded summary using public labels and backup basenames only."""
     unavailable = []
-    state, damaged = _engine_state()
+    # The internal alerts reader needs per-incident identity without paths,
+    # mode names or undo details. Keep the public recovery response unchanged.
+    incidents = None if include_backups else {}
+    state, damaged = _engine_state(incidents)
     if damaged:
         unavailable.append("engine")
     try:
-        settings, failures, damaged = _database()
+        settings, failures, damaged = _database(incidents)
         if damaged:
             unavailable.append("database")
     except FileNotFoundError:
@@ -166,11 +178,12 @@ def snapshot(copy_busy):
     except (OSError, sqlite3.Error, ValueError):
         unavailable.append("database")
         settings, failures = {}, []
-    try:
-        backups, more_backups = _backups()
-    except (OSError, ValueError):
-        unavailable.append("backups")
-        backups, more_backups = [], False
+    backups, more_backups = [], False
+    if include_backups:
+        try:
+            backups, more_backups = _backups()
+        except (OSError, ValueError):
+            unavailable.append("backups")
 
     active = bool(state.get("daemon_pid") and lanes._lanes_alive(state["daemon_pid"], state))
     session = state.get("session") or {}
@@ -178,6 +191,7 @@ def snapshot(copy_busy):
     copy = None if copy_busy else (settings.get("file_power_last") or {}).get("state")
     display = settings.get("native_hz_undo") or {}
     return {
+        **({"incidents": incidents} if incidents is not None else {}),
         "interrupted_mode": bool(not active and (state.get("profile") or session)),
         "interrupted_copy": copy if copy in ("Interrupted", "Paused", "Stopped") else None,
         "pending": [

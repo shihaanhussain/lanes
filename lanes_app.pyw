@@ -27,6 +27,7 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
     os.environ["LANES_DB"]=str(Path(_scratch.name)/"check.db")
 
 import backup_schedule
+import alerts220
 import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies, tweaks, gpu, hw, startup, vibrance, updater, cleaner, monitors, mousecurve, gamescreen, disks, battery, modelook, temps, netuse, installed, mousedpi, machine, tobin, junk, finder, fetch, filedl, dltools, ramkeep, tune, boxes, tidy, cli, pagecache, reddit, siteview, speed, browserlink, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
@@ -446,6 +447,7 @@ class Api(controls.Controls):
         self._rules210 = rules210.Rules(self._activation_lock)
         self._keep_picker_lock = threading.Lock()
         self._backup_schedule = backup_schedule.BackupSchedule(store.DB)
+        self._alerts220 = alerts220.Centre()
         self._drive_lock = threading.Lock()
         self._drive_at, self._drive_level, self._drive_reading = 0.0, None, False
         self._drive_alerts = None
@@ -2788,6 +2790,18 @@ class Api(controls.Controls):
         import file_power
         import recovery210
         return recovery210.snapshot(file_power.busy())
+
+    def alerts220_snapshot(self):
+        import file_power
+        import recovery210
+        return self._alerts220.snapshot(
+            lambda: recovery210.snapshot(file_power.busy(), include_backups=False), self._drive_level)
+
+    def alerts220_set_state(self, ident, state):
+        return self._alerts220.set_state(ident, state)
+
+    def device_choices220(self):
+        return alerts220.device_choices()
 
     def backup_status(self):
         return dict(store.backup_status(), schedule=self._backup_schedule.status())
