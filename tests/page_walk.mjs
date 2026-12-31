@@ -6,6 +6,8 @@ import {join, resolve} from "node:path";
 import {setTimeout as wait} from "node:timers/promises";
 
 const root = resolve(import.meta.dirname, ".."), start = Date.now();
+// Allow a longer diagnostic run on a busy laptop. Never skip unfinished routes.
+const walkBudget = process.argv.includes("--extended") ? 600000 : 262000;
 const scratch = mkdtempSync(join(root, ".walk-")), site = join(scratch, "site"), profile = join(scratch, "edge");
 Object.assign(process.env, {TEMP:scratch, TMP:scratch, LANES_HOME:join(scratch,"home")});
 mkdirSync(process.env.LANES_HOME);
@@ -512,7 +514,7 @@ async function sweep(v,sec,root,keyboard,count,setup="") {
     for(const id of added) if(!list.some(x=>x[0]===id[0]&&x[1]===id[1]))list.unshift(id);
   }
   for (const item of list) {
-    if(Date.now()-start>262000) throw Error("Coverage incomplete at "+v+" "+sec);
+    if(Date.now()-start>walkBudget) throw Error("Coverage incomplete at "+v+" "+sec);
     const a=await press(item,keyboard,count);
     if(!a) continue;
     if(a.opened) {
@@ -1060,10 +1062,10 @@ async function run(){
     console.log(keyboard?"keyboard":"mouse",count,stats.actions,"actions so far");
   }
   console.log(stats);
-  if(quiet.size) console.log("Review for no response:",quiet.size,[...quiet].slice(0,8).join(", ").replace(/\s+/g," "));
+  if(quiet.size) console.log("Review for no response:",quiet.size,[...quiet].join(", ").replace(/\s+/g," "));
 }
 
-const watchdog = setTimeout(async()=>{ console.error("Walk exceeded time budget"); await close(); process.exit(1); },272000);
+const watchdog = setTimeout(async()=>{ console.error("Walk exceeded time budget"); await close(); process.exit(1); },walkBudget+10000);
 try {
   await launch();
   await run();
