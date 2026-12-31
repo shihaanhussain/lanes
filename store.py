@@ -280,7 +280,8 @@ KEEP_ON_RESTORE = (PERFORMANCE220_RELEASE,"profiles220_local_approval","alerts22
                    "slot_restore","desktop_mouse_restore","res_on","mon_before","mon_ramp_before","mon_look_on","mode_look_prev","mon_layer",
                    "tidy","tidy_seen","tidy_log","cli","phone","ai_on","ai_apps","proxies","proxy_use","proxy_undo",
                    "input_previous","onboard_previous","tone_restore","nv_fan_override","store_removed",
-                   "removed_services","apo_config_backup","onboard_last_backup","replace220_local","recovery220_last")  # which folder's DLL Lanes loads is never taken from a backup file
+                   "removed_services","apo_config_backup","onboard_last_backup","replace220_local","recovery220_last",
+                   "automation_studio220", "automation_studio220_clock")  # which folder's DLL Lanes loads is never taken from a backup file
 
 
 def _stays(key):

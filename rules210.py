@@ -13,19 +13,19 @@ MAX_BYTES = 256 * 1024
 FAILURE_LIMIT = 3
 
 
-def _saved_rules():
+def saved_setting(key, max_bytes=None):
     # Bound the SQLite read before decoding JSON. The connection may be
     # shared by store.one(), so leave its previous limit intact.
     with store._db() as db:
-        previous = db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_BYTES)
+        previous = db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_BYTES if max_bytes is None else max_bytes)
         try:
-            row = db.execute("SELECT value FROM settings WHERE key=?", (KEY,)).fetchone()
+            row = db.execute("SELECT CAST(value AS BLOB) FROM settings WHERE key=?", (key,)).fetchone()
         except sqlite3.DataError:
             return []
         finally:
             db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, previous)
     try:
-        return json.loads(row[0]) if row else []
+        return json.loads(row[0].decode("utf-8")) if row and isinstance(row[0], bytes) else []
     except (ValueError, TypeError, RecursionError):
         return []
 
@@ -52,6 +52,14 @@ def mode_name(value):
             and value.isprintable())
 
 
+def process_names(processes):
+    names = {}
+    for pid, process in processes.items():
+        if process[0]:
+            names.setdefault(_fold(process[0]), []).append(pid)
+    return names
+
+
 class Rules:
     def __init__(self, lock=None):
         self._lock = lock or threading.RLock()
@@ -62,7 +70,7 @@ class Rules:
     def _load(self):
         if self._rules is not None:
             return self._rules
-        saved = _saved_rules()
+        saved = saved_setting(KEY)
         self._rules = {}
         seen = set()
         if type(saved) is list and len(saved) <= LIMIT:
@@ -160,10 +168,7 @@ class Rules:
                     self._selected = None
                 return self._selected, None
             self._failures = 0
-            names = {}
-            for pid, process in processes.items():
-                if process[0]:
-                    names.setdefault(_fold(process[0]), []).append(pid)
+            names = process_names(processes)
             current = self._selected[0] if self._selected else None
             if current not in eligible or current not in names:
                 current = next((exe for exe in eligible if exe in names), None)

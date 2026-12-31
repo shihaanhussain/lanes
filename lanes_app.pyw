@@ -32,7 +32,7 @@ import recovery220
 import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies, tweaks, gpu, hw, startup, vibrance, updater, cleaner, monitors, mousecurve, gamescreen, disks, battery, modelook, temps, netuse, installed, mousedpi, machine, tobin, junk, finder, fetch, filedl, dltools, ramkeep, tune, boxes, tidy, cli, pagecache, reddit, siteview, speed, browserlink, filer, papers, convert, nextup
 
 import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
-import power_policy, native_tray, rules210, performance220
+import power_policy, native_tray, rules210, performance220, studio220
 from tray_page import TrayPage
 VERSION = "2.1.0"
 HERE = Path(__file__).resolve().parent
@@ -446,6 +446,7 @@ class Api(controls.Controls):
         self._plug=power_policy.PlugSwitch()
         self._activation_lock=threading.RLock()
         self._rules210 = rules210.Rules(self._activation_lock)
+        self._studio220 = studio220.Studio(self._activation_lock)
         self._keep_picker_lock = threading.Lock()
         self._backup_schedule = backup_schedule.BackupSchedule(store.DB)
         self._alerts220 = alerts220.Centre()
@@ -522,12 +523,14 @@ class Api(controls.Controls):
         if _look_hook not in lanes.MODE_HOOKS:
             lanes.MODE_HOOKS.append(_look_hook)
         try:
-            lanes.daemon(app_rules=self._rules210)
+            lanes.daemon(app_rules=self._rules210, studio_rules=self._studio220)
         except SystemExit:  # another Lanes is already running
             msgbox("Lanes is already open. Look for its icon by the clock.")
             os._exit(0)
         finally:
             self._rules210.clear()
+            self._studio220.mode_changed()
+            self._studio220.clear()
 
     @store.one()
     def state(self):
@@ -607,11 +610,41 @@ class Api(controls.Controls):
             return {"error": str(exc)}
         return self.rules210_state()
 
+    def studio220_state(self):
+        profiles = lanes.profiles()
+        state = self._studio220.state(profiles)
+        state["legacy"] = self._rules210.state(profiles)["rules"]
+        state["running"] = self.running() and not lanes.STOP.is_set()
+        state["manual"] = bool(lanes.ACTIVE)
+        return state
+
+    def studio220_save(self, rule, ident=None, revision=None):
+        try:
+            self._studio220.save(lanes.profiles(), rule, ident, revision)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        return self.studio220_state()
+
+    def studio220_remove(self, ident, revision):
+        try:
+            self._studio220.remove(ident, revision)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        return self.studio220_state()
+
+    def studio220_extend(self, exe, mode, enabled):
+        try:
+            self._studio220.extend(self._rules210, exe, mode, enabled)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        return self.studio220_state()
+
     def activate(self, name):
         with self._activation_lock:
             if name and (not isinstance(name, str) or name not in lanes.profiles()):
                 return lanes.ACTIVE  # that mode is gone: what is on stays on
             self._plug.owned=False
+            self._studio220.clear()
             lanes.ACTIVE = name or None
             if lanes.ACTIVE and not self.running():
                 self.start_stop()
@@ -2165,8 +2198,10 @@ class Api(controls.Controls):
             return "Only a mode created in this window can be removed."
         if name in (lanes.ACTIVE,lanes.ON_MODE[0]):
             return "Turn the mode off first."
-        del profiles[name]
-        lanes.save(lanes.PROFILES,profiles)
+        with self._activation_lock:
+            self._studio220.disable_mode(name)
+            del profiles[name]
+            lanes.save(lanes.PROFILES,profiles)
         audio=store.get("sound_profiles",{})
         if isinstance(audio,dict) and audio.pop(name,None) is not None:
             store.put("sound_profiles",audio)
