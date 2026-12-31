@@ -2,7 +2,7 @@
    Drawn on a 1200-wide board and scaled to the window, so it looks the same on a laptop and on a 4K screen. */
 const Top = (() => {  // the space beside the clock: what's playing on the left, internet and disk on the right
   const box = $("#top-l"), np = $("#np"), view = $("#v-overview"), note = $("#h-note"), app = $(".app"), img = $("img", np), keys = $(".np-b", np);
-  let timer = 0, rev = 0, track = "";
+  let timer = 0, rev = 0, actions = 0, track = "";
   const say = (e, v) => { if (e.textContent !== v) e.textContent = v; };
   const seen = () => !document.hidden && window.Look?.L.top && app.dataset.view === "overview";
   function place() {  // nothing playing: Home's one line takes the spot. True when that line needs room under the cards.
@@ -17,9 +17,12 @@ const Top = (() => {  // the space beside the clock: what's playing on the left,
     if (d) { say($(".t-disk span"), d.root); say($(".t-disk b"), `${d.free >= 1024 ** 3 ? Math.floor(d.free / 1024 ** 3) + " GB" : fmtB(d.free)} free`); }
   }
   async function read() {
+    // Focus, layout and visibility can request the same WinRT session together.
+    if (seen() && (timer === -1 || actions)) return;
     clearTimeout(timer); timer = 0; if (!seen()) { ++rev; return; }
     timer = -1; const mine = ++rev; let m; try { m = await api.playback(); } catch { m = null; }
-    if (mine !== rev || !seen()) { if (timer === -1) timer = 0; return; }
+    if (mine !== rev) return;
+    if (!seen()) { timer = 0; return; }
     const on = !!m?.available, was = np.hidden; np.hidden = !on;
     if (on) {
       say($("b", np), m.title); say($("small", np), m.artist || ""); np.title = [m.title, m.artist].filter(Boolean).join(" · ");
@@ -36,9 +39,10 @@ const Top = (() => {  // the space beside the clock: what's playing on the left,
   keys.addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
     busy(b, async () => {
-      ++rev; clearTimeout(timer); timer = 0;
+      ++actions; ++rev; clearTimeout(timer); timer = 0;
       try { await call("playback", b.dataset.play, keys.dataset.source); } catch { /* call() has said what went wrong */ }
-      if (seen()) timer = setTimeout(read, 350);
+      --actions;
+      if (!actions && seen()) timer = setTimeout(read, 350);
     });
   });
   img.onerror = () => { img.hidden = true; };

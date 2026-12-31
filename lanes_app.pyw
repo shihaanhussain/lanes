@@ -532,6 +532,7 @@ class Api(controls.Controls):
         vm = psutil.virtual_memory()
         g = hw.gpu()
         profs = lanes.profiles()
+        looks = modelook.all_()
         armed = lanes.ACTIVE
         live = bool(on and st.get("profile"))
         running = st.get("running", []) if on else []
@@ -548,7 +549,7 @@ class Api(controls.Controls):
             "version": VERSION, "running": on, "armed": armed, "live": live,
             "since": (st.get("session") or {}).get("start") if live else None,
             "status": "on" if live else "waiting" if armed and on else "stopped" if armed else "off",
-            "modes": [{"name": n, "custom":bool(p.get("custom_tile")) and n not in lanes.DEFAULT_PROFILES, "desc": p.get("desc", ""), "icon": ICONS.get(n, "spark"), "look": modelook.get(n),
+            "modes": [{"name": n, "custom":bool(p.get("custom_tile")) and n not in lanes.DEFAULT_PROFILES, "desc": p.get("desc", ""), "icon": ICONS.get(n, "spark"), "look": looks.get(n) if n else None,
                        "auto": bool(p.get("trigger") or p.get("auto_games"))} for n, p in profs.items()],
             "kpi": {"cpu": hw.cpu(), "threads": psutil.cpu_count(), "ram": vm.percent,
                     "ram_free": vm.available / lanes.GB, "ram_total": vm.total / lanes.GB, "reserve": lanes.base_reserve(),
@@ -645,6 +646,9 @@ class Api(controls.Controls):
     def apps(self):
         """Every running program that is safe to close, for the panel's All apps view."""
         return lanes.apps()
+
+    def home_memory(self):
+        return lanes.apps(home_memory=True)
 
     # -- "right now" chips by the tabs ---------------------------------------------------
     _MOUSE_NOW = [0.0, None, False]  # when read, label, a read is running

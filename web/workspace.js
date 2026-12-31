@@ -250,7 +250,7 @@ window.Workspace = (() => {
     pending=true;
     lastRead=performance.now();
     try{
-      const result=await api.apps();
+      const result=typeof api.home_memory==="function"?{apps:await api.home_memory()}:await api.apps();
       if(document.hidden||tab!=="overview"||!memory.offsetWidth){lastRead=-Infinity;return;}
       const rows=[...(result.apps||[]),...(result.system||[])].filter(r=>Number.isFinite(r.ram)&&r.ram>0).sort((a,b)=>b.ram-a.ram).slice(0,5);
       const html=rows.map(r=>{

@@ -1,0 +1,60 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const path = require("node:path");
+const source = name => fs.readFileSync(path.join(__dirname, "../web", name + ".js"), "utf8");
+
+async function media() {
+  const timers = new Map(), pending = [], keys = {dataset:{source:"player"}, addEventListener(type, fn){this[type]=fn;}};
+  const elements = {".app":{dataset:{view:"overview"}}, "#np":{hidden:true}, ".np-b":keys, img:{removeAttribute(){}}};
+  const document = {addEventListener(type, fn){this[type]=fn;}};
+  let resolveAction, seq=0;
+  const context = {
+    document, window:{Look:{L:{top:true}}}, addEventListener(type, fn){document[type]=fn;},
+    $:s=>elements[s] || {addEventListener(){}},
+    setTimeout(fn,ms){timers.set(++seq,{fn,ms});return seq;},clearTimeout(id){timers.delete(id);},
+    api:{playback(){return new Promise(resolve=>pending.push(resolve));}},
+    busy(b,fn){context.action=fn();},
+    call(...args){assert.deepEqual(args,["playback","pause","player"]);return new Promise(resolve=>resolveAction=resolve);}
+  };
+  const top = vm.runInNewContext(source("home").split("const Home =")[0]+"\nTop",context);
+  const first=top.read();
+  document.focus();
+  document.visibilitychange();
+  assert.equal(pending.length,1);
+  document.hidden=true;
+  document.visibilitychange();
+  document.hidden=false;
+  const second=document.visibilitychange();
+  pending.shift()(null);
+  await first;
+  document.focus();
+  assert.equal(pending.length,1,"old completion cannot clear current read");
+  keys.click({target:{closest:()=>({dataset:{play:"pause"}})}});
+  pending.shift()(null);
+  await second;
+  document.focus();
+  assert.equal(pending.length,0);
+  resolveAction();
+  await context.action;
+  assert.deepEqual([...timers.values()].map(t=>t.ms),[350]);
+  const refresh=[...timers.values()][0].fn();
+  pending.shift()(null);
+  await refresh;
+  assert.deepEqual([...timers.values()].map(t=>t.ms),[10000]);
+}
+
+async function memory(modern){
+  const rows=[{label:"Example",ram:3,n:1}];
+  const api=modern?{async home_memory(){return rows;}}:{async apps(){return {apps:[],system:rows};}};
+  let html="";
+  const ctx={api,window:{pywebview:{api}},performance:{now:()=>20000},document:{},tab:"overview",
+    memory:{offsetWidth:100,insertAdjacentHTML(pos,value){html=value;}},$$:()=>[],icon:()=>"",esc:String,fmtMB:String};
+  const js=source("workspace");
+  const body=js.slice(js.indexOf("async function memoryRows()"),js.indexOf("function chart("));
+  const read=vm.runInNewContext("let pending=false,lastRead=-Infinity;"+body+";memoryRows",ctx);
+  await read();
+  assert.match(html,/Example.*3072/);
+}
+Promise.all([media(),memory(true),memory(false)]).then(()=>console.log("Home polling passed"));
