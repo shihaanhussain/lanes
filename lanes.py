@@ -1904,17 +1904,20 @@ def _script_id(p):
     return what, "m:" + what.lower(), ""
 
 
-def apps():
+def apps(*, home_memory=False):
     """Every running program that is safe to close, idle ones too. Python, Node and other runtimes are split by
     the script they run, so a leftover helper can be closed without the training run next to it.
     Returns {"apps": [{key, name, label, kind, ram, cpu, n, ico}], "hidden": programs that can't be closed,
     "system": [{name, label, why, ram, cpu, n, ico}]}. system: Windows' own, driver, security and service
     programs, shown the way Task Manager shows them but with nothing to press. Riot, Vanguard and other
-    anti-cheat are in neither list."""
-    a, t0 = _snapshot(), time.perf_counter()
-    time.sleep(0.5)
-    b, t1 = _snapshot(), time.perf_counter()
-    span = (t1 - t0) * 1e7 * (psutil.cpu_count() or 1)
+    anti-cheat are in neither list. Home needs only the five largest groups, without CPU sampling or icons."""
+    if home_memory:
+        a, b = {}, _snapshot()
+    else:
+        a, t0 = _snapshot(), time.perf_counter()
+        time.sleep(0.5)
+        b, t1 = _snapshot(), time.perf_counter()
+        span = (t1 - t0) * 1e7 * (psutil.cpu_count() or 1)
     wins, own = _windows_by_pid(), _own_tree()
     riot_pids(b)  # refreshes the exe paths _closable reads
     groups, hidden, system = {}, set(), {}
@@ -1933,7 +1936,7 @@ def apps():
             c = _IMG.get(pid)
             s = system.setdefault(key, {
                 "name": name, "label": name[:-4] if key.endswith(".exe") else name, "n": 0, "ram": 0.0, "cpu": 0.0,
-                "ico": _ico(pid, name), "why": "windows" if pid == 4 or key.startswith(WIN_NAMES)
+                "ico": "" if home_memory else _ico(pid, name), "why": "windows" if pid == 4 or key.startswith(WIN_NAMES)
                 or not (c and c[1]) or _in_windows(c[1]) else "protected"})
             s["n"] += 1
             s["ram"] += ram / GB
@@ -1951,7 +1954,7 @@ def apps():
                 continue
             key, label = f"{key}|{ident}", f"{label}: {what}"
         g = groups.setdefault(key, {"key": key, "name": name, "label": label, "pids": [], "ram": 0.0, "cpu": 0.0,
-                                    "window": False, "polite": polite, "where": where, "ico": _ico(pid, name)})
+                                    "window": False, "polite": polite, "where": where, "ico": "" if home_memory else _ico(pid, name)})
         g["pids"].append(pid)
         g["ram"] += ram / GB
         if pid in a and a[pid][0] == name:
@@ -1971,6 +1974,10 @@ def apps():
     locked = sorted(system.values(), key=lambda r: -r["ram"])
     for s in locked:
         s["ram"], s["cpu"] = round(s["ram"], 2), round(min(100.0, s["cpu"]), 1)
+    if home_memory:
+        # Match the stable sort on the combined, rounded rows in workspace.js, including ties.
+        largest = sorted((r for r in out + locked if r["ram"] > 0), key=lambda r: -r["ram"])[:5]
+        return [{"label": r["label"], "kind": r.get("kind"), "ram": r["ram"], "n": r["n"]} for r in largest]
     return {"apps": out, "hidden": len(hidden), "system": locked}
 
 
