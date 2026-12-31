@@ -4,7 +4,7 @@ import ast, json, os, sqlite3, stat, subprocess, sys, threading, time, types
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace as NS
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 src, tmp = Path(sys.argv[1]).resolve(), Path(sys.argv[2])
 sys.path.insert(0, str(src))
@@ -165,7 +165,14 @@ with fake:
     check("another screen's change meanwhile is kept", db["mon_before"] == {"B": {"brightness": 40}}, db["mon_before"])
     db["mon_ramp_before"] = {"A": monitors.IDENTITY}
     with shown(a, first=lambda: db["mon_ramp_before"].update(B=monitors.IDENTITY)): monitors.release_layers()
-    check("and so is its colour note", list(db["mon_ramp_before"]) == ["B"])
+    check("an unreadable restore keeps both screens' colour notes",
+          db["mon_ramp_before"] == {"A": monitors.IDENTITY, "B": monitors.IDENTITY})
+    db["mon_ramp_before"] = {"A": monitors.IDENTITY}
+    a.ramp_set.reset_mock()
+    a.ramp_get = lambda: a.ramp_set.call_args.args[0] if a.ramp_set.called else None
+    with shown(a, first=lambda: db["mon_ramp_before"].update(B=monitors.IDENTITY)): monitors.release_layers()
+    check("and so is its colour note", a.ramp_set.call_args_list == [call(monitors.IDENTITY)] and
+          db["mon_ramp_before"] == {"B": monitors.IDENTITY})
     db["mon_layer"] = {"A": {"dim": 20}}; a.ramp_set.reset_mock(); a.ramp_get = lambda: monitors.IDENTITY
     with shown(a, first=lambda: db.update(mon_layer={})): monitors.keep_layers()
     check("a picture just reset doesn't come back", not a.ramp_set.called)
