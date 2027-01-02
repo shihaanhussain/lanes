@@ -8,7 +8,7 @@ tests.extend(["keep_file", "disks", "papers_edge", "home_cpu", "idle_metrics", "
 tests.extend(["game210", "recovery210", "health210", "devices210", "privacy210",
               "meeting210", "timeline210", "replace210", "workspace210", "rules210"])
 tests.extend(["studio220", "profiles220", "recovery220", "health220", "devices220",
-              "workspace220", "replace220", "timeline220", "alerts220", "performance220"])
+              "workspace220", "replace220", "timeline220", "alerts220", "performance220", "playback_gate"])
 # These tests locate the sources themselves. unittest.main() treats extra arguments as test names.
 standalone = {"file_power_journal": "file_power_journal_test.py", "pdf_destination": "pdf_destination_test.py", "mode_exit_recovery": "mode_exit_recovery.py", "upgrade_recovery": "upgrade_recovery_test.py"}
 standalone.update(upgrade_evidence="upgrade_evidence_test.py", packaged_pdf="packaged_pdf_test.py")

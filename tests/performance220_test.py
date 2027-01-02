@@ -99,7 +99,6 @@ entry, marker = map(Path, sys.argv[1:])
 sys.path.insert(0, str(entry.parent))
 import window_rest
 window_rest._READERS['levels'] = lambda: [42, False, True]
-window_rest._READERS['playback'] = lambda: {'available': False}
 
 def network():
     if marker.with_name('block-network').exists():
@@ -108,6 +107,13 @@ def network():
     return {'wifi': 'off'}
 
 window_rest._READERS['network'] = network
+
+def stalled_media(source=None):
+    marker.with_name('art-started' if source else 'playback-started').touch()
+    threading.Event().wait(45)
+    return None
+
+window_rest._READERS['art'] = window_rest._READERS['playback'] = stalled_media
 sys.stdin = sys.stdout = None
 sys.argv = [str(entry), window_rest.WORKER_ARG]
 runpy.run_path(str(entry), run_name='__main__')
@@ -158,6 +164,33 @@ try:
 finally:
     readings.close()
 
+# Media reads must not own the lock that keeps the volume and mute controls live.
+# Start the read through the actual bridge with a windowed synthetic child.
+with (ThreadPoolExecutor(max_workers=1) as pool,
+      patch.object(api, "_home_readings", readings, create=True),
+      patch.object(api, "native_dnd", return_value=None),
+      patch("window_rest.READ_TIMEOUT", 5)):
+    for name, operation, args, fallback in (
+        ("art", api.playback_art, ("a" * 24,), None),
+        ("playback", api.playback, (), {"available": False}),
+    ):
+        readings.open()
+        try:
+            assert readings.media.process is None
+            pending = pool.submit(operation, *args)
+            deadline = time.monotonic() + 4
+            while not marker.with_name(name + "-started").exists():
+                assert time.monotonic() < deadline, f"{name} fixture did not enter the worker"
+                time.sleep(.02)
+            blocked_media = readings.media.process
+            assert api.home_controls() == {"volume": 42, "mute": False, "vib": 50, "dnd": None}, name
+            assert not pending.done(), f"Volume waited for stalled {name}"
+        finally:
+            readings.close()
+        assert pending.result(timeout=2) == fallback
+        assert blocked_media.poll() is not None and readings.media.process is None
+        unavailable(lambda: readings.read(name, *args))
+
 # Teardown must cancel a read already inside the child and invalidate queued
 # requests even if the page wakes before a queued caller can run again.
 readings.open()
@@ -204,6 +237,7 @@ with ThreadPoolExecutor(max_workers=2) as pool:
                 for phase in ("asleep", "closed"):
                     page.phase = phase
                     assert api.playback() == {"available": False}
+                    assert api.playback("pause", player["source"]) == {"available": False}
                     assert api.dashboard_status() == {}
                 resident.assert_not_called()
             assert readings.local.process is None and readings.network.process is None

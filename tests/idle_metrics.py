@@ -60,7 +60,7 @@ class ProcessTree:
         raise RuntimeError("Benchmark process list did not fit")
 
     @contextmanager
-    def children(self, root):
+    def children(self, root, incomplete=None):
         members = self.pids()
         if root.pid not in members:
             raise RuntimeError("Benchmark root is missing from its job")
@@ -84,22 +84,26 @@ class ProcessTree:
                         children.append(psutil.Process(pid))
                     except psutil.NoSuchProcess:
                         pass
+            if incomplete is not None:
+                # Departures and reused PIDs are invisible to the second
+                # snapshot. Keep the first membership list authoritative.
+                incomplete.update(members.difference({root.pid, *(p.pid for p in children)}))
             yield children
 
 
 def _sample(root, last, started, final=False, incomplete=None, cpu_missing=None, buckets=None, tree=None):
     """Accumulate observed CPU. A child can still run and exit between polls."""
-    scope = tree.children(root) if tree is not None else nullcontext(root.children(recursive=True))
+    scope = tree.children(root, incomplete if final else None) if tree is not None else nullcontext(root.children(recursive=True))
     with scope as children:
         cpu, private, rss, root_cpu = _sample_processes(root, children, last, started, final, incomplete,
-                                                         cpu_missing, buckets)
+                                                         cpu_missing, buckets, job_snapshot=tree is not None)
         if final and tree is not None and incomplete is not None:
             # A member born during the counter reads was outside this sample.
             incomplete.update(tree.pids().difference({root.pid, *(p.pid for p in children)}))
     return cpu, private, rss, root_cpu
 
 
-def _sample_processes(root, children, last, started, final, incomplete, cpu_missing, buckets):
+def _sample_processes(root, children, last, started, final, incomplete, cpu_missing, buckets, *, job_snapshot):
     cpu = root_cpu = private = rss = 0
     for process in [root, *children]:
         try:
@@ -110,7 +114,7 @@ def _sample_processes(root, children, last, started, final, incomplete, cpu_miss
                 raise
             if cpu_missing is not None and not isinstance(error, psutil.NoSuchProcess):
                 cpu_missing.add(process.pid)
-            if incomplete is not None and final and not isinstance(error, psutil.NoSuchProcess):
+            if incomplete is not None and final and (job_snapshot or not isinstance(error, psutil.NoSuchProcess)):
                 incomplete.add(process.pid)
             continue
         key = process.pid, created
@@ -136,7 +140,7 @@ def _sample_processes(root, children, last, started, final, incomplete, cpu_miss
             except psutil.Error as error:
                 if process is root:
                     raise
-                if incomplete is not None and not isinstance(error, psutil.NoSuchProcess):
+                if incomplete is not None and (job_snapshot or not isinstance(error, psutil.NoSuchProcess)):
                     incomplete.add(process.pid)
                 continue
             private += mem.private

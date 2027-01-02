@@ -176,10 +176,16 @@ class HomeReadings:
         self.generation = object()
         self.local = _ReadingWorker()
         self.network = _ReadingWorker()
+        self.media = _ReadingWorker()
 
     def read(self, name, *args):
-        # Windows network discovery can stall independently of Core Audio.
-        worker = self.network if name == "network" else self.local
+        # Discovery and media calls can stall independently of Core Audio.
+        # Each worker starts on first use and exits when Home sleeps.
+        worker = self.local
+        if name == "network":
+            worker = self.network
+        elif name in ("art", "playback"):
+            worker = self.media
         request = json.dumps([name, *args]).encode("ascii") + b"\n"
         with self.lock:
             generation = self.generation
@@ -220,7 +226,10 @@ class HomeReadings:
             try:
                 self.local.close()
             finally:
-                self.network.close()
+                try:
+                    self.network.close()
+                finally:
+                    self.media.close()
 
     def open(self):
         with self.lock:

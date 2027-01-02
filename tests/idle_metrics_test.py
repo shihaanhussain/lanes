@@ -219,6 +219,27 @@ with (patch.object(idle_metrics, "time", clock), patch.object(psutil, "Process",
                                             offsets=(-5, -4, 0), tree=tree)
     assert [call.args[1]["rss_MB"] for call in output.call_args_list] == [133, 170, 170]
 
+# Even if a 40 MB helper exits during the deadline sample, the remaining
+# 130 MB cannot establish that the first snapshot was under budget.
+for failure in ("open", "lookup", "cpu", "memory"):
+    now[0] = 100.
+    root = process(1, 10, 0)
+    root.memory_info.return_value = SimpleNamespace(private=90_000_000, rss=130_000_000)
+    helper = process(4, 695.8, 0)
+    helper.memory_info.return_value = SimpleNamespace(private=20_000_000, rss=40_000_000)
+    if failure == "cpu":
+        helper.cpu_times.side_effect = psutil.NoSuchProcess(4)
+    if failure == "memory":
+        helper.memory_info.side_effect = psutil.NoSuchProcess(4)
+    snapshots = [{1, 4}, {1}, {1}]
+    with (patch.object(idle_metrics, "time", clock),
+          patch.object(tree.kernel, "OpenProcess", return_value=0 if failure == "open" else 104),
+          patch.object(psutil, "Process", side_effect=[root, psutil.NoSuchProcess(4) if failure == "lookup" else helper]),
+          patch.object(tree, "pids", side_effect=snapshots), patch("builtins.print") as output):
+        assert not idle_metrics.release_samples(SimpleNamespace(since=100., phase="closed"), 100.,
+                                                offsets=(0,), tree=tree), failure
+        assert output.call_args.args[1]["rss_MB"] is None
+
 # The browser PID is still in the first snapshot, but its handle now belongs
 # to a replacement outside the job. Its surviving child never enters the job.
 root = process(1, 10, 0, 0)
@@ -228,13 +249,14 @@ with (patch.object(tree, "pids", side_effect=[{1, 2}, {1}]),
       patch.object(psutil, "Process", return_value=replacement) as lookup):
     missing = set()
     assert idle_metrics._sample(root, {}, 100, True, missing, tree=tree)[1:3] == (90_000_000, 130_000_000)
-    assert not missing
+    assert missing == {2}  # The original member was never measured.
     lookup.assert_not_called()
     replacement.memory_info.assert_not_called()
     tree.kernel.CloseHandle.assert_called_with(102)
 
 # A member starting during the counters must prevent a false passing sample.
 with patch.object(tree, "pids", side_effect=[{1}, {1, 4}]):
+    missing = set()
     idle_metrics._sample(root, {}, 100, True, missing, tree=tree)
     assert missing == {4}
 

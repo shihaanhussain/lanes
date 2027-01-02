@@ -723,8 +723,8 @@ class Api(controls.Controls):
         return action_keys.state()
 
     def side_action(self,slot):
-        if type(slot) is int and slot in action_keys.SIDE and slot in action_keys.BOUND:
-            ACTIONS.put(("sequence",slot))
+        if type(slot) is int and slot in action_keys.SIDE and slot in action_keys.BOUND and self._editor_visible():
+            ACTIONS.put(("side_sequence",slot))
             return True
         return False
 
@@ -2520,8 +2520,22 @@ class Api(controls.Controls):
         readings = getattr(self, "_home_readings", None)
         return readings.read(name, *args) if readings is not None else read_home(name, *args)
 
+    def _trusted_playback(self, action=None, expected=None):
+        # Registered shortcuts and already admitted macros can outlive Home.
+        if QUITTING[0] or _exit_lock.locked():
+            raise RuntimeError("Lanes is closing.")
+        return super().playback(action, expected)
+
+    def run_lanes_macro(self, name):
+        if not self._editor_visible():
+            raise RuntimeError("Open Lanes to run a macro.")
+        return self._run_lanes_macro(name, self._trusted_playback)
+
     def playback(self, action=None, expected=None):
         if action is not None:
+            # A queued click can arrive after the desktop has gone to the tray.
+            if not self._editor_visible():
+                return {"available": False}
             return super().playback(action, expected)
         try:
             return self._home_read("playback")
@@ -4092,9 +4106,13 @@ def action_thread():
             return
         try:
             target = HOTKEYS.get(arg) if kind == "hotkey" else arg
-            if kind=="sequence":
+            if kind in ("sequence", "side_sequence"):
                 try:
-                    action_keys.execute(arg, API, show_window, stopping=lambda: QUITTING[0] or _exit_lock.locked())
+                    if kind == "side_sequence" and not API._editor_visible():
+                        continue
+                    media = API._trusted_playback if kind == "sequence" else API.playback
+                    action_keys.execute(arg, API, show_window, playback=media,
+                                        stopping=lambda: QUITTING[0] or _exit_lock.locked())
                 except Exception as exc:
                     notify("Shortcut stopped. "+str(exc)[:120])
             elif kind == "show" or target == "show":

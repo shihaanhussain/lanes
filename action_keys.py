@@ -176,7 +176,7 @@ def process(user, *, stopping=lambda:False):
             except Exception as exc:
                 f.set_exception(exc)
 
-def execute(slot,api,show,*,stopping=lambda:False):
+def execute(slot,api,show,*,stopping=lambda:False,playback=None):
     steps=load().get(str(slot),[])
     validate(slot,steps,catalog())
     for step in steps:
@@ -200,7 +200,8 @@ def execute(slot,api,show,*,stopping=lambda:False):
             if step=="quick" and not stopping():
                 api._page.send("window.openQuick()")
         else:
-            player=api.playback()
+            media=api.playback if playback is None else playback
+            player=media()
             if stopping():
                 return
             if not player.get("available"):
@@ -208,4 +209,4 @@ def execute(slot,api,show,*,stopping=lambda:False):
             action=("pause" if player["playing"] else "play") if step=="media" else step
             if action not in player["actions"]:
                 raise ValueError("Media command unavailable.")
-            api.playback(action,player["source"])
+            media(action,player["source"])
