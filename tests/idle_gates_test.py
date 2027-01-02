@@ -49,6 +49,22 @@ assert passes("Released", 0, 159_999_999)
 assert not passes("Released", 0, 160_000_000)
 print("PASS visible media, raw CPU and private memory gates")
 
+# Each discarded document loses its sticky fault flag. Fail on the bad
+# document itself, including if the monitor never initialized.
+from tray_preference import require_healthy_home
+from unittest.mock import Mock
+
+page = Mock()
+page.send.side_effect = [False, None, True]
+for stage in ("Before preference release", "After preference reopen"):
+    try:
+        require_healthy_home(page, stage)
+    except AssertionError as exc:
+        assert stage in str(exc)
+    else:
+        raise AssertionError("A missing or failed page monitor was accepted")
+require_healthy_home(page, "After preference restore")
+
 # Only the fixture title tied to this run may count as playback evidence.
 class Session:
     def playback(self):

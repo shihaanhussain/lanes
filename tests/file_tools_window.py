@@ -167,10 +167,17 @@ def exercise_files(page, until):
     exact(192,96)
     until(lambda:send("document.getElementById('cv-more').textContent.includes('192 × 96')"))
     import convert
-    with patch.object(convert, "busy", [lambda: True]):
-        click("#cv-start")
-        until(lambda:send("CV.s.running && CV.s.waiting && !CV.crop"))
-        assert send("document.getElementById('cv-more').textContent.includes('192 × 96')")
+    # Start binds the current game detector on demand. Simulate a game at
+    # that boundary and require the real bridge to wire it into conversion.
+    detector = g["in_game"]
+    with patch.object(convert, "busy", [lambda: False]):
+        try:
+            g["in_game"] = lambda: True
+            click("#cv-start")
+            until(lambda:send("CV.s.running && CV.s.waiting && !CV.crop"))
+            assert send("document.getElementById('cv-more').textContent.includes('192 × 96')")
+        finally:
+            g["in_game"] = detector
     until(lambda:send("CV.s.rows[0]?.state==='done' && !CV.s.running && !CV.crop"))
     assert send("document.getElementById('cv-more').textContent.includes('160 px')")
     with Image.open(send("CV.s.rows[0].out")) as result:

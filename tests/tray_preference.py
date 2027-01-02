@@ -5,6 +5,11 @@ import sys
 import time
 
 
+def require_healthy_home(page, stage):
+    """Check each document before its error flag disappears with the WebView."""
+    assert page.send("window.lanesPageFault === false"), f"{stage} page fault or missing monitor"
+
+
 def probe(page, until, api, profile):
     from tray_page import CLOSE_AFTER
     assert profile.is_dir() and CLOSE_AFTER == 595
@@ -25,6 +30,7 @@ def probe(page, until, api, profile):
     until(lambda: page.release_early)
     option(True)
     until(lambda: page.send("window.lanesCanRest()"))
+    require_healthy_home(page, "Before preference release")
     page.hide()
     start = page.since
     assert page.early and start is not None
@@ -36,11 +42,14 @@ def probe(page, until, api, profile):
     assert page.since == start and 30 <= elapsed < 37
     page.show()
     until(lambda: page.w.events.loaded.is_set())
-    until(lambda: page.send("typeof S !== 'undefined' && !!S && !document.hidden"))
+    until(lambda: page.send("typeof S !== 'undefined' && !!S && !document.hidden && "
+                            "!!document.querySelector('#tiles .tile') && tick.ready === true"))
+    require_healthy_home(page, "After preference reopen")
     option(True)
     page.send(box + ".click(); true")
     until(lambda: not page.release_early)
     option(False)
+    require_healthy_home(page, "After preference restore")
     page.seconds = accelerated
     print("PASS real tray preference persisted and restored, released at", round(elapsed, 3), flush=True)
 
