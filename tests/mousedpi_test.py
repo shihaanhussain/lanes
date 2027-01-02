@@ -95,6 +95,15 @@ check("no mouse: status says not found", M.status() == {"found": False, "name": 
 check("no mouse: set_dpi explains", "didn't answer" in M.set_dpi(800))
 
 from unittest.mock import Mock, patch
+for reply, observed, ok in [(True, (800, 900), False), (False, (800, 800), True), (False, None, False)]:
+    mouse, replacement = Mock(), Mock()
+    mouse.set_dpi.return_value = reply
+    mouse.get_dpi.return_value = observed
+    with patch.object(M, "_mouse", side_effect=[mouse, replacement]):
+        check(f"both axes verified after acknowledgement {reply}, readback {observed}",
+              (M.set_dpi(800) is None) == ok and not replacement.set_dpi.called)
+for invalid in (800.5, True):
+    check("fractional and boolean DPI rejected", "whole number" in M.set_dpi(invalid))
 with patch.object(M, "_hid"), patch.object(M, "_setup") as setup:
     setup.SetupDiEnumDeviceInterfaces.side_effect = [True, False]
     setup.SetupDiGetDeviceInterfaceDetailW.return_value = False

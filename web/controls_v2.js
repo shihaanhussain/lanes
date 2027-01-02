@@ -114,14 +114,17 @@ const ControlsV2 = (() => {
 
       const fn = s.fan || {};
       fanTable = fn;
-      const canDraft = fn.supported && fn.custom && fn.model && fn.temps?.length === 10;
+      const canApply = fn.supported && fn.custom && fn.temps?.length === 10;
+      const canDraft = canApply && fn.model;
       setDis(byId("hw-fan-save"), !canDraft);
       setDis(byId("hw-fan-load"), !canDraft || !savedLevels(fn));
       const fm = byId("hw-fan-mode");
       if (fm) { fm.disabled = !fn.supported; if (fn.supported) fm.value = String(fn.mode); }
       setDis(byId("hw-fan-mode-apply"), !fn.supported);
       const fmu = byId("hw-fan-mode-undo"); if (fmu) fmu.hidden = !fn.mode_undo;
-      msg("hw-fan-status", fn.supported ? `${fn.mode_label} mode` : (fn.reason || "Firmware fan control is not available."));
+      msg("hw-fan-status", fn.supported ? `${fn.mode_label} mode` +
+        (fn.custom ? (canApply ? " · Applying a curve requires AC power." : " · Fan levels or temperature steps could not be verified.") : "")
+        : (fn.reason || "Firmware fan control is not available."));
       const box = byId("hw-fan-levels");
       if (box) {
         box.textContent = "";
@@ -130,13 +133,13 @@ const ControlsV2 = (() => {
             const lab = document.createElement("label"); lab.className = "small";
             lab.textContent = fn.temps && fn.temps.length === 10 ? `${fn.temps[i]}°` : `#${i + 1}`;
             const inp = document.createElement("input"); inp.className = "field num"; inp.type = "number";
-            inp.min = fn.minimum[i]; inp.max = 10; inp.value = v; inp.style.width = "52px"; inp.disabled = !fn.custom;
+            inp.min = fn.minimum[i]; inp.max = 10; inp.value = v; inp.style.width = "52px"; inp.disabled = !canApply;
             lab.appendChild(inp); box.appendChild(lab);
           });
         }
       }
-      setDis(byId("hw-fan-apply"), !(fn.supported && fn.custom));
-      const fu = byId("hw-fan-undo"); if (fu) fu.hidden = !fn.custom || !fn.undo;
+      setDis(byId("hw-fan-apply"), !canApply);
+      const fu = byId("hw-fan-undo"); if (fu) fu.hidden = !canApply || !fn.undo;
 
       const gf = s.gpu_fan || {};
       msg("hw-gpufan-status", gf.supported
@@ -149,7 +152,9 @@ const ControlsV2 = (() => {
         ack.disabled = !gf.supported;
         ack.onchange = () => setDis(byId("hw-gpufan-apply"), !gf.supported || !ack.checked);
       }
-      setDis(byId("hw-gpufan-pct"), !gf.supported);
+      const pct = byId("hw-gpufan-pct");
+      if (pct) { pct.min = gf.minimum ?? 30; pct.max = gf.maximum ?? 100; }
+      setDis(pct, !gf.supported);
       setDis(byId("hw-gpufan-apply"), true);
       const gfUndo = byId("hw-gpufan-undo"); if (gfUndo) gfUndo.hidden = !gf.undo;
     } catch (e) {
@@ -203,7 +208,7 @@ const ControlsV2 = (() => {
   async function setFanLevels(undo = false) {
     try {
       const lv = undo ? null : editedLevels();
-      await call("apply_fan_curve", lv, undo);
+      await call("apply_fan_curve", lv, undo, { levels:fanTable.levels, temps:fanTable.temps });
       await loadHardware();
     } catch (e) {
       msg("hw-fan-status", errText(e));
@@ -283,17 +288,19 @@ const ControlsV2 = (() => {
     if (writingSlot) return;
     writingSlot = true;
     try {
-      const info = await call("onboard_profiles");
-      const lastOnboard = info?.profile;
-      if (!lastOnboard) throw new Error("Read onboard profiles first.");
+      // The backend checks this exact displayed device against a fresh read.
+      const lastOnboard = window.displayedOnboardProfile?.();
+      if (!lastOnboard?.mode) throw new Error("Read onboard profiles first.");
       if (restore) {
         const r = await call("mouse_restore_slot", lastOnboard);
         msg("backup-result", `Restored onboard slot ${r.slot} from backup.`);
         return;
       }
-      const slot = parseInt(byId("onboard-slot")?.value || "1", 10);
-      const dpi = parseInt(byId("onboard-write-dpi")?.value || "1600", 10);
-      const hz = parseInt(byId("onboard-write-hz")?.value || "1000", 10);
+      const slot = Number(byId("onboard-slot")?.value);
+      if (!lastOnboard.enabled.includes(slot)) throw new Error("Choose an enabled onboard slot.");
+      const dpi = byId("onboard-write-dpi")?.valueAsNumber;
+      const hz = Number(byId("onboard-write-hz")?.value);
+      if (!Number.isInteger(dpi) || !hz) throw new Error("Enter a whole DPI and select a polling rate.");
       const r = await call("mouse_write_slot", slot, lastOnboard, [dpi], 0, hz);
       msg("backup-result", `Wrote slot ${r.slot} (${dpi} DPI, ${hz} Hz). Backup saved: ${r.backup}`);
     } catch (e) {

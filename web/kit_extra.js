@@ -80,4 +80,31 @@
   register("Text","Strikethrough text",s=>Array.from(s,c=>/\s/.test(c)?c:c+"\u0336").join(""),"Adds a combining stroke to each non-space character.");
   register("Text","Fancy text to plain text",s=>s.normalize("NFKC").replace(/\u0336/g,""),"Normalizes compatible Unicode forms and removes combining strike marks.");
   register("Text","Line count",s=>String(s?s.split(/\r\n?|\n/).length:0),"Includes blank lines and the final empty line.");
+  register("Security","Mask sensitive text",s=>{
+    // Apply matches to the original input, so overlapping literals never expose a suffix.
+    const raw=s.replace(/\r\n?/g,"\n"), divide=raw.indexOf("\n---\n");
+    if(divide<1 || divide>32*256+31) throw Error("List exact phrases first, then a line with --- and the text.");
+    const terms=raw.slice(0,divide).split("\n");
+    const body=raw.slice(divide+5);
+    if(!body || terms.length>32 || terms.some(t=>!t.trim() || t.length>256))
+      throw Error("Include text and 1 to 32 nonblank phrases up to 256 characters each.");
+    const ends=new Uint32Array(body.length);
+    for(const term of terms){
+      let pos=body.indexOf(term);
+      if(pos<0)throw Error("A phrase was not found. Check spelling, spaces and case.");
+      while(pos>=0){
+        ends[pos]=Math.max(ends[pos],pos+term.length);
+        pos=body.indexOf(term,pos+1);
+      }
+    }
+    const parts=[];
+    let start=0, end=0;
+    for(let i=0;i<body.length;i++){
+      if(!ends[i])continue;
+      if(i>=end){parts.push(body.slice(start,i),"███");}
+      start=end=Math.max(end,ends[i]);
+    }
+    parts.push(body.slice(start));
+    return parts.join("");
+  },"List exact, case-sensitive phrases on separate lines. Review the result before sharing. Other spellings remain visible. Clear afterwards.\nAlex\n---\nHi Alex");
 })();

@@ -194,13 +194,25 @@ def _condition(row, apps, devices):
     return sample is not None and ((value in sample) == (kind in {"app", "device"}))
 
 
+@contextmanager
+def _clock_connection():
+    """Limit SQLite contention while holding the engine's activation lock."""
+    with store.one(), store._db() as db:
+        previous = db.execute("PRAGMA busy_timeout").fetchone()[0]
+        try:
+            db.execute("PRAGMA busy_timeout=50")
+            yield
+        finally:
+            db.execute(f"PRAGMA busy_timeout={previous}")
+
+
 class Studio:
     def __init__(self, lock=None, read_devices=None):
         self._lock = lock or RLock()
         self._reader = DeviceReader(device_snapshot)
         self._read_devices = read_devices
         self._rules = None
-        self._fired = None
+        self._unrecorded = []
         self._returning = set()
         self._device_resume = float('-inf')
         self.clear()
@@ -337,28 +349,42 @@ class Studio:
         with self._lock:
             yield self._selected == selected
 
-    def _schedule_due(self, rows, now, stamp):
-        if self._minute is None or stamp == self._minute:
+    def _schedule_due(self, rows, now, stamp, expires):
+        if stamp == self._minute:
             return False
         if not any(
                 row["kind"] == "schedule" and now.weekday() in row["days"] and stamp % 1440 == row["minute"]
                 for rule in rows for row in rule["triggers"]):
             return False
-        # Record the occurrence before any mode effects. Clock folds, blocked rules,
-        # and restarts cannot replay it once the engine has observed the start.
-        try:
-            if self._fired is None:
-                saved = rules210.saved_setting(CLOCK_KEY)
-                stamps = saved if type(saved) is list else [saved]
-                self._fired = [n for n in stamps if _integer(n, 0, date.max.toordinal() * 1440 + 1439)]
-            if stamp in self._fired:
+        # A first observation establishes a baseline, including in a repeated
+        # wall-clock minute. Persist even when a manual mode blocks the start.
+        baseline = self._minute is None or stamp in self._unrecorded
+        for attempt in range(2):
+            try:
+                with _clock_connection():
+                    if monotonic() >= expires:
+                        raise TimeoutError
+                    # A failed write may have committed. Re-read before retry.
+                    saved = rules210.saved_setting(CLOCK_KEY)
+                    stamps = saved if type(saved) is list else [saved]
+                    recorded = dict.fromkeys(n for n in stamps if _integer(n, 0, date.max.toordinal() * 1440 + 1439))
+                    if stamp in recorded:
+                        return False
+                    recorded.update(dict.fromkeys(self._unrecorded))
+                    recorded[stamp] = None
+                    if monotonic() >= expires:
+                        raise TimeoutError
+                    store.put(CLOCK_KEY, list(recorded)[-8192:])
+            except (OSError, DatabaseError):
+                # One immediate retry only. Never queue a missed or blocked
+                # start for a later tick, or repeat a long database stall.
+                if not attempt and monotonic() < expires:
+                    continue
+                if stamp not in self._unrecorded:
+                    self._unrecorded = self._unrecorded[-8191:] + [stamp]
                 return False
-            recent = self._fired[-8191:] + [stamp]
-            store.put(CLOCK_KEY, recent)
-        except (OSError, DatabaseError):
-            return False
-        self._fired = recent
-        return True
+            self._unrecorded.clear()
+            return not baseline and monotonic() < expires
 
     def match(self, profiles, snapshot, manual=False, now=None):
         with self._lock:
@@ -370,6 +396,18 @@ class Studio:
                 return None, None
 
             kinds = {row["kind"] for rule in rows for row in rule["triggers"] + rule["conditions"]}
+            # Record the minute before the first process lookup. Legacy rules
+            # share the same cached snapshot for the rest of this engine tick.
+            started = monotonic()
+            now = datetime.now() if now is None else now
+            stamp = now.toordinal() * 1440 + now.hour * 60 + now.minute
+            expires = started + min(60 - now.second - now.microsecond / 1_000_000, 1)
+            due = bool("schedule" in kinds and self._schedule_due(rows, now, stamp, expires))
+            if "schedule" in kinds and monotonic() - started >= 1:
+                # A long stall may have hidden intermediate changes. Treat
+                # the next observations as baselines, not fresh triggers.
+                self._apps = self._devices = None
+                self._reader.clear()
             names = None
             if kinds & APP:
                 try:
@@ -387,9 +425,8 @@ class Studio:
                 else:
                     devices = self._reader.sample()
                     sampled_at = self._reader.last_started
-            now = datetime.now() if now is None else now
-            stamp = now.toordinal() * 1440 + now.hour * 60 + now.minute
-            due = bool("schedule" in kinds and self._schedule_due(rows, now, stamp))
+            if due and monotonic() >= expires:
+                due = False
             new_apps = apps - self._apps if apps is not None and self._apps is not None else set()
             device_baseline = devices if sampled_at >= self._device_resume else None
             new_devices = device_baseline - self._devices if device_baseline is not None and self._devices is not None else set()

@@ -20,8 +20,18 @@ for tree in trees.values():
         elif isinstance(n, ast.Constant) and isinstance(n.value, str): words.update(re.findall(r"\w+", n.value) if len(n.value) < 200 else ())
 page = Counter(re.findall(r"\w+", " ".join(f.read_text(encoding="utf8") for f in (src / "web").glob("*.js"))))
 OLD = {"_exe_path", "safe_to_close", "gpu_load"}  # replaced by _closable and hw.gpu; they go in the clean-up version
+# The real release trial lives under tests. Count only direct calls to
+# imported build modules there, never general unit-test references.
+trial = ast.parse((src / "tests/live_update_trial.py").read_text(encoding="utf8"))
+modules = {alias.asname or alias.name: src / "build" / (alias.name + ".py")
+           for node in ast.walk(trial) if isinstance(node, ast.ImportFrom) and node.module == "build"
+           for alias in node.names}
+trial_calls = {(modules[node.func.value.id], node.func.attr) for node in ast.walk(trial)
+               if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+               and isinstance(node.func.value, ast.Name) and node.func.value.id in modules}
 idle = [f"{f.name}: {n.name}" for f, tree in trees.items() for n in tree.body
-        if isinstance(n, ast.FunctionDef) and not n.decorator_list and n.name not in OLD and not words[n.name] and not page[n.name]]
+        if isinstance(n, ast.FunctionDef) and not n.decorator_list and n.name not in OLD and not words[n.name] and not page[n.name]
+        and (f, n.name) not in trial_calls]
 check("every function is used somewhere", not idle, idle)
 
 app = trees[src / "lanes_app.pyw"]

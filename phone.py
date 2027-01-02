@@ -19,13 +19,13 @@ from ctypes import wintypes
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-import filedl, lanes, qr, store
+import filedl, lanes, presentation, qr, store
 
 PORT, CLIENTS = 47653, 24
 HEAD, BODY, FILES, ROOM = 12288, 256 << 10, 500, 1 << 30  # ROOM: what a drive must keep free
 IDLE, READ, ASK, STALL, CODE = 5, 15, 60, 40, 300
 RIGHTS = ("state", "mode", "sound", "downloads", "files")  # files: may send without asking
-NEEDS = {"now": None, "offer": None, "put": None, "ticket": None, "stop": None, "leave": None,
+NEEDS = {"slides": None, "now": None, "offer": None, "put": None, "ticket": None, "stop": None, "leave": None,
          "mode": "mode", "play": "sound", "pause": "sound", "volume": "sound", "add": "downloads", "hold": "downloads", "resume": "downloads"}
 PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 PAGE = Path(__file__).resolve().parent / "web" / "onphone.html"
@@ -203,17 +203,21 @@ def rename(i, name):
 
 
 def allow(i, rights):
+    if _server:
+        _server.remote.stop(str(i))
     return bool(_sql("UPDATE phones SET rights=? WHERE id=?", json.dumps(_rights(rights)), str(i)))
 
 
 def remove(i):
     """Its key stops working at once, and anything on its way stops."""
+    if _server:
+        _server.remote.stop(str(i))
     done = bool(_sql("DELETE FROM phones WHERE id=?", str(i)))
+    if _server:
+        _server.forget(str(i))
     for (row,) in _sql("SELECT id FROM phone_files WHERE phone=?", str(i)):
         halt(row)
     _sql("DELETE FROM phone_files WHERE phone=?", str(i))
-    if _server:
-        _server.forget(str(i))
     return done
 
 
@@ -365,6 +369,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         self.lock, self.closed = threading.RLock(), threading.Event()
         self.checking, self.known = threading.Lock(), _signature()
         self.clients, self.tickets, self.failures = set(), {}, deque(maxlen=256)
+        self.remote = presentation.Remote(lambda: not self.closed.is_set() and not self.in_game())
         self.receiving = {}
         self.pending, self.pin, self.quiet, self.seen, self.watch = None, None, {}, {}, _Watch()
         page = PAGE.read_bytes().replace(b"\r\n", b"\n")
@@ -422,6 +427,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             if self.closed.is_set():
                 return
             self.closed.set()
+            self.remote.stop()
             self.pin = None
             self.tickets.clear()
             if self.pending:
@@ -434,6 +440,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     def forget(self, i):
         with self.lock:
             self.tickets = {k: t for k, t in self.tickets.items() if t["phone"] != i}
+            self.remote.stop(i)
             self.seen.pop(i, None)
 
     # joining
@@ -519,6 +526,9 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
             out["sound"] = self.watch.read(api)
         if "downloads" in has:
             out["jobs"] = [{"id": j["id"], "title": _title(j), "state": j["state"], "pct": j.get("pct")} for j in api.dl_state()["jobs"] if j["state"] in ("queued", "running", "paused")][:20]
+        slides_view = self.remote.state(phone["id"])
+        if slides_view:
+            out["slides"] = slides_view
         return out
 
     def act(self, action, data):
@@ -820,6 +830,9 @@ class _Request(socketserver.BaseRequestHandler):
         _require(action in NEEDS, 404)
         phone = s.who(peer, headers)
         _require(NEEDS[action] is None or NEEDS[action] in phone["rights"], 403)
+        if action == "slides":
+            _require(s.remote.command(phone["id"], data), 403)
+            return {}
         if action == "now":
             return s.now(phone)
         if action == "offer":
@@ -936,10 +949,29 @@ def answer(i, choice):
     return bool(s) and s.answer(str(i), choice)
 
 
+def slides(action, owner, grant="", layout=""):
+    """Desktop only. The phone endpoint cannot start a session or pick a layout."""
+    s = _server
+    if not s or s.closed.is_set() or not isinstance(owner, str):
+        return {"why": "Turn on Phone first."}
+    if action == "stop" and grant:
+        return {"ok": s.remote.stop(owner, grant)}
+    if (not any(p["id"] == owner for p in phones())
+            or time.monotonic() - s.seen.get(owner, -99) >= 12):
+        if grant:
+            s.remote.stop(owner, grant)
+        return {"why": "Open Lanes in that phone's browser first."}
+    if action == "prepare":
+        return s.remote.prepare(owner)
+    if action == "approve" and s.remote.approve(owner, grant, layout):
+        return {"ok": True}
+    return {"why": "That request expired. Start again."}
+
+
 def state():
     s = _server if _server and not _server.closed.is_set() else None
     now, seen = time.monotonic(), s.seen if s else {}
     ps = [{**p, "here": now - seen.get(p["id"], -99) < 12} for p in phones()]
     q = s.pending if s else None
-    return {"on": wanted(), "ready": bool(s), "why": "" if s else _why, "address": s.origin if s else "", "phones": ps, "out": files("out"), "in": files("in"),
+    return {"slides": s.remote.state() if s else None, "on": wanted(), "ready": bool(s), "why": "" if s else _why, "address": s.origin if s else "", "phones": ps, "out": files("out"), "in": files("in"),
             "ask": {"id": q["id"], **q["said"]} if q and not q["event"].is_set() else None}

@@ -171,7 +171,33 @@ $f=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_FAN_METHOD)
 if($f.Count -ne 1){throw 'No fan method'}
 function Get-Levels { $t=Invoke-CimMethod -InputObject $f[0] -MethodName Fan_Get_Table -Arguments @{FanID=[byte]1;SensorID=[byte]4}
   if(-not (Test-LegionSuccess $t)){throw 'Fan table unreadable'}; return (@($t.FanTable | ForEach-Object {[int]$_}) -join ',') }
+function Get-FanSteps {
+  $d=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_FAN_TABLE_DATA |
+    Where-Object {$_.Active -and $_.Mode -eq 255 -and $_.Fan_Id -eq 1 -and $_.Sensor_ID -eq 4})
+  if($d.Count -ne 1 -or $d[0].SensorTable_Len -ne 10 -or $d[0].FanTable_Len -ne 10 -or
+     $d[0].SensorTable_Data.Count -lt 10){return ''}
+  return (@($d[0].SensorTable_Data[0..9] | ForEach-Object {[int]$_}) -join ',')
+}
 """
+_AC_REQUIRED = r"""
+function Assert-FanPower {
+  $battery=@(Get-CimInstance -Namespace root/wmi -ClassName BatteryStatus)
+  if(!$battery.Count -or @($battery | Where-Object { !$_.PowerOnline }).Count){throw 'AC required'}
+}
+"""
+
+
+def _guarded_fan_script(checks, write):
+    # Only checks run inside this catch. The mutation and its readback can
+    # fail after a write and must never return a definite no-write receipt.
+    return "try {\n" + checks + r"""
+} catch {
+  @{fan_write='not_started'} | ConvertTo-Json -Compress
+  return
+}
+""" + write
+
+
 FW_SCRIPTS = {
     "gpu_read": _GZ + r"""
 $out=@{igpu_sup=$false; igpu=$null; gsync_sup=$false; gsync=$null}
@@ -218,23 +244,22 @@ if(-not (Test-LegionSuccess $g)){throw 'Verify failed'}
     "fan_read": _GZ + _FAN + r"""
 $m=Invoke-CimMethod -InputObject $u[0] -MethodName GetSmartFanMode
 if(-not (Test-LegionSuccess $m)){throw 'Mode unreadable'}
-$d=@(Get-CimInstance -Namespace root/wmi -ClassName LENOVO_FAN_TABLE_DATA | Where-Object {$_.Mode -eq 255 -and $_.Fan_Id -eq 1 -and $_.Sensor_ID -eq 4})
-@{mode=[int]$m.Data; levels=(Get-Levels); temps=($(if($d.Count){@($d[0].SensorTable_Data | ForEach-Object {[int]$_}) -join ','}else{''}))} | ConvertTo-Json -Compress
+@{mode=[int]$m.Data; levels=(Get-Levels); temps=(Get-FanSteps)} | ConvertTo-Json -Compress
 """,
-    "fan_mode_set": _GZ + r"""
+    "fan_mode_set": _guarded_fan_script(_GZ + _AC_REQUIRED + r"""
 $m=Invoke-CimMethod -InputObject $u[0] -MethodName GetSmartFanMode
 if(-not (Test-LegionSuccess $m) -or [int]$m.Data -ne [int]$env:LANES_MODE_BEFORE){throw 'Changed'}
-if([int]$env:LANES_MODE_NEXT -in 3,255){
-  $battery=@(Get-CimInstance -Namespace root/wmi -ClassName BatteryStatus)
-  if(!$battery.Count -or @($battery | Where-Object { !$_.PowerOnline }).Count){throw 'AC required'}
-}
+if([int]$env:LANES_MODE_NEXT -in 3,255){Assert-FanPower}
+""", r"""
 [void](Invoke-CimMethod -InputObject $u[0] -MethodName SetSmartFanMode -Arguments @{Data=[uint32]$env:LANES_MODE_NEXT})
 Start-Sleep -Milliseconds 1200
 $a=Invoke-CimMethod -InputObject $u[0] -MethodName GetSmartFanMode
 if(-not (Test-LegionSuccess $a)){throw 'Read failed'}
 [int]$a.Data | ConvertTo-Json
-""",
-    "fan_set": _GZ + _FAN + r"""
+"""),
+    "fan_set": _guarded_fan_script(_GZ + _FAN + _AC_REQUIRED + r"""
+Assert-FanPower
+if((Get-FanSteps) -ne $env:LANES_FAN_STEPS){throw 'Temperature steps changed'}
 $m=Invoke-CimMethod -InputObject $u[0] -MethodName GetSmartFanMode
 if(-not (Test-LegionSuccess $m) -or [int]$m.Data -ne 255){throw 'Custom mode required'}
 if((Get-Levels) -ne $env:LANES_FAN_BEFORE){throw 'Changed'}
@@ -242,10 +267,12 @@ $b=New-Object byte[] 64
 $b[0]=1
 $lv=@($env:LANES_FAN_NEXT.Split(',') | ForEach-Object {[int]$_})
 for($i=0;$i -lt 10;$i++){ $b[6+2*$i]=[byte]$lv[$i] }
+Assert-FanPower
+""", r"""
 [void](Invoke-CimMethod -InputObject $f[0] -MethodName Fan_Set_Table -Arguments @{FanTable=$b})
 Start-Sleep -Milliseconds 500
 (Get-Levels) | ConvertTo-Json
-""",
+"""),
 }
 
 
@@ -257,13 +284,20 @@ def _levels(value):
     return ",".join(map(str, value))
 
 
+def _fan_steps(value):
+    if (type(value) is not list or len(value) != 10 or any(type(v) is not int or not 1 <= v <= 120 for v in value)
+            or any(a >= b for a, b in zip(value, value[1:]))):
+        raise ValueError("Firmware did not report ten increasing temperature steps.")
+    return ",".join(map(str, value))
+
+
 def fw_env(op, p):
     """Check an operation and its parameters; return the environment the script reads. Raises on anything else."""
     if op not in FW_SCRIPTS or not isinstance(p, dict):
         raise ValueError("Unknown firmware operation.")
     allowed = {"gpu_read": set(), "switches_read": set(), "fan_read": set(),
                "gpu_set": {"igpu_before", "igpu", "gsync_before", "gsync"}, "switch_set": {"name", "on"},
-               "fan_mode_set": {"before", "next"}, "fan_set": {"before", "levels"}}[op]
+               "fan_mode_set": {"before", "next"}, "fan_set": {"before", "levels", "temps"}}[op]
     if set(p) - allowed:
         raise ValueError("Unexpected firmware parameter.")
     num = lambda v, ok: v if type(v) is int and v in ok else (_ for _ in ()).throw(ValueError("Bad firmware value."))
@@ -284,10 +318,8 @@ def fw_env(op, p):
     if op == "fan_mode_set":
         return dict(LANES_MODE_BEFORE=str(num(p.get("before"), FAN_MODES)), LANES_MODE_NEXT=str(num(p.get("next"), FAN_MODES)))
     if op == "fan_set":
-        before = p.get("before")
-        if type(before) is not list or len(before) != 10 or any(type(v) is not int or not 0 <= v <= 255 for v in before):
-            raise ValueError("Bad firmware value.")
-        return dict(LANES_FAN_BEFORE=",".join(map(str, before)), LANES_FAN_NEXT=_levels(p.get("levels")))
+        return dict(LANES_FAN_BEFORE=_levels(p.get("before")), LANES_FAN_NEXT=_levels(p.get("levels")),
+                    LANES_FAN_STEPS=_fan_steps(p.get("temps")))
     return {}
 
 
@@ -478,6 +510,25 @@ def hardware_switches(name=None, target=None):
         return {k: dict(label=SWITCHES[k][3], enabled=bool(raw[k])) for k in SWITCHES if raw.get(k) in (0, 1)}
 
 
+def _matching_fan_undo(key, current, temps=None):
+    """Resolve an interrupted helper call using readback, never another write."""
+    saved = store.get(key) or {}
+    if not isinstance(saved, dict):
+        return {}
+    for candidate in (saved, saved.get("previous")):
+        if (isinstance(candidate, dict) and "before" in candidate
+                and candidate.get("after") == current and candidate.get("temps") == temps):
+            # Never grow a chain of pending requests across repeated timeouts.
+            return {k: v for k, v in candidate.items() if k in ("before", "after", "temps")}
+    return {}
+
+
+def _stage_fan_undo(key, saved, **record):
+    # The helper can fail after writing, or Lanes can exit before its reply.
+    # Persist the intended transition before sending anything to firmware.
+    store.put(key, dict(record, previous=saved) if saved else record)
+
+
 def fan_curve_state():
     """Firmware fan levels (1..10 per temperature step), the thermal mode, and the sensor steps they apply at."""
     if not is_legion():
@@ -492,16 +543,41 @@ def fan_curve_state():
         return _unsupported("Firmware fan levels could not be read.", mode=None, levels=None, temps=None)
     try:
         levels = [int(v) for v in str(raw.get("levels", "")).split(",")]
-        temps = [int(v) for v in str(raw.get("temps", "")).split(",")] if raw.get("temps") else []
     except ValueError:
-        levels, temps = [], []
+        levels = []
     if len(levels) != 10 or type(raw.get("mode")) is not int or raw.get("mode") not in FAN_MODES:
         return _unsupported("Firmware fan table has an unexpected shape.", mode=None, levels=None, temps=None)
-    saved = store.get("legion_fan_undo") or {}
-    mode_saved = store.get("legion_mode_undo") or {}
+    # Keep the thermal preset selector usable even if we cannot safely edit the custom curve.
+    try:
+        temps = [int(v) for v in str(raw.get("temps", "")).split(",")]
+        _fan_steps(temps)
+        _levels(levels)
+    except ValueError:
+        temps = []
+    saved = _matching_fan_undo("legion_fan_undo", levels, temps)
+    mode_saved = _matching_fan_undo("legion_mode_undo", raw["mode"])
     return dict(supported=True, reason="", mode=raw["mode"], mode_label=FAN_MODES[raw["mode"]], levels=levels,
-                temps=temps if len(temps) == 10 else [], minimum=list(FAN_MIN_LEVELS), custom=raw["mode"] == 255,
-                undo=saved.get("after") == levels, mode_undo=mode_saved.get("after") == raw["mode"])
+                temps=temps, minimum=list(FAN_MIN_LEVELS), custom=raw["mode"] == 255,
+                undo=bool(temps and saved), mode_undo=bool(mode_saved))
+
+
+def _restore_fan_record(key, saved):
+    """Firmware reverted the change after acknowledging it. Keep the previous Undo."""
+    if saved:
+        store.put(key, saved)
+    else:
+        store.delete(key)
+
+
+class _FanRefused(RuntimeError):
+    """The helper failed its preflight before invoking the firmware setter."""
+
+
+def _write_fan(op, **params):
+    reply = _fw(op, **params)
+    if type(reply) is dict and reply == {"fan_write": "not_started"}:
+        raise _FanRefused("No fan write started. Check AC power and refresh the thermal settings.")
+    return reply
 
 
 def set_fan_mode(target=None, undo=False):
@@ -510,7 +586,7 @@ def set_fan_mode(target=None, undo=False):
         state = fan_curve_state()
         if not state["supported"]:
             raise ValueError(state["reason"])
-        saved = store.get("legion_mode_undo") or {}
+        saved = _matching_fan_undo("legion_mode_undo", state["mode"])
         if undo:
             if saved.get("after") != state["mode"]:
                 raise ValueError("Thermal mode changed outside Lanes. Refresh first.")
@@ -519,17 +595,36 @@ def set_fan_mode(target=None, undo=False):
             raise ValueError("Choose Quiet, Balanced, Performance or Custom.")
         if target == state["mode"] and not undo:
             return state
+        if undo:
+            # Retire the older fallback before this Undo can land without a reply.
+            store.put("legion_mode_undo", saved)
+        else:
+            _stage_fan_undo("legion_mode_undo", saved, before=state["mode"], after=target)
         if target != state["mode"]:
-            if _fw("fan_mode_set", before=state["mode"], next=target) != target:
+            try:
+                result = _write_fan("fan_mode_set", before=state["mode"], next=target)
+            except (NeedsHelper, _FanRefused):
+                if not undo:  # The request was never submitted.
+                    _restore_fan_record("legion_mode_undo", saved)
+                raise
+            if type(result) is not int or result != target:
+                if not undo and type(result) is int and result == state["mode"]:
+                    _restore_fan_record("legion_mode_undo", saved)
                 raise RuntimeError("Firmware did not confirm the thermal mode.")
+        after = fan_curve_state()
+        if not after["supported"] or after["mode"] != target:
+            if not undo and after["supported"] and after["mode"] == state["mode"]:
+                _restore_fan_record("legion_mode_undo", saved)
+            raise RuntimeError("The thermal mode could not be verified. Refresh before making another change.")
         if undo:
             store.delete("legion_mode_undo")
-        else:
+            after["mode_undo"] = False
+        elif saved:
             store.put("legion_mode_undo", dict(before=state["mode"], after=target))
-        return fan_curve_state()
+        return after
 
 
-def apply_legion_fan_curve(points=None, undo=False):
+def apply_legion_fan_curve(points=None, undo=False, expected=None):
     """Write ten firmware fan levels in Custom mode. Confirmed by reading the table back; restored if it differs."""
     with _LOCK:
         state = fan_curve_state()
@@ -537,34 +632,57 @@ def apply_legion_fan_curve(points=None, undo=False):
             raise ValueError(state["reason"])
         if not state["custom"]:
             raise ValueError("Switch to Custom mode first. Fan levels only apply in Custom mode.")
-        saved = store.get("legion_fan_undo") or {}
+        temps = state["temps"]
+        _fan_steps(temps)
+        if expected is not None and expected != dict(levels=state["levels"], temps=temps):
+            raise ValueError("Fan levels or temperature steps changed. Refresh and review the curve first.")
+        saved = _matching_fan_undo("legion_fan_undo", state["levels"], temps)
         if undo:
-            if saved.get("after") != state["levels"]:
-                raise ValueError("Fan levels changed outside Lanes. Refresh first.")
+            if saved.get("after") != state["levels"] or saved.get("temps") != temps:
+                raise ValueError("Fan levels or temperature steps changed outside Lanes. Refresh first.")
             points = saved["before"]
         wanted = _levels(points)
         original = _levels(state["levels"])
         if wanted == original and not undo:
             return state
+        if undo:
+            # Retire the older fallback before this Undo can land without a reply.
+            store.put("legion_fan_undo", saved)
+        else:
+            _stage_fan_undo("legion_fan_undo", saved, before=state["levels"], after=points, temps=temps)
         if wanted != original:
-            got = _fw("fan_set", before=state["levels"], levels=points)
+            try:
+                got = _write_fan("fan_set", before=state["levels"], levels=points, temps=temps)
+            except (NeedsHelper, _FanRefused):
+                if not undo:
+                    _restore_fan_record("legion_fan_undo", saved)
+                raise
             if got != wanted:
                 restored = got == original
                 if not restored:
                     try:
                         observed = [int(v) for v in str(got).split(",")]
                         _levels(observed)
-                        restored = _fw("fan_set", before=observed, levels=state["levels"]) == original
+                        restored = _fw("fan_set", before=observed, levels=state["levels"], temps=temps) == original
                     except Exception:
                         restored = False
                 if not restored:
                     raise RuntimeError("Fan levels unconfirmed. Check cooling now, recovery was not confirmed.")
+                if not undo:
+                    _restore_fan_record("legion_fan_undo", saved)
                 raise RuntimeError("Firmware did not confirm the fan levels. Previous levels confirmed.")
+        after = fan_curve_state()
+        if not after["supported"] or not after["custom"] or after["levels"] != points or after["temps"] != temps:
+            if (not undo and after["supported"] and after["custom"]
+                    and after["levels"] == state["levels"] and after["temps"] == temps):
+                _restore_fan_record("legion_fan_undo", saved)
+            raise RuntimeError("Fan settings changed or could not be verified. Check cooling and refresh.")
         if undo:
             store.delete("legion_fan_undo")
-        else:
-            store.put("legion_fan_undo", dict(before=state["levels"], after=points))
-        return fan_curve_state()
+            after["undo"] = False
+        elif saved:
+            store.put("legion_fan_undo", dict(before=state["levels"], after=points, temps=temps))
+        return after
 
 
 def _fan_read(nv, dev, idx, api):
@@ -596,10 +714,28 @@ def _gpu_thermal(nv, dev):
     return temp, limit
 
 
+def _gpu_fan_limits(nv, dev):
+    """Intersect the driver-supported target range with the Lanes safety floor."""
+    limits = getattr(nv, "nvmlDeviceGetMinMaxFanSpeed", None)
+    low, high = ctypes.c_uint(0xFFFFFFFF), ctypes.c_uint(0xFFFFFFFF)
+    try:
+        if limits and limits(dev, ctypes.byref(low), ctypes.byref(high)) == 0:
+            if max(30, low.value) <= high.value <= 100:
+                return max(30, low.value), high.value
+    except OSError:
+        pass
+    raise RuntimeError("Driver could not confirm a usable GPU fan target range.")
+
+
 def _fan_guard_step():
     with _GPU_FAN_LOCK:
         saved = store.get("nv_fan_override")
         if not saved:
+            return False
+        # An unfinished write still needs recovery even if another controller
+        # has since set every unattempted channel to the requested target.
+        if "attempted" in saved or "previous" in saved:
+            desktop_gpu_fan(undo=True)
             return False
         try:
             nv, dev = gpu._init()
@@ -681,33 +817,49 @@ def desktop_gpu_fan(percent=None, undo=False):
         if undo:
             if not saved:
                 raise ValueError("No Lanes fan override to restore.")
-            failed, external = [], []
+            failed, external, restored = [], [], []
+            previous = saved.get("previous")
+            # Older interrupted retargets did not persist a progress counter.
+            # Only the previous target proves ownership in such a record.
+            attempted = saved.get("attempted", 0 if previous is not None else count.value)
             for idx in channels:
+                if idx >= attempted and previous is None:
+                    continue  # Originally automatic and never touched by Lanes.
                 current = policy(idx)
                 if current == 0:
+                    restored.append(idx)
                     continue
                 actual = target(idx)
                 if current != 1 or actual is None or actual > 100:
                     failed.append(str(idx + 1))
                     continue
-                if actual not in (saved.get("target"), saved.get("previous"),
-                                  saved.get("clamped", {}).get(str(idx))):
+                # On a retarget, an untouched channel can still belong to us
+                # at the previous speed, but never at the new one.
+                owned = (previous,)
+                if idx < attempted:
+                    owned += (saved.get("target"), saved.get("clamped", {}).get(str(idx)))
+                if actual not in owned:
                     external.append(str(idx + 1))
                     continue
                 try:
                     if restore_fn(dev, ctypes.c_uint(idx)) == 0 and policy(idx) == 0:
+                        restored.append(idx)
                         continue
                 except OSError:
                     pass
                 failed.append(str(idx + 1))
+            failed.extend(str(idx + 1) for idx in restored if policy(idx) != 0)
             if failed:
                 raise RuntimeError("Could not confirm automatic control for GPU fans " + ", ".join(failed))
             store.delete("nv_fan_override")
             if external:
                 raise RuntimeError("Changed targets left untouched. Check GPU fan(s) " + ", ".join(external))
             return dict(supported=True, fans=count.value, speed=None, undo=False, auto=True)
+        if "attempted" in saved or "previous" in saved:
+            return unavailable("Restore automatic cooling before changing fan targets again.", True)
         try:
             temp, limit = _gpu_thermal(nv, dev)
+            minimum, maximum = _gpu_fan_limits(nv, dev)
         except RuntimeError as error:
             return unavailable(str(error), bool(saved))
         setter = getattr(nv, "nvmlDeviceSetFanSpeed_v2", None)
@@ -718,19 +870,25 @@ def desktop_gpu_fan(percent=None, undo=False):
         if any(p not in (0, 1) for p in policies) or any(t is None or t > 100 for t in targets):
             return unavailable("Driver cannot verify fan policies and targets.", bool(saved))
         if any(policies) and (not saved or any(p != 1 or t != saved["target"] for p, t in zip(policies, targets))):
-            return unavailable("Fan targets differ from Lanes. Check your other fan controls.", bool(saved))
+            return unavailable("GPU fans are under manual control outside Lanes. Check your other fan controls and confirm automatic cooling before leaving the PC unattended.", bool(saved))
         if percent is None:
             return dict(supported=True, fans=count.value, speed=targets[0], targets=targets,
-                        auto=not any(policies), undo=bool(saved), temp=temp, limit=limit)
-        if type(percent) is not int or not 30 <= percent <= 100:
-            raise ValueError("Choose a desktop GPU fan speed between 30% and 100%.")
+                        auto=not any(policies), undo=bool(saved), temp=temp, limit=limit,
+                        minimum=minimum, maximum=maximum)
+        if type(percent) is not int or not minimum <= percent <= maximum:
+            raise ValueError(f"Choose a desktop GPU fan speed between {minimum}% and {maximum}%.")
         _start_fan_guard()
-        marker = dict(fans=count.value, target=percent, gpu=identity)
+        marker = dict(fans=count.value, target=percent, gpu=identity, attempted=0)
         if any(policies):
             marker["previous"] = saved["target"]  # recover interruption between channels
         store.put("nv_fan_override", marker)
         try:
             for idx in channels:
+                # Another controller may have taken a channel while we were writing its neighbour.
+                if policy(idx) != policies[idx] or (policies[idx] == 1 and target(idx) != targets[idx]):
+                    raise RuntimeError(f"GPU fan {idx + 1} changed before the write. Refresh first.")
+                marker["attempted"] = idx + 1
+                store.put("nv_fan_override", marker)
                 if setter(dev, ctypes.c_uint(idx), ctypes.c_uint(percent)) != 0:
                     raise RuntimeError(f"Driver declined fan target for GPU fan {idx + 1}.")
                 # Capture an immediate driver clamp as part of this transaction only.
@@ -741,12 +899,17 @@ def desktop_gpu_fan(percent=None, undo=False):
                     store.put("nv_fan_override", marker)
                 if policy(idx) != 1 or actual != percent:
                     raise RuntimeError(f"Driver did not confirm the target for GPU fan {idx + 1}.")
+            # A later write can affect an earlier channel. Verify the complete result before success.
+            _gpu_thermal(nv, dev)
+            for idx in channels:
+                if policy(idx) != 1 or target(idx) != percent:
+                    raise RuntimeError(f"GPU fan {idx + 1} changed during verification.")
+            marker.pop("previous", None)
+            marker.pop("attempted", None)
+            store.put("nv_fan_override", marker)
         except Exception:
             desktop_gpu_fan(undo=True)
             raise
-        if "previous" in marker:
-            marker.pop("previous")
-            store.put("nv_fan_override", marker)
         return dict(supported=True, fans=count.value, speed=percent, undo=True, auto=False)
 
 

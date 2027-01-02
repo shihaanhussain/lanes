@@ -744,8 +744,8 @@ ol.vram-steps li .muted { margin-top: 2px; }
 }
 @keyframes lanes-halo{0%,7%{transform:scale(1);opacity:0}10%{opacity:.31}42%,100%{transform:scale(2.95);opacity:0}}
 @media(prefers-reduced-motion:no-preference){
-  body:not(.pulse-off) #pill:not([data-tone="off"]) .dot{animation:lanes-beat var(--period,2.9s) ease-in-out infinite}
-  body:not(.pulse-off) #pill:not([data-tone="off"]) .dot::before{animation:lanes-halo var(--period,2.9s) ease-out infinite}
+  body:not(.pulse-off) .tools-on #pill:not([data-tone="off"]) .dot{animation:lanes-beat var(--period,2.9s) ease-in-out infinite}
+  body:not(.pulse-off) .tools-on #pill:not([data-tone="off"]) .dot::before{animation:lanes-halo var(--period,2.9s) ease-out infinite}
 }
 
 #pill {color:var(--pulse,var(--muted));background:color-mix(in srgb,currentColor 10%,var(--card));min-width:0}
@@ -1418,3 +1418,4 @@ main > header { flex: none; min-height: 68px; height: auto; padding: 0 28px; dis
 #fx-recovery-panel :is(output,[role="status"]){overflow-wrap:anywhere}
 #fx-recovery-panel output:not(:empty){display:block;margin-bottom:12px;color:var(--muted)}
 #fx-recovery-panel [role="status"]:empty{margin:0}
+#kit-output[wrap="off"] { font-family: Consolas, "Courier New", monospace; white-space: pre; overflow-x: auto; }

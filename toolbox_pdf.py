@@ -9,7 +9,7 @@ LIMIT = 8 * 1024 * 1024
 MAX_PAGES = 400
 _BUSY = threading.Lock()
 ACTIONS = {"inspect", "select", "exclude", "reverse", "odd", "even", "rotate",
-           "compress", "numbers", "watermark", "duplicate"}
+           "compress", "numbers", "watermark", "duplicate", "booklet"}
 
 
 class LimitedBuffer(io.BytesIO):
@@ -58,6 +58,56 @@ def _stamp(page, text, footer):
     page.merge_translated_page(layer, float(box.left), float(box.bottom))
 
 
+def _booklet(writer, reader, paper):
+    """Two-up, left-bound saddle fold. Each pair of sides prints on one sheet."""
+    from pypdf import Transformation, PdfWriter
+    rotated_pages = PdfWriter()
+    sizes = {"A4": (841.89, 595.28), "LETTER": (792, 612)}
+    if paper not in sizes:
+        raise ValueError("Enter A4 or Letter for the sheet size.")
+    width, height = sizes[paper]
+    count = len(reader.pages)
+    padded = (count + 3) // 4 * 4
+    expanded = 0
+    for sheet in range(padded // 4):
+        first = sheet * 2
+        last = padded - first - 1
+        for pair in ((last, first), (first + 1, last - 1)):
+            side = writer.add_blank_page(width, height)
+            for slot, pos in enumerate(pair):
+                if pos >= count:
+                    continue
+                page = reader.pages[pos]
+                if "/Annots" in page and page["/Annots"]:
+                    raise ValueError("Use a flattened PDF without annotations or links for a booklet.")
+                contents = page.get_contents()
+                if contents is not None:
+                    expanded += len(contents.get_data())
+                    if expanded > LIMIT * 3:
+                        raise ValueError("The PDF contains too much expanded page data.")
+                # Prevent merging content lying outside the printed source page.
+                media, crop = page.mediabox, page.cropbox
+                if not (media.left <= crop.left < crop.right <= media.right and
+                        media.bottom <= crop.bottom < crop.top <= media.top):
+                    raise ValueError("A page has a crop box outside its paper size.")
+                if page.rotation % 90:
+                    raise ValueError("Unsupported page rotation.")
+                if page.rotation:
+                    page = rotated_pages.add_page(page)
+                    page.transfer_rotation_to_content()
+                box = page.cropbox
+                left, bottom = float(box.left), float(box.bottom)
+                w, h = float(box.width), float(box.height)
+                if not (1 <= w <= 14400 and 1 <= h <= 14400 and
+                        abs(left) <= 14400 and abs(bottom) <= 14400):
+                    raise ValueError("Unsupported page dimensions for a booklet.")
+                scale = min((width / 2 - 24) / w, (height - 24) / h)
+                x = slot * width / 2 + (width / 2 - w * scale) / 2
+                y = (height - h * scale) / 2
+                placement = Transformation().translate(-left, -bottom).scale(scale).translate(x, y)
+                side.merge_transformed_page(page, placement)
+
+
 def transform(action, options, raw):
     import pypdf
     if action not in ACTIONS or not isinstance(options, str) or len(options) > 2048:
@@ -102,6 +152,9 @@ def transform(action, options, raw):
     if not 1 <= len(pages) <= MAX_PAGES:
         raise ValueError("The result must have 1 to 400 pages.")
     writer = pypdf.PdfWriter()
+    if action == "booklet":
+        _booklet(writer, reader, opt.upper() or "A4")
+        pages = []
     processed = 0
     for index, n in enumerate(pages):
         page = writer.add_page(reader.pages[n])

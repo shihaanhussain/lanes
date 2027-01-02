@@ -1,0 +1,30 @@
+#pc-root [hidden] {display:none!important}
+#pc-root .pc-row,#pc-root .pc-pair,#pc-stage {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-block:12px}
+#pc-root h2 {margin:0 auto 0 0}
+#pc-root :is(button,select,#pc-page) {font:inherit;color:inherit;background:color-mix(in srgb,currentColor 4%,transparent);border:1px solid color-mix(in srgb,currentColor 25%,transparent);padding:7px 11px;border-radius:6px}
+#pc-root option {color:CanvasText;background:Canvas}
+#pc-page {width:6em}
+#pc-root button:enabled:hover,#pc-root button[aria-pressed=true] {background:color-mix(in srgb,currentColor 13%,transparent)}
+#pc-root :disabled {opacity:.55}
+#pc-root .pc-pair>div {flex:1 1 260px;min-width:0;overflow-wrap:anywhere}
+#pc-root #pc-stage {align-items:flex-start}
+#pc-stage .pc-figure,#pc-stage .pc-changes {min-width:0;flex:1 1 270px;margin:0}
+#pc-stage.pc-swipe .pc-figure {max-width:800px;margin-inline:auto}
+#pc-stage figcaption {padding:6px 0;text-align:center}
+#pc-root .pc-paper {position:relative;overflow:hidden;outline:1px solid #8886}
+#pc-root .pc-layer {position:absolute;inset:0;background:white;color:#343434;text-align:center;overflow:hidden}
+#pc-root .pc-layer img {display:block;height:auto;margin:0}
+#pc-root .pc-box {position:absolute;outline:2px solid #da6200;background:#fca11226;pointer-events:none}
+#pc-root .pc-selected {outline:3px solid #126bee;background:#247aff35}
+#pc-root.pc-unmarked .pc-box {display:none}
+#pc-root .pc-line {position:absolute;inset-block:0;border-left:2px solid #005acb;box-shadow:0 0 0 1px #fffa}
+#pc-root .pc-line:after {content:'↔';position:absolute;top:50%;left:-16px;border-radius:50%;padding:6px;color:white;background:#005acb;font:18px/18px sans-serif}
+#pc-root input.pc-slider {position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:ew-resize}
+#pc-root .pc-paper:focus-within {outline:3px solid #1975ff;outline-offset:2px}
+#pc-stage .pc-changes {max-height:75vh;overflow:auto;padding:6px}
+#pc-stage .pc-changes button {margin:4px}
+#pc-root .pc-crops canvas {background:white;display:block;max-width:100%;height:auto;max-height:20vh;object-fit:contain;margin:4px 0 10px}
+
+#pc-text-result { max-height: 36vh; overflow: auto; overflow-wrap: anywhere; }
+#pc-text-result .pc-text-row { padding: .6rem 0; border-top: 1px solid currentColor; line-height: 1.6; }
+#pc-text-result ins, #pc-text-result del { font-weight: 600; unicode-bidi: isolate; }

@@ -236,7 +236,7 @@ Run `build/install_runtime.py` with Python 3.14. It starts and checks the new co
 # Lanes 1.49.0
 
 New, 22 December 2026:
-- `build/make_bundle.py` makes `Lanes-<version>-win64.zip` with its own copy of the signed Python and only the packages Lanes needs (about 26 MB). `tests/bundle_trial.py` installs it twice, starts it, runs the window self-test and removes it, in a temporary folder with a disposable registry key and no other Python on PATH. GitHub's checks now build and trial it too.
+- `build/make_bundle.py` makes `Lanes-<version>-win64.zip` with its own copy of the signed Python and only the packages Lanes needs (about 26 MB). `tests/bundle_trial.py` exercises installation, update, repair and removal in a temporary folder with a disposable registry key and no other Python on PATH. The current GitHub packaging checks skip the native window test. See [native integration QA](docs/native-integration-qa.md#evidence-for-a-future-approved-release) for the separate release trial.
 - The installer refreshes an outdated admin helper with one Windows prompt, and the uninstaller removes the helper. Both are tested with stand-ins only: the real prompt has not been answered yet.
 - Copies installed with Python now hear about new releases that carry the zip; Update opens the release page. Lanes.exe copies (1.40.0 and older) ignore a release that has no Lanes.exe, so they need to be told another way.
 - Standard Windows accounts still cannot use admin tweaks. This is on purpose: the elevated task would belong to another person's account, and letting a standard account drive it would get round that PC's administrator.

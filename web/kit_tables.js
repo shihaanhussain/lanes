@@ -126,6 +126,79 @@
     return csv([rows[0], ...rows.slice(2)]);
   }, "| Name | Age |\n| --- | --- |\n| Lee | 20 |");
 
+  // Walk validated tokens instead of JS objects to preserve exact numbers and
+  // key order, and detect duplicate keys even when spelled with different escapes.
+  function exportJson(source, xml) {
+    const tokens = jsonFormat(source,false).match(/"(?:[^"\\]|\\.)*"|[{}\[\],:]|[-+.0-9a-zA-Z]+/g);
+    let pos = 0, out = "";
+    const emit = text => { out = check(out + text); };
+    function decode(token) {
+      const value = JSON.parse(token);
+      if (/[\ud800-\udfff]/u.test(value)) fail("Use Unicode strings without unpaired surrogates.");
+      return value;
+    }
+    function yamlString(value) {
+      return JSON.stringify(value).replace(/[\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]/g,
+        c => "\\u" + c.charCodeAt(0).toString(16).padStart(4,"0"));
+    }
+    function xmlText(value) {
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/.test(value))
+        fail("A key or value contains characters forbidden in XML 1.0.");
+      return value.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+        .replace(/"/g,"&quot;").replace(/\r/g,"&#13;").replace(/\n/g,"&#10;").replace(/\t/g,"&#9;");
+    }
+    function write(depth, key) {
+      const token = tokens[pos++];
+      const object = token === "{", array = token === "[", string = token.startsWith('"');
+      const kind = object ? "object" : array ? "array" : string ? "string" :
+        token === "null" ? "null" : /^(true|false)$/.test(token) ? "boolean" : "number";
+      const indent = "  ".repeat(depth);
+      const block = (object || array) && !["}","]"].includes(tokens[pos]);
+      if (xml) {
+        const attr = key === undefined ? "" : ' key="' + xmlText(key) + '"';
+        emit(indent + "<" + kind + attr + ">");
+      } else if (depth) {
+        let prefix = "-";
+        if (key !== undefined) {
+          const quoted = yamlString(key);
+          // YAML implicit keys are limited to 1,024 characters.
+          prefix = quoted.length > 1024 ? "? " + quoted + "\n" + indent.slice(2) + ":" : quoted + ":";
+        }
+        emit(indent.slice(2) + prefix + (block ? "" : " "));
+      }
+      if (object || array) {
+        if (block) {
+          const keys = new Set();
+          while (true) {
+            let name;
+            if (object) {
+              name = decode(tokens[pos++]);
+              pos++; // colon
+              if (keys.has(name)) fail("Use unique JSON object keys.");
+              keys.add(name);
+            }
+            if (out) emit("\n");
+            write(depth+1, name);
+            if (tokens[pos] !== ",") break;
+            pos++;
+          }
+          if (xml) emit("\n" + indent);
+        } else if (!xml) emit(object ? "{}" : "[]");
+        pos++; // closing bracket
+      } else if (string) {
+        const value = decode(token);
+        emit(xml ? xmlText(value) : yamlString(value));
+      } else if (!xml || kind !== "null") emit(token);
+      if (xml) emit("</" + kind + ">");
+    }
+    write(0);
+    return out;
+  }
+  add("Developer","JSON to YAML",s=>exportJson(s,false),
+    'Export YAML 1.2 with quoted strings and keys.\n{"items":["yes",true,null]}');
+  add("Developer","JSON to XML",s=>exportJson(s,true),
+    'Export XML 1.0 with type names as elements and object keys as attributes.\n{"items":[1,"two"]}');
+
   function inspect(source, list) {
     const root = JSON.parse(jsonFormat(source,false));
     const tally = {object:0,array:0,string:0,number:0,boolean:0,null:0};
@@ -168,4 +241,58 @@
     }
     return result.join("\n");
   }, "Paste two versions separated by a line containing only ---\nold\n---\nnew");
+  tool("CSV bar chart", s => {
+    const {header,rows}=dataset(s);
+    if (header.length!==2 || !rows.length || rows.length>200)
+      fail("Use a label and a number column with 1 to 200 data rows.");
+    const label = v => v.replace(/[\u0000-\u001f\u007f]/g," ").trim();
+    const pairs=rows.map(([key,value]) => {
+      const n=number(value), name=label(key);
+      if (!name || name.length>60 || n===null || n<0 || (n===0 && /[1-9]/.test(value.split(/[eE]/)[0])))
+        fail("Use labels of 1 to 60 characters and nonnegative numbers.");
+      return [name,n,value.trim()];
+    });
+    const width=Math.max(...pairs.map(([name])=>name.length));
+    const peak=Math.max(...pairs.map(([,n])=>n));
+    return [header.map(label).join(" / "),...pairs.map(([name,n,original])=>
+      name.padEnd(width)+" | "+"█".repeat(peak ? Math.round(n/peak*32) : 0)+" "+original)].join("\n");
+  }, "Copy a plain text chart. Use a label and nonnegative value per row.\nCity,Count\nYork,2\nBath,5");
+
+  tool("JSON to JSON Schema", s => {
+    let sample;
+    try { sample=JSON.parse(s); } catch { fail("Enter valid JSON."); }
+    let fields=0;
+    function infer(values,depth) {
+      if (depth>24) fail("Use at most 24 levels of nesting.");
+      const types=new Set(), objects=[], elements=[];
+      for (const v of values) {
+        if (Array.isArray(v)) {
+          types.add("array");
+          for (const item of v) elements.push(item);
+        } else if (v===null) types.add("null");
+        else if (typeof v==="object") { types.add("object"); objects.push(v); }
+        else types.add(typeof v);
+      }
+      const schema={type:types.size===1 ? [...types][0] : [...types]};
+      if (elements.length) schema.items=infer(elements,depth+1);
+      if (objects.length) {
+        const columns=new Map(), required=[];
+        for (const obj of objects) for (const key of Object.keys(obj)) {
+          if (!columns.has(key)) {
+            if (++fields>1000) fail("Use at most 1,000 distinct fields across the schema.");
+            columns.set(key,[]);
+          }
+          columns.get(key).push(obj[key]);
+        }
+        schema.properties=Object.create(null);
+        for (const [key,column] of columns) {
+          schema.properties[key]=infer(column,depth+1);
+          if (column.length===objects.length) required.push(key);
+        }
+        if (required.length) schema.required=required;
+      }
+      return schema;
+    }
+    return JSON.stringify({$schema:"https://json-schema.org/draft/2020-12/schema",...infer([sample],0)},null,2);
+  }, 'Infer types from one JSON sample. Fields present in every sampled object at a path are required. Review before use.\n[{"id":1},{"id":2,"note":null}]');
 })();

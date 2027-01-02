@@ -6,6 +6,10 @@ const mock={
   register(category,name,run,hint,accept){
     assert(!tools.has(name));assert(hint);
     if(!accept) assert.equal(category,"Design");
+    if(name==="JPEG photo metadata review") {
+      assert.equal(category,"Security");
+      assert.equal(accept,".jpg,.jpeg");
+    }
     tools.set(name,run);
   },
   crypto:require("node:crypto").webcrypto,Blob,TextEncoder,CompressionStream,DecompressionStream,
@@ -25,8 +29,58 @@ function wave(){
   for(const [i,n] of [[20,1],[22,2],[32,4],[34,16],[44,-500],[46,100],[48,400],[50,0]]) b.writeInt16LE(n,i);
   return new File([b],"sample.wav");
 }
+async function checkJpegReview(){
+  // A one-pixel grayscale JPEG with one-symbol DC and AC Huffman tables.
+  const hex=s=>Buffer.from(s,"hex"), soi=hex("ffd8"), eoi=hex("ffd9");
+  function segment(marker,...parts){
+    const data=Buffer.concat(parts.map(p=>Buffer.from(p)));
+    const header=Buffer.from([255,marker,0,0]);
+    header.writeUInt16BE(data.length+2,2);
+    return Buffer.concat([header,data]);
+  }
+  const tables=[
+    segment(0xdb,[0],Buffer.alloc(64,1)),
+    segment(0xc4,[0,1],Buffer.alloc(16),[16,1],Buffer.alloc(16))
+  ];
+  const frame=marker=>segment(marker,[8,0,1,0,1,1,1,17,0]);
+  const scan=(start,end)=>segment(0xda,[1,1,0,start,end,0]);
+  const image=[...tables,frame(0xc0),scan(0,63),hex("3f")];
+  const jpeg=(...metadata)=>Buffer.concat([soi,...metadata,...image,eoi]);
+  const review=bytes=>run("JPEG photo metadata review","",new File([bytes],"PRIVATE.jpg"));
+  const plain=await review(jpeg());
+  assert.equal(plain.match(/not detected/g).length,6);
+  assert.match(plain,/private information may remain/);
+  const exif=s=>segment(0xe1,"Exif\0\0",hex(s));
+  const little="49492a0008000000010025880400010000001a00000000000000";
+  const big="4d4d002a00000008000188250004000000010000001a00000000";
+  for(const gps of [
+    exif(little+"010001000200020000004e00000000000000"),
+    exif(big+"000100010002000000024e00000000000000")
+  ]) {
+    const report=await review(jpeg(gps,segment(0xe1,"http://ns.adobe.com/xap/1.0/\0PRIVATE"),
+      segment(0xed,"Photoshop 3.0\0PRIVATE"),segment(0xfe,"PRIVATE"),segment(0xe2,"PRIVATE")));
+    assert.equal(report.match(/· detected/g).length,6);
+    assert.doesNotMatch(report,/PRIVATE/);
+  }
+  const noGps=await review(jpeg(exif("49492a0008000000000000000000"),segment(0xfe,"Exif\0\0GPS")));
+  assert.match(noGps,/EXIF · detected\nEXIF GPS directory · not detected/);
+  // Escaped FF and restart codes in scan data must not hide later markers.
+  const progressive=Buffer.concat([soi,...tables,frame(0xc2),scan(0,0),hex("7fff00e1ffd07f"),
+    segment(0xe1,"http://ns.adobe.com/xmp/extension/\0PRIVATE"),scan(1,63),hex("7f"),eoi]);
+  assert.match(await review(progressive),/XMP · detected/);
+  const complete=jpeg();
+  for(let n=0;n<complete.length;n++) await assert.rejects(review(complete.subarray(0,n)),/JPEG/);
+  for(const bad of [hex("ffd8ffd9"),jpeg(hex("ffe1ffff")),jpeg(hex("fffe0001")),
+    jpeg(frame(0xc0)),jpeg(exif("49492a00ffffffff")),jpeg(exif(little)),
+    jpeg(exif(little.replace("1a000000","08000000"))),Buffer.concat([complete,hex("00")])])
+    await assert.rejects(review(bad),/JPEG/);
+  await assert.rejects(review(jpeg(...Array(4096).fill(segment(0xfe,"x")))),/Too many/);
+  await assert.rejects(run("JPEG photo metadata review","",{size:24*1048576+1,slice(){}}),/24 MiB/);
+  assert.equal(opens,0);
+}
 (async()=>{
-  assert.equal(tools.size,22);
+  assert.equal(tools.size,28);
+  await checkJpegReview();
   assert.equal(await run("Color scale","#000 #fff 3"),"#000000\n#808080\n#ffffff");
   assert.match(await run("Color contrast","#fff 000"),/^21.000:1/);
   await assert.rejects(run("Color contrast","bad-color #000"));
@@ -44,6 +98,26 @@ function wave(){
   await assert.rejects(run("Unpack GZIP","",new Blob([require("node:zlib").gzipSync(Buffer.alloc(33*1048576))])),/exceeds/);
   const read=async result=>Buffer.from(await result.blob.arrayBuffer());
   const audio=wave();
+  const waveform=(file,input="")=>run("WAV waveform",input,file);
+  const stereo=Buffer.from(await audio.arrayBuffer());
+  stereo.writeInt16LE(-32768,44);stereo.writeInt16LE(0,46);
+  stereo.writeInt16LE(0,48);stereo.writeInt16LE(16384,50);
+  const trace=await waveform(new Blob([stereo]));
+  assert.match(trace,/Left · peak 0 dBFS at 0\.000000 s\n█·/);
+  assert.match(trace,/Right · peak -6\.02 dBFS at 0\.000125 s\n·▇$/);
+  const single=Buffer.alloc(44+2*65);
+  stereo.copy(single,0,0,44);
+  for(const [offset,value] of [[4,single.length-8],[28,16000],[40,130]]) single.writeUInt32LE(value,offset);
+  single.writeUInt16LE(1,22);single.writeUInt16LE(2,32);
+  assert.match(await waveform(new Blob([single])),/Mono · silent\n·{32}$/);
+  single.writeInt16LE(-32768,single.length-2);
+  assert.match(await waveform(new Blob([single]),"8"),/peak 0 dBFS at 0\.008000 s\n·{7}█$/);
+  assert.match(await waveform(new Blob([single]),"64"),/·{63}█$/);
+  for(const bad of ["7","65","1.5","12 13"]) await assert.rejects(waveform(audio,bad));
+  await assert.rejects(waveform({size:24*1048576+1,slice(){}}),/24 MiB/);
+  await assert.rejects(waveform(audio.slice(0,-1)),/Incomplete WAV/);
+  stereo.writeUInt16LE(3,20);
+  await assert.rejects(waveform(new Blob([stereo])),/16-bit PCM/);
   const faded=await read(await run("Fade WAV in and out","0.000125 0",audio));
   assert.equal(faded.readInt16LE(44),0);assert.equal(faded.readInt16LE(46),0);assert.equal(faded.readInt16LE(48),400);
   await assert.rejects(run("Fade WAV in and out","1 1",audio));

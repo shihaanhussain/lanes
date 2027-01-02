@@ -84,6 +84,30 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(convert.options()["side"], 0)
         self.assertIs(convert.options()["clean"], False)
 
+    def test_custom_long_side_restore_and_reverse(self):
+        store.put("convert", {"side": 1538})
+        store.backup(self.backup)
+        store.put("convert", {"side": 2790, "folder": "current"})
+        preview = self.service.preview(self.name)
+        self.assertEqual(preview["changes"], [
+            {"label": "Maximum long side", "before": "2790 px", "after": "1538 px"}])
+        result = self.service.restore(preview["token"], True)
+        self.assertEqual(store.get("convert"), {"side": 1538, "folder": "current"})
+        reverse = self.service.preview(result["verified"]["safety"])
+        self.assertIn("verified", self.service.restore(reverse["token"], True))
+        self.assertEqual(store.get("convert"), {"side": 2790, "folder": "current"})
+
+    def test_long_side_backup_limits(self):
+        self.seed()
+        for side in (0, 64, 8192, 62, 65, 8193, 8194, -64, True, False, 64.0, "64", None, []):
+            with self.subTest(side=side):
+                with closing(sqlite3.connect(self.backup)) as db, db:
+                    db.execute("UPDATE settings SET value=? WHERE key='convert'", (json.dumps({"side": side}),))
+                if type(side) is int and side in (0, 64, 8192):
+                    self.assertTrue(feature.validate(self.name)["valid"])
+                else:
+                    self.assertIn("error", self.service.preview(self.name))
+
     def test_receipt_is_preserved_by_existing_full_restore(self):
         self.seed()
         token = self.service.preview(self.name)["token"]

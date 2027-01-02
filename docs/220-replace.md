@@ -20,3 +20,9 @@ A connected-device snapshot is optional. If the device provider exposes a snapsh
 Before trying a function, save or record its original settings and tick the recovery checklist. The second checkbox records your own trial. The checklist and opt-in belong to this PC and survive restart and restoration over an existing profile. Restoring onto a new profile starts with live checks disabled and an empty checklist. A trial checkbox is a reminder and does not carry forward live evidence or authorize removal.
 
 Run the synthetic checks with `python -B tests/run_checks.py replace220`. The optional browser fixture `node tests/replace220.cjs` uses Chromium with a temporary browser profile and fake bridge.
+
+## Before changing hardware
+
+On supported Legion models, plug in the laptop before changing fan controls. Lanes records the previous setting before submitting a change. If Windows loses the reply, refresh the hardware reading before using Undo. A different current setting can make the saved Undo unavailable.
+
+For a supported Logitech device, keep the same receiver and profile selected until programming finishes. Pause changes from other utilities. If Lanes reports that the device or desktop settings changed, refresh the profile and check its values before trying again. A software check cannot guarantee that a device will stay connected throughout a write.

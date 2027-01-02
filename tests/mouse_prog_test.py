@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
 import mouse_prog as mp, store
+import mode_devices
 
 
 class FakeHIDMouse:
@@ -94,6 +95,142 @@ class FakeHIDMouse:
 
 
 class MouseProgTest(unittest.TestCase):
+    def test_change_while_saving_journal_never_starts_flash(self):
+        for restoring in (False, True):
+            for change in ("unit", "slot", "runtime", "backup"):
+                with self.subTest(restoring=restoring, change=change):
+                    store.delete("desktop_mouse_restore")
+                    m = FakeHIDMouse()
+                    with patch.object(mp.hid, "_mouse", return_value=m):
+                        profile = mp.panel.inspect(m)
+                        mp.write_onboard_slot(1, profile, hz=500)
+                        previous = store.get("onboard_last_backup")
+                        original = m.sectors[1]
+                        edited = mp.patch_onboard_profile(original, hz=125)
+                        m._write_slot = None
+                        save = store.put
+
+                        def inject(key, value):
+                            save(key, value)
+                            if key != ("desktop_mouse_restore" if restoring else "onboard_last_backup") or value == previous:
+                                return
+                            if change == "unit":
+                                m.unit = bytes.fromhex("abcdef01")
+                            elif change == "slot":
+                                m.sectors[1] = edited
+                            elif change == "runtime":
+                                m.live = [1800, 1900]
+                            else:
+                                Path((previous if restoring else value)["path"]).write_bytes(edited)
+
+                        with patch.object(store, "put", side_effect=inject), patch.object(m, "set_dpi", wraps=m.set_dpi) as dpi:
+                            with self.assertRaisesRegex(ValueError, "No flash started"):
+                                if restoring:
+                                    mp.restore_onboard_backup(profile)
+                                else:
+                                    mp.write_onboard_slot(1, profile, hz=250)
+                            dpi.assert_not_called()
+                        self.assertIsNone(m._write_slot)
+                        self.assertEqual(m.sectors[1], edited if change == "slot" else original)
+                        self.assertEqual(store.get("onboard_last_backup"), previous)
+                        self.assertIsNone(store.get("desktop_mouse_restore"))
+
+    def test_runtime_change_during_final_sector_read_cancels_write_or_restore(self):
+        for restoring in (False, True):
+            with self.subTest(restoring=restoring):
+                m = FakeHIDMouse()
+                profile = mp.panel.inspect(m)
+                with patch.object(mp.hid, "_mouse", return_value=m):
+                    mp.write_onboard_slot(1, profile, hz=500)
+                    previous = store.get("onboard_last_backup")
+                    original = m.sectors[1]
+                    m._write_slot = None
+                    read = mp.panel.read_sector
+
+                    def change_at_tail(*args):
+                        data = read(*args)
+                        if store.get("desktop_mouse_restore"):
+                            m.live = [1800, 1900]
+                        return data
+
+                    with patch.object(mp.panel, "read_sector", side_effect=change_at_tail), \
+                            patch.object(m, "set_dpi", wraps=m.set_dpi) as dpi:
+                        with self.assertRaisesRegex(ValueError, "No flash started.*DPI"):
+                            if restoring:
+                                mp.restore_onboard_backup(profile)
+                            else:
+                                mp.write_onboard_slot(1, profile, hz=250)
+                        dpi.assert_not_called()
+                    self.assertEqual(m.live, [1800, 1900])
+                    self.assertIsNone(m._write_slot)
+                    self.assertEqual(m.sectors[1], original)
+                    self.assertEqual(store.get("onboard_last_backup"), previous)
+                    self.assertIsNone(store.get("desktop_mouse_restore"))
+
+    def test_repairing_receiver_during_last_desktop_read_cancels_flash(self):
+        m = FakeHIDMouse()
+        profile = mp.panel.inspect(m)
+        live, check = mp.panel.runtime_values, mp._check_slot
+        verified = False
+
+        def note_sector(*args):
+            nonlocal verified
+            check(*args)
+            verified = bool(store.get("desktop_mouse_restore"))
+
+        def re_pair(mouse):
+            result = live(mouse)
+            if verified:
+                mouse.unit = bytes.fromhex("abcdef01")
+            return result
+
+        with patch.object(mp.hid, "_mouse", return_value=m), \
+                patch.object(mp, "_check_slot", side_effect=note_sector), \
+                patch.object(mp.panel, "runtime_values", side_effect=re_pair), \
+                self.assertRaisesRegex(ValueError, "No flash started.*Mouse"):
+            mp.write_onboard_slot(1, profile, hz=500)
+        self.assertIsNone(m._write_slot)
+        self.assertIsNone(store.get("desktop_mouse_restore"))
+
+    def test_onboard_readback_requires_same_unit_and_consistent_overlap(self):
+        for change in ("unit", "overlap"):
+            with self.subTest(change=change):
+                m = FakeHIDMouse()
+                m.mode = 1
+                send = m.request
+                original = m.sectors[1]
+
+                def after_flash(dev, idx, op, data=b""):
+                    reply = send(dev, idx, op, data)
+                    if idx == 10 and m._write_slot is not None:
+                        if op == 8 and change == "unit":
+                            m.unit = bytes.fromhex("abcdef01")
+                        if op == 5 and data == struct.pack(">HH", 1, 239) and change == "overlap":
+                            return bytes([reply[0] ^ 1]) + reply[1:]
+                    return reply
+
+                with patch.object(mp.hid, "_mouse", return_value=m), patch.object(m, "request", side_effect=after_flash):
+                    with self.assertRaisesRegex(RuntimeError, "unverified") as error:
+                        mp.write_onboard_slot(1, mp.panel.inspect(m), hz=500)
+                backup = store.get("onboard_last_backup")
+                self.assertIn(backup["path"], str(error.exception))
+                self.assertEqual(Path(backup["path"]).read_bytes(), original)
+
+    def test_backup_flush_failure_keeps_original_undo_and_does_not_flash(self):
+        m = FakeHIDMouse()
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            profile = mp.panel.inspect(m)
+            mp.write_onboard_slot(1, profile, hz=500)
+            previous = store.get("onboard_last_backup")
+            m._write_slot = None
+            with patch.object(mp.os, "fsync", side_effect=OSError("flush failed")):
+                with self.assertRaisesRegex(OSError, "flush failed"):
+                    mp.write_onboard_slot(1, profile, hz=250)
+            self.assertIsNone(m._write_slot)
+            self.assertIsNone(store.get("desktop_mouse_restore"))
+            self.assertEqual(store.get("onboard_last_backup"), previous)
+            self.assertTrue(mp.restore_onboard_backup(profile)["restored"])
+
     def test_two_backups(self):
         m = FakeHIDMouse()
         with patch.object(mp.hid,"_mouse",return_value=m), patch("time.time",return_value=100):
@@ -106,14 +243,219 @@ class MouseProgTest(unittest.TestCase):
     def test_failed_readback(self):
         m = FakeHIDMouse()
         with patch.object(mp.hid,"_mouse",return_value=m), patch.object(mp,"read_slot_sector",side_effect=[m.sectors[1],RuntimeError("no answer")]):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(RuntimeError, "unverified") as error:
                 mp.write_onboard_slot(1,mp.panel.inspect(m),hz=500)
             self.assertEqual(m.live,[1600,1600])
             self.assertEqual(Path(store.get("onboard_last_backup")["path"]).read_bytes()[:2],b"\x03\x03")
+            self.assertIn(store.get("onboard_last_backup")["path"], str(error.exception))
+
+    def test_final_guard_and_rejected_flash_keep_working_undo(self):
+        m = FakeHIDMouse()
+        send = m.request
+        def reject_start(dev, idx, op, data=b""):
+            return None if idx == 10 and op == 6 else send(dev, idx, op, data)
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            profile = mp.panel.inspect(m)
+            original = m.sectors[1]
+            with patch.object(m, "request", side_effect=reject_start), self.assertRaises(RuntimeError):
+                mp.write_onboard_slot(1, profile, hz=500)
+            self.assertIsNone(store.get("onboard_last_backup"))
+            mp.write_onboard_slot(1, profile, hz=500)
+            previous = store.get("onboard_last_backup")
+            active = m.sectors[1]
+            with patch.object(mp.mouse_guard, "check", side_effect=[None, mp.mouse_guard.Blocked("blocked")]), \
+                    self.assertRaises(mp.mouse_guard.Blocked):
+                mp.write_onboard_slot(1, profile, hz=250)
+            self.assertEqual(store.get("onboard_last_backup"), previous)
+            with patch.object(m, "request", side_effect=reject_start), self.assertRaises(RuntimeError):
+                mp.write_onboard_slot(1, profile, hz=250)
+            self.assertEqual(m.sectors[1], active)
+            self.assertEqual(store.get("onboard_last_backup"), previous)
+            mp.restore_onboard_backup(profile)
+            self.assertEqual(m.sectors[1], original)
+
+    def test_torn_write_is_unverified_and_restore_refuses_reflash(self):
+        m = FakeHIDMouse()
+        send = m.request
+        def tear(dev, idx, op, data=b""):
+            reply = send(dev, idx, op, data)
+            if idx == 10 and op == 8:
+                m.sectors[1] = bytes(255)
+            return reply
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            profile = mp.panel.inspect(m)
+            original = m.sectors[1]
+            with patch.object(m, "request", side_effect=tear), self.assertRaisesRegex(RuntimeError, "unverified") as error:
+                mp.write_onboard_slot(1, profile, hz=500)
+            path = store.get("onboard_last_backup")["path"]
+            self.assertIn(path, str(error.exception))
+            self.assertEqual(Path(path).read_bytes(), original)
+            with patch.object(mp, "_write_slot_sector") as write, self.assertRaisesRegex(ValueError, "checksum") as error:
+                mp.restore_onboard_backup(profile)
+            self.assertIn(path, str(error.exception))
+            write.assert_not_called()
+
+    def test_rejected_flash_preserves_manual_recovery_if_live_values_are_uncertain(self):
+        self.check_rejected_flash(lambda profile: mp.write_onboard_slot(1, profile, hz=250))
+
+    def test_rejected_restore_preserves_manual_recovery_if_live_values_are_uncertain(self):
+        self.check_rejected_flash(mp.restore_onboard_backup)
+
+    def check_rejected_flash(self, program):
+        m = FakeHIDMouse()
+        send = m.request
+        hz = 1000
+        def reject_start(dev, idx, op, data=b""):
+            nonlocal hz
+            if idx == 10 and op == 6:
+                m.live, hz = after
+                return None
+            return send(dev, idx, op, data)
+        with patch.object(mp.hid, "_mouse", return_value=m), \
+                patch("polling.query", side_effect=lambda _: dict(current=hz)):
+            profile = mp.panel.inspect(m)
+            original = m.sectors[1]
+            mp.write_onboard_slot(1, profile, hz=500)
+            previous = store.get("onboard_last_backup")
+            active = m.sectors[1]
+            for after in (([800, 800], 1000), ([1600, 1600], 500), ([], 1000)):
+                with self.subTest(after=after), patch.object(m, "request", side_effect=reject_start), \
+                        patch.object(m, "set_dpi") as write:
+                    with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+                        program(profile)
+                    self.assertEqual(m.sectors[1], active)
+                    self.assertEqual(store.get("onboard_last_backup"), previous)
+                    record = store.get("desktop_mouse_restore")
+                    self.assertEqual(record["before"], dict(dpi=[1600, 1600], hz=1000))
+                    self.assertTrue(record["unconfirmed"])
+                    self.assertNotIn("inherited", record)
+                    self.assertFalse(mode_devices.waiting.is_set())
+                    self.assertEqual((m.live, hz), after)
+                    m.live, hz = [1600, 1600], 1000
+                    self.assertFalse(mode_devices.retry()["pending"])
+                    write.assert_not_called()
+            self.assertTrue(mp.restore_onboard_backup(profile)["restored"])
+            self.assertEqual(m.sectors[1], original)
+
+    def test_interrupted_before_flash_reselects_previous_backup_without_writing(self):
+        m = FakeHIDMouse()
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            profile = mp.panel.inspect(m)
+            original = m.sectors[1]
+            mp.write_onboard_slot(1, profile, hz=500)
+            previous = store.get("onboard_last_backup")
+            with patch.object(mp, "_write_slot_sector", side_effect=SystemExit) as write:
+                with self.assertRaises(SystemExit):
+                    mp.write_onboard_slot(1, profile, hz=250)
+                self.assertTrue(store.get("desktop_mouse_restore")["unconfirmed"])
+                mode_devices.retry()  # Read-only verification of unchanged desktop settings.
+                with self.assertRaisesRegex(ValueError, "unchanged"):
+                    mp.restore_onboard_backup(profile)
+                self.assertEqual(write.call_count, 1)
+            self.assertEqual(store.get("onboard_last_backup"), previous)
+            mp.restore_onboard_backup(profile)
+            self.assertEqual(m.sectors[1], original)
+
+    def test_lost_final_reply_keeps_new_backup_and_restore_can_retry(self):
+        m = FakeHIDMouse()
+        send = m.request
+        def lose_reply(dev, idx, op, data=b""):
+            result = send(dev, idx, op, data)
+            return None if idx == 10 and op == 8 else result
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            profile = mp.panel.inspect(m)
+            mp.write_onboard_slot(1, profile, hz=500)
+            active = m.sectors[1]
+            with patch.object(m, "request", side_effect=lose_reply):
+                with self.assertRaisesRegex(RuntimeError, "unverified"):
+                    mp.write_onboard_slot(1, profile, hz=250)
+                path = store.get("onboard_last_backup")["path"]
+                self.assertEqual(Path(path).read_bytes(), active)
+                self.assertNotEqual(m.sectors[1], active)
+                with self.assertRaisesRegex(RuntimeError, "unverified") as error:
+                    mp.restore_onboard_backup(profile)
+                self.assertIn(path, str(error.exception))
+                self.assertEqual(m.sectors[1], active)
+            with patch.object(mp, "_write_slot_sector") as write:
+                self.assertTrue(mp.restore_onboard_backup(profile)["restored"])
+                self.assertEqual(store.get("onboard_last_backup")["path"], path)
+                write.assert_not_called()
 
     def setUp(self):
-        for k in ("onboard_last_backup", "button_remap_undo", "lanes_macros", "rgb_mode_profiles"):
+        self.enterContext(patch.object(mp.lanes, "_snapshot", return_value={1: ("Explorer.exe",)}))
+        self.enterContext(patch.object(mp.lanes, "ON_MODE", [None]))
+        self.enterContext(patch.object(mode_devices, "waiting", mp.threading.Event()))
+        for k in ("onboard_last_backup", "desktop_mouse_restore", "button_remap_undo", "lanes_macros", "rgb_mode_profiles"):
             store.delete(k)
+
+    def test_disconnect_after_flash_requires_manual_verification(self):
+        m = FakeHIDMouse()
+        m.live = [1600, 1800]
+        send = m.request
+        profile = mp.panel.inspect(m)
+        def disconnect(dev, idx, op, data=b""):
+            if idx == 10 and op == 6:
+                record = store.get("desktop_mouse_restore")
+                self.assertTrue(record["unconfirmed"])
+                self.assertEqual(record["unit"], profile["unit"])
+                self.assertEqual(record["before"], dict(dpi=[1600, 1800], hz=1000))
+            if m._write_slot and idx == 9:
+                return None  # DeviceInformation is unavailable after the flash.
+            return send(dev, idx, op, data)
+        with patch.object(mp.hid, "_mouse", return_value=m), patch("polling.query", return_value=dict(current=1000)), \
+                patch.object(m, "set_dpi") as write:
+            with patch.object(m, "request", side_effect=disconnect), self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+                mp.write_onboard_slot(1, profile, hz=500)
+            self.assertTrue(mode_devices.rules()["manual"])
+            self.assertIn("X 1600 DPI, Y 1800 DPI and 1000 Hz", mode_devices.rules()["note"])
+            mode_devices.arm_pending()
+            self.assertFalse(mode_devices.waiting.is_set())
+            m.live = [1700, 1900]
+            with self.assertRaisesRegex(ValueError, "manually"):
+                mode_devices.retry()
+            self.assertTrue(store.get("desktop_mouse_restore")["unconfirmed"])
+            m.live = [1600, 1800]
+            m.unit = bytes.fromhex("abcdef01")
+            with self.assertRaises(ValueError):
+                mode_devices.retry()
+            m.unit = FakeHIDMouse.unit
+            self.assertFalse(mode_devices.retry()["pending"])
+            write.assert_not_called()
+
+    def test_live_read_failure_after_restore_is_not_automatic(self):
+        m = FakeHIDMouse()
+        profile = mp.panel.inspect(m)
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            mp.write_onboard_slot(1, profile, hz=500)
+            m._write_slot = None
+            read_dpi = m.get_dpi
+            with patch.object(m, "get_dpi", side_effect=lambda: read_dpi() if m._write_slot is None else None), \
+                    self.assertRaisesRegex(RuntimeError, "manually"):
+                mp.restore_onboard_backup(profile)
+            record = store.get("desktop_mouse_restore")
+            self.assertEqual(record["before"]["dpi"], [1600, 1600])
+            self.assertTrue(record["unconfirmed"])
+            self.assertNotIn("inherited", record)
+            self.assertFalse(mode_devices.waiting.is_set())
+
+    def test_confirmed_inherited_values_survive_disconnect_during_dpi_restore(self):
+        m = FakeHIDMouse()
+        profile = mp.panel.inspect(m)
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            with patch.object(m, "set_dpi", side_effect=OSError("offline")), self.assertRaises(OSError):
+                mp.write_onboard_slot(1, profile, hz=500)
+            record = store.get("desktop_mouse_restore")
+            self.assertEqual(record["inherited"]["dpi"], [800, 800])
+            self.assertEqual(record["unit"], profile["unit"])
+            self.assertTrue(mode_devices.waiting.is_set())
+            m.unit = bytes.fromhex("abcdef01")
+            mode_devices.retry_pending()
+            self.assertEqual(m.live, [800, 800])
+            m.unit = FakeHIDMouse.unit
+            m.live = [800, 1700]  # Manual override of Y after disconnect.
+            mode_devices.retry_pending()
+            self.assertEqual(m.live, [1600, 1700])
+            self.assertIsNone(store.get("desktop_mouse_restore"))
 
     def test_onboard_write_and_restore(self):
         m = FakeHIDMouse()
@@ -152,6 +494,79 @@ class MouseProgTest(unittest.TestCase):
         bad = bytes(255)
         with self.assertRaises(ValueError):
             mp.patch_onboard_profile(bad, hz=1000)
+
+    def test_backup_rejects_repaired_mouse_and_changed_slot(self):
+        m = FakeHIDMouse()
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            profile = mp.panel.inspect(m)
+            self.assertNotIn(m.unit.hex(), str(profile))
+            with self.assertRaises(ValueError):
+                mp.write_onboard_slot(True, profile, hz=500)
+            mp.write_onboard_slot(1, profile, hz=500)
+            previous = store.get("onboard_last_backup")
+            with patch.object(mp, "_write_slot_sector") as write:
+                with self.assertRaises(ValueError):
+                    mp.write_onboard_slot(1, profile, hz=500)
+                self.assertEqual(store.get("onboard_last_backup"), previous)
+                m.unit = bytes.fromhex("12345679")
+                with self.assertRaises(ValueError):
+                    mp.write_onboard_slot(1, profile, hz=250)
+                with self.assertRaises(ValueError):
+                    mp.restore_onboard_backup(mp.panel.inspect(m))
+                m.unit = FakeHIDMouse.unit
+                m.sectors[1] = mp.patch_onboard_profile(m.sectors[1], hz=250)
+                with self.assertRaisesRegex(ValueError, "slot changed") as error:
+                    mp.restore_onboard_backup(profile)
+                self.assertIn(previous["path"], str(error.exception))
+                write.assert_not_called()
+
+    def test_flash_rechecks_slot_and_backup_contents(self):
+        m = FakeHIDMouse()
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            profile = mp.panel.inspect(m)
+            other = mp.patch_onboard_profile(m.sectors[1], hz=250)
+            with patch.object(mp.panel, "read_sector", return_value=other), self.assertRaises(ValueError):
+                mp.write_onboard_slot(1, profile, hz=500)
+            self.assertIsNone(m._write_slot)
+            self.assertIsNone(store.get("onboard_last_backup"))
+            backup = mp.write_onboard_slot(1, profile, hz=500)
+            with patch.object(mp.panel, "read_sector", side_effect=ValueError("checksum")), \
+                    self.assertRaises(ValueError) as error:
+                mp.restore_onboard_backup(profile)
+            self.assertIn(backup["backup"], str(error.exception))
+            Path(backup["backup"]).write_bytes(other)  # valid CRC but the wrong backup
+            with patch.object(mp, "_write_slot_sector") as write, self.assertRaises(ValueError):
+                mp.restore_onboard_backup(profile)
+            write.assert_not_called()
+
+    def test_restore_requires_backup_hashes_and_available_unit(self):
+        m = FakeHIDMouse()
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            profile = mp.panel.inspect(m)
+            mp.write_onboard_slot(1, profile, hz=500)
+            backup = store.get("onboard_last_backup")
+            with patch.object(mp, "_write_slot_sector") as write:
+                for missing in ("unit", "before", "after"):
+                    record = dict(backup)
+                    del record[missing]
+                    store.put("onboard_last_backup", record)
+                    with self.assertRaisesRegex(ValueError, "Cannot verify") as error:
+                        mp.restore_onboard_backup(profile)
+                    self.assertIn(backup["path"], str(error.exception))
+                    self.assertEqual(store.get("onboard_last_backup"), record)
+                write.assert_not_called()
+
+    def test_verified_slot_backup_without_unit_feature(self):
+        m = FakeHIDMouse()
+        m.unit = None
+        m.mode = 1
+        with patch.object(mp.hid, "_mouse", return_value=m):
+            profile = mp.panel.inspect(m)
+            original = m.sectors[1]
+            mp.write_onboard_slot(1, profile, hz=500)
+            self.assertNotIn("unit", store.get("onboard_last_backup"))
+            self.assertTrue(mp.restore_onboard_backup(profile)["restored"])
+            self.assertEqual(m.sectors[1], original)
 
     def test_button_remapping_and_primary_protection(self):
         m = FakeHIDMouse()

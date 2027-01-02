@@ -1,0 +1,34 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lanes Write · Design comparison</title>
+<style>
+@font-face{font-family:Dots;src:url(../web/fonts/LanesDots.ttf)}
+@font-face{font-family:Inter;src:url(../web/fonts/Inter-400-900.woff2)}
+*{box-sizing:border-box}body{--paper:#fff;--bg:#f3f4f6;--line:#dedfe3;--muted:#5d6372;--fg:#171920;--blue:#224adb;--hint:#e8eeff;margin:auto;padding:24px;max-width:1110px;background:var(--bg);color:var(--fg);font:15px/1.55 Inter,Segoe UI,sans-serif}body.dark{--bg:#13151a;--paper:#1f222b;--fg:#f1f3ff;--line:#414451;--muted:#b7bece;--blue:#adc1ff;--hint:#303950}
+header,nav,.row,footer{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header,footer{font:13px Consolas,monospace;color:var(--muted)}header b,h1{font:26px Dots,monospace;color:var(--fg)}header b{margin-right:8px}h1{font-size:38px;margin:32px 0 16px}button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:7px;cursor:pointer;padding:8px 13px}button:hover,button[aria-pressed=true]{background:var(--hint);color:var(--blue);border-color:var(--blue)}.push{margin-left:auto}.cta{color:var(--paper);background:var(--fg)}section{background:var(--paper);border:1px solid var(--line);border-radius:15px;overflow:hidden;margin:20px 0}.row{padding:14px 20px;border-bottom:1px solid var(--line);font-size:14px}.row button{padding:7px 10px}main{display:grid;grid-template-columns:1.8fr 1fr}article,aside{padding:24px;min-width:0}article{font:20px/1.85 Georgia,serif;min-height:310px}aside{border-left:1px solid var(--line);background:color-mix(in srgb,var(--bg) 55%,var(--paper))}small{font:13px Consolas,monospace;letter-spacing:.05em;color:var(--muted)}mark{background:var(--hint);color:inherit;border-bottom:2px solid var(--blue)}p{margin:12px 0}strong{color:var(--blue)}h3{font-size:17px;margin:10px 0}.inline{display:block}.inline aside{border-top:1px solid var(--line)}.inline article{min-height:200px}.split{grid-template-columns:1fr 1fr}.split aside p{font:20px/1.85 Georgia,serif}footer{line-height:1.6} @media(max-width:700px){body{padding:12px}main,.split{display:block}aside{border:0;border-top:1px solid var(--line)}article{min-height:0}article,aside{padding:16px}nav button{font-size:13px;padding:6px}.row{padding:12px}h1{font-size:30px}}
+</style>
+<header><b>LANES</b> TOOLBOX / WRITE <span class="push">PREVIEW</span><button id="theme">Dark mode</button></header>
+<h1>WRITE</h1><nav><button>A · Inline</button><button>B · Review panel</button><button>C · Compare</button></nav>
+<section><div class="row"><b>English · Keep my spelling</b><span class="push">Paste text</span><span> / </span><span>Dictate</span></div>
+<div class="row" id="tone"></div><main></main>
+<div class="row"><span id="summary" role="status"></span><button class="push" id="reset">Reset example</button></div></section>
+<footer>Interactive sample only. No microphone or clipboard access.<span class="push">Desktop &amp; extension concepts</span></footer>
+<script>
+let mode=1,tone=0,done=false;
+const labels=['Check','Polish','More formal','Less formal','Shorten'];
+const lead=['Could you send me','Could you share','Would you please send me','Can you send me','Please send'];
+const main=document.querySelector('main');
+function render(){
+ document.querySelectorAll('nav button').forEach((b,i)=>{b.setAttribute('aria-pressed',i===mode);b.onclick=()=>{mode=i;render()}});
+ document.querySelector('#tone').innerHTML=labels.map((l,i)=>'<button aria-pressed="'+(i===tone)+'">'+l+'</button>').join('');
+ document.querySelectorAll('#tone button').forEach((b,i)=>b.onclick=()=>{tone=i;done=false;render()});
+ const draft='Hi Maya,<p>Could you send me <mark>teh</mark> latest figures by Friday? I need them for the team meeting.</p>Thanks, Alex';
+ const clean='Hi Maya,<p>'+lead[tone]+' the latest figures by Friday'+(tone===4?'.':'?')+' I need them for the team meeting.</p>Thanks, Alex';
+ const fix='<small>SPELLING</small><h3><s>teh</s> &nbsp; → &nbsp; <strong>the</strong></h3><p>The last two letters are reversed.</p>';
+ const cta='<button class="cta" id="accept">'+(mode===2?'Use revision':'Accept spelling')+'</button>';
+ main.className=['inline','','split'][mode];
+ main.innerHTML='<article><small>'+(done?'REVISED':'YOUR DRAFT')+'</small><p>'+(done?clean:draft)+'</p></article><aside>'+(done?'<small>REVIEWED</small><p>Example updated. Reset to try again.</p>':mode===2?'<small>PROPOSED · '+labels[tone].toUpperCase()+'</small><p>'+clean+'</p>'+cta:fix+(tone?'<p>Suggested opening · <strong>'+lead[tone]+'…</strong></p>':'')+cta)+'</aside>';
+ if(!done)document.querySelector('#accept').onclick=()=>{if(mode!==2)tone=0;done=true;render()};
+ document.querySelector('#summary').textContent=done?'Sample updated':'1 spelling issue'+(tone?' · 1 tone suggestion':'');
+}
+document.querySelector('#theme').onclick=e=>{e.target.textContent=document.body.classList.toggle('dark')?'Light mode':'Dark mode'};
+document.querySelector('#reset').onclick=()=>{tone=0;done=false;render()};render()
+</script></html>

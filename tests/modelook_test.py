@@ -101,11 +101,12 @@ spec.loader.exec_module(app)
 api = app.Api()
 from types import SimpleNamespace
 from unittest.mock import patch, Mock
-with patch.object(app.threading,"Thread") as thread, patch.object(lanes,"daemon"), patch.object(lanes,"MODE_HOOKS",[]), \
+with patch.object(app.threading,"Thread") as thread, patch.object(lanes,"daemon", side_effect=lambda **kw: kw["startup"]()), patch.object(app.native_tray.RATE, "recover"), patch.object(lanes,"MODE_HOOKS",[]), \
         patch.object(app.temps,"start"), patch.object(app.fetch,"start"), patch.object(store,"get",return_value=None), \
         patch.object(app.proxies,"start",return_value=None), patch.object(app.torrents,"start"), patch.object(app.phone,"start"):
     api._daemon()
     api._daemon()
+    app.native_tray.RATE.recover.assert_called_once()
     for target in (app.keep_index,app.keep_tidy):
         check("no duplicate "+target.__name__,sum(c.kwargs.get("target") == target for c in thread.call_args_list) <= 1)
 def page_state():

@@ -172,14 +172,74 @@ def _by_libre(src, to, box):
 
 def _by_edge(page, to, box):
     """A page of this PC as a PDF: no scripts, and nothing fetched from the internet."""
+    if box["stop"]:
+        return
+    browser = edge()
+    if not browser:
+        raise ValueError("Microsoft Edge is unavailable for PDF conversion.")
     with tempfile.TemporaryDirectory(prefix="lanes-doc-", ignore_cleanup_errors=True) as tmp:
-        _go([edge(), "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", f"--user-data-dir={tmp}\\profile", "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=127.0.0.1:9",
-             "--no-pdf-header-footer", f"--print-to-pdf={to}", Path(page).as_uri()], box, wait=120)
-        end = time.monotonic() + 10
-        while not (to.exists() and to.stat().st_size) and time.monotonic() < end:
-            time.sleep(.2)
-    if not box["stop"] and (not to.exists() or not to.stat().st_size):
-        raise ValueError("Edge couldn't make a PDF of that file.")
+        cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions",
+               f"--user-data-dir={tmp}\\profile", "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=127.0.0.1:9",
+               "--no-pdf-header-footer", f"--print-to-pdf={to}", Path(page).as_uri()]
+        try:
+            code, detail = _go(cmd, box, wait=120)
+        except OSError:
+            raise ValueError("Windows could not run Edge to create the PDF.") from None
+        if box["stop"]:
+            return
+        # Never forward browser diagnostics, which may include document paths.
+        if code == -1 and detail == "slow":
+            raise ValueError("Edge timed out while creating the PDF.")
+        if code:
+            raise ValueError("Edge exited unsuccessfully while creating the PDF.")
+        _wait_edge_pdf(to, box)
+
+
+def _wait_edge_pdf(to, box):
+    # Edge may return while a child still owns the output or has written only
+    # its header. Wait for a trailer, then validate once on the same handle.
+    end = time.monotonic() + 10
+    failure = "Edge finished without producing a PDF."
+    invalid = "Edge produced an incomplete or unreadable PDF."
+    while not box["stop"]:
+        try:
+            with to.open("rb") as stream:
+                size = stream.seek(0, os.SEEK_END)
+                if size:
+                    failure = invalid
+                    stream.seek(max(0, size - 1024))
+                    if stream.read(1024).rstrip().endswith(b"%%EOF"):
+                        if not box["stop"]:
+                            _validate_edge_pdf(stream, box)
+                        return
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            if not isinstance(exc, PermissionError) and getattr(exc, "winerror", None) not in (32, 33):
+                raise ValueError(invalid) from None
+            failure = "Edge finished but Windows could not open its PDF."
+        if box["stop"]:
+            return
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            raise ValueError(failure)
+        time.sleep(min(.2, remaining))
+
+
+def _validate_edge_pdf(stream, box):
+    from pypdf import PdfReader
+    try:
+        stream.seek(0)
+        if stream.read(5) != b"%PDF-":
+            raise ValueError
+        stream.seek(0)
+        if box["stop"]:
+            return
+        reader = PdfReader(stream, strict=True)
+        if not box["stop"] and (reader.is_encrypted or not len(reader.pages)):
+            raise ValueError
+    except Exception:
+        raise ValueError("Edge produced an incomplete or unreadable PDF.") from None
 
 
 def _open_pdf(src):

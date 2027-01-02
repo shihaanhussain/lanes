@@ -244,6 +244,7 @@ window.Workspace = (() => {
   let metric="cpu", lastRead=-Infinity, pending=false;
   const stats=$("#ws-stats"), memory=$("#ws-memory");
   for(const b of $$("[data-reading]",stats))b.onclick=()=>{metric=b.dataset.reading;readings();};
+  $("canvas",stats).addEventListener("contextrestored",()=>{chart.key=null;readings();});
   // Reuse the existing Home refresh. Only query the process list while this panel is visible.
   async function memoryRows(){
     if(pending||performance.now()-lastRead<15000||!memory.offsetWidth||!window.pywebview?.api)return;
@@ -257,33 +258,42 @@ window.Workspace = (() => {
         const name=r.label||r.name||r.key||"Application";
         return `<div class="ws-app">${icon(r.kind==="window"?"apps":"layers")}<span>${esc(name)}</span>${r.n>1?`<small>${Number(r.n)} processes</small>`:""}<b>${fmtMB(r.ram*1024)}</b></div>`;
       }).join("");
-      $$(".ws-app",memory).forEach(e=>e.remove());
-      memory.insertAdjacentHTML("beforeend",html||'<div class="ws-app">No memory readings available</div>');
+      showMemory(html||'<div class="ws-app">No memory readings available</div>');
     }catch{
-      $$(".ws-app",memory).forEach(e=>e.remove());
-      memory.insertAdjacentHTML("beforeend",'<div class="ws-app">Memory readings unavailable</div>');
+      showMemory('<div class="ws-app">Memory readings unavailable</div>');
     }finally{pending=false;}
+  }
+  function showMemory(html){
+    if(showMemory.html===html)return;
+    $$(".ws-app",memory).forEach(e=>e.remove());
+    memory.insertAdjacentHTML("beforeend",html);
+    showMemory.html=html;
   }
   function chart(value){
     const canvas=$("canvas",stats),ctx=canvas.getContext("2d");
     if(!ctx)return;
-    const css=getComputedStyle(canvas);
+    // History advances in place even when the newest sample is unchanged.
+    const pts=Number.isFinite(value)?HIST[metric]:null;
+    const css=getComputedStyle(canvas),grid=css.getPropertyValue("--line-strong"),ink=css.color;
+    const key=JSON.stringify([metric,grid,ink,pts]);
+    if(chart.key===key)return;
     ctx.clearRect(0,0,1000,180);
-    ctx.strokeStyle=css.getPropertyValue("--line-strong");
+    ctx.strokeStyle=grid;
     ctx.setLineDash([4,6]);
     for(let y=6;y<=174;y+=42){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(990,y);ctx.stroke();}
     ctx.setLineDash([]);
-    if(!Number.isFinite(value))return;
-    const pts=HIST[metric], path=new Path2D();
+    if(!pts){chart.key=key;return;}
+    const path=new Path2D();
     let y=174;
     pts.forEach((v,i)=>{
       y=174-Math.min(100,Math.max(0,v))*1.68;
       path.lineTo(990-(pts.length-1-i)*990/(HMAX-1),y);
     });
-    ctx.strokeStyle=css.color;ctx.lineWidth=2.5;ctx.stroke(path);ctx.lineWidth=1;
+    ctx.strokeStyle=ink;ctx.lineWidth=2.5;ctx.stroke(path);ctx.lineWidth=1;
     path.lineTo(990,174);path.lineTo(990-(pts.length-1)*990/(HMAX-1),174);
-    ctx.fillStyle=css.color;ctx.globalAlpha=.14;ctx.fill(path);ctx.globalAlpha=1;
+    ctx.fillStyle=ink;ctx.globalAlpha=.14;ctx.fill(path);ctx.globalAlpha=1;
     ctx.beginPath();ctx.arc(990,y,5,0,Math.PI*2);ctx.fill();
+    chart.key=key;
   }
   function readings(){
     if(document.hidden||tab!=="overview"||!S?.kpi||!frame.matches(".row:not(.look-on):not(.classic-home)"))return;
@@ -296,7 +306,8 @@ window.Workspace = (() => {
     const hint={cpu:k.threads?k.threads+" threads":"",gpu:Number.isFinite(k.gpu?.temp)?k.gpu.temp+" °C":"",ram:k.ram_total&&Number.isFinite(k.ram_free)?(k.ram_total-k.ram_free).toFixed(1)+" of "+Math.round(k.ram_total)+" GB":""};
     for(const [id] of meters){
       const box=$('[data-reading="'+id+'"]',stats), value=values[id];
-      box.setAttribute("aria-pressed",String(id===metric));
+      const pressed=String(id===metric);
+      if(box.getAttribute("aria-pressed")!==pressed)box.setAttribute("aria-pressed",pressed);
       say($("b",box),Number.isFinite(value)?Math.round(value)+"%":"—");
       say($("small",box),hint[id]);
     }

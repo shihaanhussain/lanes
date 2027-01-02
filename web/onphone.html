@@ -27,6 +27,14 @@ form { display: flex; gap: 8px; margin-top: 12px; } input:not([type=range]) { fl
 #join form { flex-direction: column; gap: 10px; margin-top: 24px; } #join label { font-size: 15px; color: var(--muted); } #join input { display: block; width: 100%; margin-top: 6px; color: var(--ink); font-size: 18px; } #join .big { margin-top: 10px; }
 #say { position: sticky; top: 10px; z-index: 2; margin: 0 0 14px; padding: 12px 16px; border-radius: 15px; background: var(--ink); color: var(--page); } .bad { color: var(--down); }
 footer { margin-top: 34px; } footer .txt { padding: 0; color: var(--muted); }
+#remote { margin-top:18px; padding:16px; background:var(--soft); border-radius:10px; font:15px/1.4 ui-monospace,monospace }
+#remote h2 { margin:0; color:inherit } #remote .txt { color:var(--down) }
+#slide-number { font-size:26px; font-weight:bold; margin:10px 0; display:block }
+#slide-keys,#slide-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0 }
+#slide-keys button,#slide-grid button { padding:10px; border:1px solid var(--ink); border-radius:6px; color:inherit; background:transparent; min-height:56px; overflow-wrap:anywhere }
+#slide-keys button:last-child,#slide-grid button[aria-current=true] { background:var(--ink); color:var(--page) }
+#remote[data-layout=pad] #slide-keys button { min-height:145px }
+#slide-grid { max-height:36vh; overflow:auto } #slide-grid:empty { display:none } #slide-notes { white-space:pre-line; max-height:28vh; overflow:auto }
 </style>
 </head>
 <body>
@@ -38,6 +46,13 @@ footer { margin-top: 34px; } footer .txt { padding: 0; color: var(--muted); }
 </section>
 <section id="home" hidden>
   <h1 id="pc">Your PC</h1><p id="how">Looking for your PC…</p>
+  <section id="remote" hidden aria-label="Presentation remote">
+    <div class="row"><div><h2 id="slide-style"></h2></div><button id="slide-stop" class="txt">Stop remote</button></div>
+    <div aria-live="polite"><span id="slide-number"></span><b id="slide-title"></b></div>
+    <p id="slide-notes"></p><p id="slide-next"></p>
+    <div id="slide-keys"><button id="slide-prev">← Previous</button><button id="slide-forward">Next →</button></div>
+    <div id="slide-grid"></div><small id="slide-life"></small>
+  </section>
   <div id="inbox"></div>
   <button class="big" id="send">Send files to the PC</button><input type="file" id="files" multiple hidden>
   <div id="going" hidden><div class="row"><div><b class="one" id="going-name"></b><div class="bar"><i id="going-bar"></i></div><small id="going-note"></small></div><button class="txt" id="going-stop">Stop</button></div></div>
@@ -73,6 +88,7 @@ function forget() {
   const job = going;
   going = null;
   if (job) { job.stop = job.forgotten = true; job.c?.abort(); job.x?.abort(); try { job.awake?.release(); } catch {} }
+  drawSlides(null);
   key = now = null; busy.clear(); volBusy = 0; hold = 0;
   $("going").hidden = true; $("send").disabled = false;
   $("pc").textContent = "Your PC"; $("how").textContent = "Looking for your PC…";
@@ -106,8 +122,68 @@ const row = (title, note, button, run, k, lock) => {
   };
   r.append(d, b); return r;
 };
+let slideTimer = 0, stoppedGrant = "";
+function drawSlides(s) {
+  clearTimeout(slideTimer);
+  const el = $("remote"), grid = $("slide-grid");
+  const remaining = s ? s.expires - Date.now() : 0;
+  if (!(remaining > 0) || s.grant === stoppedGrant) s = null;
+  el.hidden = !s;
+  if (!s) {
+    jumpToSlide = () => {};
+    if (now) delete now.slides;
+    grid.replaceChildren?.(); delete grid.dataset.v;
+    for (const id of ["slide-title", "slide-notes", "slide-next", "slide-number"]) $(id).textContent = "";
+    for (const id of ["slide-prev", "slide-forward", "slide-stop"]) $(id).onclick = null;
+    return;
+  }
+  slideTimer = setTimeout(() => drawSlides(null), remaining);
+  el.dataset.layout = s.layout;
+  $("slide-style").textContent = {pad:"Thumb pad", cues:"Speaker cues", grid:"Slide grid"}[s.layout];
+  $("slide-number").textContent = "Slide " + s.slide + " / " + s.count;
+  $("slide-title").textContent = s.title || "";
+  $("slide-notes").textContent = s.layout === "cues" ? s.notes || "No notes for this slide." : "";
+  $("slide-next").textContent = s.upcoming ? "Next · " + s.upcoming : "";
+  $("slide-life").textContent = "Stops after 2 min idle · " + Math.ceil(remaining / 1000) + "s left";
+  const move = async target => {
+    if (!key || now?.slides !== s || busy.has("slides") || !s.revision) return;
+    busy.add("slides");
+    try { await act("slides", { grant:s.grant, revision:s.revision, target }); }
+    finally { busy.delete("slides"); look(); }
+  };
+  $("slide-prev").disabled = !s.revision || s.slide <= 1;
+  $("slide-forward").disabled = !s.revision || s.slide >= s.count;
+  $("slide-prev").onclick = () => move(s.slide - 1);
+  $("slide-forward").onclick = () => move(s.slide + 1);
+  $("slide-stop").onclick = async () => {
+    if (now?.slides !== s) return;
+    ++lookRev;
+    stoppedGrant = s.grant;
+    drawSlides(null);
+    if (!await act("slides", { grant:s.grant, stop:true })) {
+      say("Stop not confirmed. Stop on the PC.", true);
+      look();
+    }
+  };
+  list(grid, (s.titles || []).map((title, i) => [title, i+1, s.slide, s.grant, s.revision]), ([title, i]) => {
+    const b = make("button", "", i + (title ? " · " + title : ""));
+    b.dataset.k = String(i);
+    b.setAttribute("aria-current", String(i === s.slide));
+    b.disabled = !s.revision || i === s.slide;
+    b.onclick = () => {
+      const current = now?.slides;
+      if (current && current.grant === s.grant && current.revision === s.revision) jumpToSlide(i);
+    };
+    return b;
+  });
+  jumpToSlide = move;
+}
+let jumpToSlide = () => {};
+document.addEventListener("visibilitychange", () => { if (document.hidden) drawSlides(null); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && now?.slides) $("slide-stop").click(); });
 function draw() {
   const s = now;
+  drawSlides(document.hidden ? null : s.slides);
   $("pc").textContent = s.pc;
   $("how").textContent = s.game ? "In a game. Most things wait until it ends." : s.kpi ? `Processor ${Math.round(s.kpi.cpu)}%${s.kpi.free ? `, ${Math.round(s.kpi.free)} GB of memory free` : ""}` : "Connected";
   document.querySelectorAll("[data-has]").forEach(e => { e.hidden = !s.rights.includes(e.dataset.has); });
@@ -133,14 +209,16 @@ function draw() {
 const loud = v => { $("vol").value = v; $("vol-bar").style.width = v + "%"; $("vol-now").textContent = v; };
 async function look() {
   clearTimeout(timer); timer = 0; if (!key || document.hidden) return;
-  const mine = ++lookRev;
+  const mine = ++lookRev, sentAt = Date.now();
   try {
     const r = await ask("now");
     if (mine !== lookRev || !key) return;
+    if (r.slides) r.slides.expires = sentAt + r.slides.seconds * 1000;
     now = r; draw(); if ($("say").dataset.lost) { delete $("say").dataset.lost; say(""); }
   } catch (e) {
     if (e.revoked) { say(e.message, true); return; }
     if (mine !== lookRev || !key) return;
+    drawSlides(null);
     if (e instanceof TypeError || e.status) { $("say").dataset.lost = 1; say("Can't reach the PC. Is Lanes open, and is this phone on the home Wi-Fi?", true); } else say(e.message, true);
   }
   if (key && !document.hidden && mine === lookRev) { clearTimeout(timer); timer = setTimeout(look, 3000); }

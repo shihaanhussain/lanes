@@ -1,5 +1,5 @@
 // Convert: a list of files, what each should become, and one button.
-const CV = { s: null, sig: "", helper: "" };
+const CV = { s: null, crop: null, sig: "", helper: "" };
 const CV_Q = { high: "High quality", medium: "Medium quality", small: "Small files" };
 const CV_SIDE = { 0: "Full size", 3840: "Up to 4K", 1920: "Up to 1920", 1280: "Up to 1280" };
 const CV_NAME = { DOCX: "Word (DOCX)", DOC: "Old Word (DOC)", XLSX: "Excel (XLSX)", XLS: "Old Excel (XLS)", PPTX: "PowerPoint (PPTX)", PPT: "Old PowerPoint", TXT: "Plain text", HTML: "Web page" };
@@ -23,18 +23,20 @@ function cvDraw() {
   $("#cv-need").hidden = s.ffmpeg || !rows.some(r => ["audio", "video"].includes(r.kind));
   $("#cv-office").hidden = !rows.some(r => r.short); $("#cv-libre").disabled = !!h.busy; $("#cv-libre").textContent = h.busy === "libreoffice" ? "Getting it…" : "Get LibreOffice…";
   $("#cv-get").disabled = !!h.busy; $("#cv-get").textContent = h.busy === "ffmpeg" ? "Getting it…" : "Get ffmpeg…";
-  const sig = JSON.stringify(rows.map(r => [r.id, r.to, r.can, r.name, r.size, r.kind]));
+  const sig = JSON.stringify(rows.map(r => [r.id, r.to, r.can, r.name, r.size, r.kind, r.media_box]));
   if (sig !== CV.sig) {  // the list itself changed; otherwise only the last column moves
     CV.sig = sig; const had = document.activeElement?.dataset?.to;
-    $("#cv-list").innerHTML = rows.map(r => { const live = ["waiting", "working"].includes(r.state), id = esc(r.id); return `<div class="cv-r" data-id="${id}">${r.kind === "audio" ? icon("music") : ["doc", "sheet", "slides"].includes(r.kind) ? icon("file") : `<span class="fx-t" data-cvpic="${id}"></span>`}<span><b title="${esc(r.name)}">${esc(r.name)}</b><small>${{ image: "Picture", audio: "Sound", video: "Video", doc: "Document", sheet: "Spreadsheet", slides: "Slides", pdf: "PDF" }[r.kind]} · ${fmtB(r.size)}</small></span>
+    $("#cv-list").innerHTML = rows.map(r => { const live = ["waiting", "working"].includes(r.state), id = esc(r.id); return `<div class="cv-r" data-id="${id}">${r.kind === "audio" ? icon("music") : ["doc", "sheet", "slides"].includes(r.kind) ? icon("file") : `<span class="fx-t" data-cvpic="${id}"></span>`}<span><b title="${esc(r.name)}">${esc(r.name)}</b><small>${{ image: "Picture", audio: "Sound", video: "Video", doc: "Document", sheet: "Spreadsheet", slides: "Slides", pdf: "PDF" }[r.kind]} · ${fmtB(r.size)}${r.media_box ? " · Crop "+esc(r.media_box.slice(2).join(" × ")) : ""}</small>${r.kind==="video" || /\.gif$/i.test(r.name) ? '<button class="btn sm" data-media-crop="'+id+'">Crop…</button>' : ""}</span>
       <label class="cv-to">to<select class="field" data-to="${id}" aria-label="What ${esc(r.name)} becomes" ${live ? "disabled" : ""}>${cvKinds(r)}</select></label><span class="cv-st"></span><button class="cv-x" data-rm="${id}" aria-label="Take ${esc(r.name)} off the list" ${live ? "disabled" : ""}>×</button></div>`; }).join("");
-    CV.nodes = $$(".cv-r", $("#cv-list")).map(row => ({ status: $(".cv-st", row), to: $("select", row), remove: $("[data-rm]", row) }));
+    CV.nodes = $$(".cv-r", $("#cv-list")).map(row => ({ status: $(".cv-st", row), to: $("select", row), crop: $("[data-media-crop]", row), remove: $("[data-rm]", row) }));
     if (had) CV.nodes.find(n => n.to.dataset.to === had)?.to.focus({ preventScroll: true });
     $$("[data-cvpic]").forEach(async e => { const u = await api.convert_picture(+e.dataset.cvpic).catch(() => ""); if (u) e.style.backgroundImage = `url("${u}")`; });
   }
   rows.forEach((r, i) => {
     const { status, to, remove } = CV.nodes[i], live = ["waiting", "working"].includes(r.state);
     if (to.disabled !== live) to.disabled = remove.disabled = live;
+    const cropButton=CV.nodes[i].crop;
+    if(cropButton) {cropButton.hidden=r.state==="done";cropButton.disabled=s.running;}
     setVal(status, cvState(r));
     status.classList.toggle("bad", r.state === "failed");
   });
@@ -43,7 +45,9 @@ function cvDraw() {
   $("#cv-start").disabled = !!CV.starting || (!s.running && !todo.length); $("#cv-start").classList.toggle("primary", !s.running);
   $("#cv-quality").textContent = CV_Q[s.options.quality];
   $("#cv-folder").textContent = s.options.folder ? `Save to ${s.options.folder.replace(/\\+$/, "").split("\\").pop()}` : "Save next to the originals"; $("#cv-folder").title = s.options.folder;
-  $("#cv-more").textContent = CV_SIDE[s.options.side] + (s.options.clean ? ", details removed" : "");
+  if (!rows.length) CV.crop=null;
+  const cropSize=s.running ? s.crop : CV.crop?.size;
+  $("#cv-more").textContent = (cropSize ? "Center crop "+cropSize.join(" × ") : CV_SIDE[s.options.side] ?? `Up to ${s.options.side} px`) + (s.options.clean ? ", details removed" : "");
   $("#cv-more").disabled = $("#cv-quality").disabled = $("#cv-folder").disabled = $("#cv-clear").disabled = s.running;
   const did = rows.filter(r => r.state === "done"), was = did.reduce((a, r) => a + r.size, 0), now = did.reduce((a, r) => a + r.after, 0);
   setVal($("#cv-said"), s.waiting ? "Waiting for your game to end" : !s.running && did.length && now < was ? `${fmtB(was - now)} smaller than the originals` : "");
@@ -55,15 +59,57 @@ cvPage.addEventListener("dragover", e => { if (e.dataTransfer.types.includes("Fi
 for (const t of ["dragleave", "drop"]) cvPage.addEventListener(t, () => cvDrop.classList.remove("over"));  // the paths come from Windows: see filesDropped
 $("#cv-get").onclick = async e => { if (await busy(e.currentTarget, async () => { const why = await getHelper("ffmpeg"); if (why) toast(why); return 1; })) loadConvert(); };
 $("#cv-libre").onclick = async e => { if (await busy(e.currentTarget, async () => { const why = await getHelper("libreoffice"); if (why) toast(why); return 1; })) loadConvert(); };
-$("#cv-more").onclick = e => { const set = (k, v) => async () => { await call("convert_option", k, v); loadConvert(); };
-  popMenu(e.currentTarget, [{ head: "Longest side of pictures and video" }, ...[0, 3840, 1920, 1280].map(n => ({ label: CV_SIDE[n], on: CV.s.options.side === n, run: set("side", n) })), "-", { label: "Remove hidden details, like the place", on: CV.s.options.clean, run: set("clean", !CV.s.options.clean) }]); };
+$("#cv-more").onclick = e => {
+  const set = (k,v) => async () => {
+    const why = await call("convert_option", k, v);
+    if (why) toast(why);
+    else if(k==="side") CV.crop=null;
+    loadConvert();
+  };
+  const side = CV.s.options.side;
+  const custom = async () => {
+    const reply = await modal({title:"Custom size",ok:"Use size",
+      body:"Limit the longest side of pictures and video without enlarging them. Use an even number from 64 to 8192.",
+      fields:[{label:"Longest side in pixels",value:String(side || 1920)}]});
+    if (!reply) return;
+    const text = reply[0].trim(), pixels = Number(text);
+    if (!/^[0-9]{2,4}$/.test(text) || pixels<64 || pixels>8192 || pixels%2)
+      return toast("Enter an even number from 64 to 8192.");
+    await set("side",pixels)();
+  };
+  const exact = async () => {
+    const pending=CV.s.rows.filter(r=>["ready","failed","stopped"].includes(r.state));
+    if(!pending.length || pending.some(r=>r.kind!=="image" || r.to==="ICO" || /\.ico$/i.test(r.name)))
+      return toast("Choose a batch of still pictures without icons first.");
+    const size=CV.crop?.size || [1280,720];
+    const reply=await modal({title:"Exact center crop",ok:"Use crop",
+      body:"Trim edges and resize still pictures for this batch only. Smaller pictures and animations will show as failed. Retrying uses normal sizing unless you choose a crop again. Convert camera files to PNG first. Use even sizes from 64 to 8192 pixels, up to 16 megapixels.",
+      fields:[{label:"Width in pixels",value:String(size[0])},{label:"Height in pixels",value:String(size[1])}]});
+    if(!reply)return;
+    const dims=reply.map(v=>Number(v.trim()));
+    if(reply.some(v=>!/^[0-9]{2,4}$/.test(v.trim())) || dims.some(n=>n<64 || n>8192 || n%2) || dims[0]*dims[1]>16000000)
+      return toast("Use even dimensions from 64 to 8192 pixels, up to 16 megapixels.");
+    CV.crop={size:dims,ids:pending.map(r=>r.id)};
+    cvDraw();
+  };
+  popMenu(e.currentTarget, [{head:"Picture and video size"},
+    ...[0,3840,1920,1280].map(n=>({label:CV_SIDE[n],on:!CV.crop && side===n,run:set("side",n)})),
+    {label:CV_SIDE[side]?"Custom size…":`Custom size · ${side} px`,on:!CV.crop && !CV_SIDE[side],run:custom},
+    {label:"Exact center crop…",on:!!CV.crop,run:exact},
+    "-",{label:"Remove hidden details, like the place",on:CV.s.options.clean,run:set("clean",!CV.s.options.clean)}]);
+};
 $("#cv-start").onclick = async e => {
   const b = e.currentTarget;
   if (!CV.s || CV.starting) return;
   CV.starting = b.disabled = true;
   try {
     if (CV.s.running) await call("convert_stop");
-    else { const why = await call("convert_start"); if (why) toast(why); }
+    else {
+      const crop=CV.crop;
+      const why=crop ? await call("convert_start",crop.size,crop.ids) : await call("convert_start");
+      if(why)toast(why);
+      else if(CV.crop===crop)CV.crop=null;
+    }
     await loadConvert();
   } finally {
     CV.starting = false;
@@ -90,6 +136,22 @@ $("#cv-list").addEventListener("change", async e => {
 $("#cv-list").addEventListener("click", e => {
   const b = e.target.closest("button"), d = b?.dataset; if (!d) return;
   busy(b, async () => {
+    if (d.mediaCrop) {
+      const row = CV.s.rows.find(r=>r.id===Number(d.mediaCrop));
+      if (!row || CV.s.running) return;
+      if (!window.openMediaCrop) {
+        const style=document.createElement("link");
+        style.rel="stylesheet";style.href="media_crop.css";document.head.append(style);
+        await new Promise(resolve=>{
+          const script=document.createElement("script");
+          script.src="media_crop.js";
+          script.onload=script.onerror=resolve;
+          document.head.append(script);
+        });
+      }
+      if (!window.openMediaCrop) return toast("Couldn't load Crop. Try again.");
+      return window.openMediaCrop(row);
+    }
     if (d.rm) { await call("convert_remove", +d.rm); return loadConvert(); }
     const id = d.open || d.show; if (id) { const why = await call("convert_open", +id, !!d.show); if (why) toast(why); }
   });

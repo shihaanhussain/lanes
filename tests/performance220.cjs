@@ -4,7 +4,7 @@ const vm = require("node:vm");
 
 async function main() {
   const html = fs.readFileSync(require.resolve("../web/index.html"), "utf8");
-  assert.match(html, /id="performance220-help">[^<]*30 seconds[^<]*suspension fails[^<]*10-minute/);
+  assert.match(html, /id="performance220-help">[^<]*30 seconds[^<]*suspension fails[^<]*9 minutes 55 seconds/);
   const window = new EventTarget(), document = new EventTarget(), checkbox = new EventTarget();
   const status = {textContent: ""};
   const row = {hidden: true, querySelector: s => s === "input" ? checkbox : status};

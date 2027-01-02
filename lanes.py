@@ -19,7 +19,7 @@ NEVER_TOUCH programs are never paused or trimmed (safe with anti-cheat).
 import re
 import ctypes, json, os, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from functools import cache
 
 import psutil
@@ -724,9 +724,11 @@ def estimate(job, stats):
     return stats.get(job["kind"], DEFAULT_GB.get(job["kind"], FALLBACK_GB))
 
 
-def base_reserve():
+def base_reserve(total_bytes=None):
     """RAM always kept free: RESERVE_GB, or a quarter of the PC's RAM where that is less (an 8 GB PC keeps 2)."""
-    return min(RESERVE_GB, psutil.virtual_memory().total / GB * 0.25)
+    if total_bytes is None:
+        total_bytes = psutil.virtual_memory().total
+    return min(RESERVE_GB, total_bytes / GB * 0.25)
 
 
 def _job_ok(j, stem=None):
@@ -964,16 +966,19 @@ _RIOT = [0.0, frozenset()]
 _TOUCHED = {}  # pid -> when Lanes changed it; a pid whose process started later is a different program
 
 
+class _UnicodeString(ctypes.Structure):
+    _fields_ = [("Length", ctypes.c_ushort), ("MaximumLength", ctypes.c_ushort), ("Buffer", ctypes.c_void_p)]
+
+
+class _ImageNameInfo(ctypes.Structure):
+    _fields_ = [("ProcessId", ctypes.c_void_p), ("ImageName", _UnicodeString)]
+
+
 def _image_path(pid):
     """A process's exe path from the system's own table (NtQuerySystemInformation 88), without opening the
     process: nothing an anti-cheat could see as another program reaching into it. '' if Windows won't say."""
-    class UStr(ctypes.Structure):
-        _fields_ = [("Length", ctypes.c_ushort), ("MaximumLength", ctypes.c_ushort), ("Buffer", ctypes.c_void_p)]
-
-    class Info(ctypes.Structure):
-        _fields_ = [("ProcessId", ctypes.c_void_p), ("ImageName", UStr)]
     buf = ctypes.create_unicode_buffer(1024)
-    info = Info(pid, UStr(0, ctypes.sizeof(buf), ctypes.addressof(buf)))
+    info = _ImageNameInfo(pid, _UnicodeString(0, ctypes.sizeof(buf), ctypes.addressof(buf)))
     r = ctypes.windll.ntdll.NtQuerySystemInformation(88, ctypes.byref(info), ctypes.sizeof(info), None)
     return buf.value if r == 0 else ""
 
@@ -1097,16 +1102,50 @@ def foreground_pid():
 _FRONT, _OWN = [0], [0.0, set()]
 
 
+def _front_tree():
+    """Identify Lanes windows for foreground tracking without sampling every process's resource use."""
+    import struct
+    # SystemBasicProcessInformation (Windows 11 build 26100.4770 and later).
+    # Only use the 64-bit layout here. Older systems, very large process lists
+    # and incomplete replies keep the existing psutil lookup.
+    if ctypes.sizeof(ctypes.c_void_p) != 8:
+        return _own_tree()
+    buf, size = ctypes.create_string_buffer(256 << 10), ctypes.c_ulong()
+    try:
+        status = ctypes.windll.ntdll.NtQuerySystemInformation(252, buf, len(buf), ctypes.byref(size))
+    except (AttributeError, OSError):
+        return _own_tree()
+    if status or size.value > len(buf):
+        return _own_tree()
+    off, family = 0, {}
+    while off + 48 <= size.value:
+        nxt, pid, parent, seq = struct.unpack_from("<I4xQQQ", buf, off)
+        if pid in family:
+            break
+        # Use the process sequence number in place of the creation time for PID reuse.
+        family[pid] = (None, 0, 0, parent, seq)
+        if not nxt:
+            me = os.getpid()
+            if me in family:
+                return {me, *_descendants([me], family)}
+            break
+        if nxt < 48:
+            break
+        off += nxt
+    return _own_tree()
+
+
 def front_pid():
     """The app the user is working in: the window in front, or, while that is Lanes' own window (they just
     clicked a button in it), the app that was in front before. Without this, pressing Free RAM or Ease all in
     Lanes would treat the game behind it as a background app."""
     fg = foreground_pid()
-    if time.monotonic() - _OWN[0] > 5:
-        _OWN[:] = [time.monotonic(), _own_tree()]
-    if fg and fg not in _OWN[1]:
-        _FRONT[0] = fg
-        return fg
+    if fg and fg != os.getpid():
+        if time.monotonic() - _OWN[0] > 5:
+            _OWN[:] = [time.monotonic(), _front_tree()]
+        if fg not in _OWN[1]:
+            _FRONT[0] = fg
+            return fg
     return _FRONT[0] if _FRONT[0] and psutil.pid_exists(_FRONT[0]) else fg
 
 
@@ -1388,25 +1427,32 @@ def _own_tree():
         return {me.pid}
 
 
-def _snapshot(family=False, session=None):
+_snapshot_bytes = 1 << 20
+
+
+def _snapshot(family=False, session=None, *, include_session=False):
     """{pid: (exe name, CPU time in 100 ns units, RAM bytes)} for every process from one NtQuerySystemInformation
     call, the way Task Manager reads it. Opening each process instead costs 10-20 ms apiece on a busy PC.
     family: each entry also carries (parent pid, start time in Windows' 100 ns units).
-    session: include only processes in this Windows session."""
+    session: include only processes in this Windows session.
+    include_session: append the session ID to each returned row."""
     import struct
-    nt, size = ctypes.windll.ntdll, ctypes.c_ulong(0)
-    buf = None
+    global _snapshot_bytes
+    # Large process lists would otherwise require two native scans every time.
+    # Keep just a bounded size hint. Each caller owns its buffer and takes a fresh reading.
+    nt, size = ctypes.windll.ntdll, ctypes.c_ulong(_snapshot_bytes)
     for _ in range(5):  # the list can grow between asking for its size and reading it
         need = max(size.value, 1 << 20) + (64 << 10)
         buf = ctypes.create_string_buffer(need)
         r = nt.NtQuerySystemInformation(5, buf, need, ctypes.byref(size)) & 0xFFFFFFFF
         if r == 0:
+            _snapshot_bytes = min(size.value, 8 << 20)
             break
         if r != 0xC0000004:  # STATUS_INFO_LENGTH_MISMATCH: try again with the size Windows gave
             return {}
     else:
         return {}
-    out, off, raw = {}, 0, buf.raw
+    out, off, raw = {}, 0, buf
     while True:  # SYSTEM_PROCESS_INFORMATION, 64-bit layout
         nxt = struct.unpack_from("<I", raw, off)[0]
         if session is None or struct.unpack_from("<I", raw, off + 100)[0] == session:
@@ -1418,6 +1464,8 @@ def _snapshot(family=False, session=None):
             out[pid] = (name, user + kern, ram)
             if family:
                 out[pid] += (struct.unpack_from("<Q", raw, off + 88)[0], struct.unpack_from("<q", raw, off + 32)[0])
+            if include_session:
+                out[pid] += (struct.unpack_from("<I", raw, off + 100)[0],)
         if not nxt:
             return out
         off += nxt
@@ -1696,6 +1744,16 @@ def _rules210_snapshot():
     return (_snapshot(session=session) or None) if session > 0 else None
 
 
+def _ordinary_image(pid, name):
+    """Shared image filters only. Session checks are still required."""
+    low = name.lower()
+    if pid in riot_pids() or low.startswith(RIOT_NAMES) or low.startswith(NOT_SAFE) or pid in (0, 4):
+        return False
+    c = _IMG.get(pid)
+    path = c[1] if c and c[0].lower() == low else _image_path(pid).lower()
+    return bool(path) and not _in_windows(path)
+
+
 def _closable(pid, name):
     """May Lanes freeze or end this process? Judged without opening it: by name, by the folder its exe is in
     (from the system's own table) and by whose session it runs in.
@@ -1703,14 +1761,7 @@ def _closable(pid, name):
     another user's programs (not in this desktop session: antivirus, VPN and backup services live there).
     A program that only borrows a Windows name (svchost.exe somewhere else) is not Windows' own: it counts
     as an ordinary program, so it is shown and can be closed."""
-    low = name.lower()
-    if pid in riot_pids() or low.startswith(RIOT_NAMES) or low.startswith(NOT_SAFE) or pid in (0, 4):
-        return False
-    c = _IMG.get(pid)
-    path = c[1] if c and c[0].lower() == low else _image_path(pid).lower()
-    if not path or _in_windows(path):
-        return False
-    return _session(pid) == _session(os.getpid())
+    return _ordinary_image(pid, name) and _session(pid) == _session(os.getpid())
 
 
 # Never listed anywhere, not even as a locked row: anti-cheat, and everything of Riot's.
@@ -1914,13 +1965,28 @@ def apps(*, home_memory=False):
     programs, shown the way Task Manager shows them but with nothing to press. Riot, Vanguard and other
     anti-cheat are in neither list. Home needs only the five largest groups, without CPU sampling or icons."""
     if home_memory:
-        a, b = {}, _snapshot()
+        family = _snapshot(family=True, include_session=True)
+        if not family:
+            return []
+        # The memory sample already contains the WebView tree. Avoid enumerating
+        # every process again via psutil, and compare start times for reused PIDs.
+        me = os.getpid()
+        own = {me, *_descendants([me], family)} if me in family else _own_tree()
+        a, b = {}, {pid: row[:3] for pid, row in family.items()}
+        # This display has no process actions. Group by SessionId from the
+        # same reading as RAM instead of two live Win32 calls per candidate.
+        def ordinary(pid, name):
+            if me not in family:
+                return _closable(pid, name)
+            return family[pid][5] == family[me][5] and _ordinary_image(pid, name)
     else:
+        ordinary = _closable
         a, t0 = _snapshot(), time.perf_counter()
         time.sleep(0.5)
         b, t1 = _snapshot(), time.perf_counter()
         span = (t1 - t0) * 1e7 * (psutil.cpu_count() or 1)
-    wins, own = _windows_by_pid(), _own_tree()
+        own = _own_tree()
+    wins = _windows_by_pid()
     riot_pids(b)  # refreshes the exe paths _closable reads
     groups, hidden, system = {}, set(), {}
     for pid, (name, cpu, ram) in b.items():
@@ -1931,7 +1997,7 @@ def apps(*, home_memory=False):
         if polite:
             if pid not in wins:
                 continue  # its helpers and background parts stay untouched; only its windows are listed
-        elif not _closable(pid, name):
+        elif not ordinary(pid, name):
             hidden.add(key)  # judged by name, folder and session alone: Lanes doesn't open these at all
             if pid in _RIOT[1] or key.startswith(ANTICHEAT):
                 continue
@@ -2372,6 +2438,7 @@ def _lanes_alive(pid, state):
 
 
 WATCH_EVERY = 20  # seconds between checks that the crash watcher is still there
+_WATCH_PENDING = [0]  # startup deadline while waiting for the first watcher note
 _WATCH_T = [None]  # when it was last started or checked; None: this process has no watcher (tests, one-off commands)
 
 
@@ -2391,20 +2458,65 @@ def keep_watched():
     if _WATCH_T[0] is None or time.monotonic() - _WATCH_T[0] < WATCH_EVERY:
         return
     _WATCH_T[0] = time.monotonic()
-    if not _watched():
+    if _watched():
+        _WATCH_PENDING[0] = 0
+    elif _WATCH_T[0] >= _WATCH_PENDING[0]:
         log("the crash watcher was gone: started again")
         spawn_watcher()
 
 
 def watch(pid):
+    """A delayed start or a missed watcher note can launch two workers. Only one owns recovery."""
+    with _ownership(rf"Local\LanesWatcher-{pid}", 0) as acquired:
+        if acquired:
+            return _watch_parent(pid)
+
+
+@contextmanager
+def _ownership(name, timeout):
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    k.CreateMutexW.restype = wintypes.HANDLE
+    handle = k.CreateMutexW(None, False, name)
+    if not handle:
+        log(f"watcher mutex unavailable: {ctypes.get_last_error()}")
+        yield False
+        return
+    h = wintypes.HANDLE(handle)
+    try:
+        result = k.WaitForSingleObject(h, timeout)
+        if result not in (0, 128):  # acquired or abandoned
+            if result != 258 or timeout:
+                log(f"watcher mutex wait failed: {ctypes.get_last_error()}")
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            k.ReleaseMutex(h)
+    finally:
+        k.CloseHandle(h)
+
+
+def _recovery_guard():
+    # A retiring watcher and its replacement daemon must never restore in parallel.
+    # Take this only for the state transition, never while waiting for parent exit.
+    import hashlib
+    profile = os.path.normcase(os.path.realpath(HOME))
+    key = hashlib.sha256(os.fsencode(profile)).hexdigest()
+    return _ownership(rf"Local\LanesRecovery-{key}", 60000)
+
+
+def _watch_parent(pid):
     """Separate process: wait for Lanes (pid) to exit; if it died without cleaning up, clean up for it."""
+    initial = load(STATE, {})
+    if initial.get("daemon_pid") not in (pid, None):
+        return
     try:
         save(HOME / "watcher.json", {"pid": os.getpid(), "of": pid, "born": psutil.Process().create_time()})
     except OSError as e:
         log(f"watcher note: {e!r}")
-    initial = load(STATE, {})
-    if initial.get("daemon_pid") not in (pid, None):
-        return
     born = initial.get("daemon_born")
     try:
         parent = psutil.Process(pid)
@@ -2414,6 +2526,12 @@ def watch(pid):
         pass
     except psutil.Error:
         return  # a failed wait is not proof of exit
+    with _recovery_guard() as acquired:
+        if acquired:
+            _recover_after_exit(pid, born)
+
+
+def _recover_after_exit(pid, born):
     current = load(STATE, {})
     if current.get("daemon_pid") not in (pid, None) or (
             current.get("daemon_pid") == pid and born and current.get("daemon_born") != born):
@@ -2493,10 +2611,14 @@ def watch(pid):
         if load(STATE, {}).get("daemon_pid") in (pid, None):  # a new Lanes may have started meanwhile: its notes stay
             save(STATE, {**old, **pending, "profile": None,
                          "session": None, "daemon_pid": None})
+            return pending
 
 
 def spawn_watcher():
     _WATCH_T[0] = time.monotonic()
+    # Accelerated checks can run before a detached launch has imported Lanes.
+    # Once the note appears, a dead worker is replaced on the very next check.
+    _WATCH_PENDING[0] = _WATCH_T[0] + 20
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, "--watch", str(os.getpid())]
     else:
@@ -2509,22 +2631,38 @@ def spawn_watcher():
     try:
         subprocess.Popen(line, creationflags=subprocess.CREATE_NO_WINDOW, close_fds=True)
     except OSError as e:
+        _WATCH_PENDING[0] = 0
         log(f"watcher: {e}")
 
 
-def daemon(app_rules=None, studio_rules=None):
+def daemon(app_rules=None, studio_rules=None, startup=None):
     HOME.mkdir(parents=True, exist_ok=True)
     QUEUE.mkdir(exist_ok=True)
-    old = load(STATE, {})
-    if not isinstance(old, dict):
-        old = {}
-    if old.get("daemon_pid") and old["daemon_pid"] != os.getpid() and _lanes_alive(old["daemon_pid"], old):
-        sys.exit(f"Lanes daemon already running (pid {old['daemon_pid']}).")
-    _MODE_IDS.clear()
-    _DAEMON_BORN[0] = psutil.Process().create_time()
-    pending = recover(old)
-    save(STATE, {**old, **pending, "t": time.time(),
-                 "daemon_pid": os.getpid()})
+    with _recovery_guard() as acquired:
+        if not acquired:
+            raise RuntimeError("Cannot start Lanes while recovery ownership is unresolved")
+        old = load(STATE, {})
+        if not isinstance(old, dict):
+            old = {}
+        if old.get("daemon_pid") and old["daemon_pid"] != os.getpid() and _lanes_alive(old["daemon_pid"], old):
+            sys.exit(f"Lanes daemon already running (pid {old['daemon_pid']}).")
+        _MODE_IDS.clear()
+        _DAEMON_BORN[0] = psutil.Process().create_time()
+        previous = old.get("daemon_pid")
+        reused = previous == os.getpid() and old.get("daemon_born") and old["daemon_born"] != _DAEMON_BORN[0]
+        if type(previous) is int and previous > 0 and (previous != os.getpid() or reused):
+            # Startup won the lock before the outgoing watcher. Finish the
+            # same device and mode teardown before replacing its ownership.
+            pending = _recover_after_exit(previous, old.get("daemon_born"))
+            old = load(STATE, {})
+            if pending is None or not isinstance(old, dict) or old.get("daemon_pid") is not None:
+                raise RuntimeError("Previous Lanes recovery did not finish")
+        else:
+            pending = recover(old)
+        if startup is not None:
+            startup()
+        save(STATE, {**old, **pending, "t": time.time(),
+                     "daemon_pid": os.getpid()})
     spawn_watcher()  # and if this Lanes is force-killed, the watcher does the same
     # shortcut: jobs running before a daemon restart are forgotten, not re-adopted
     # mouse curve files lost (a cleaned ~/.lanes)? lanes.db remembers them: write them back

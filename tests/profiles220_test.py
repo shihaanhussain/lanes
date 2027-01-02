@@ -56,6 +56,7 @@ class SmartProfiles(unittest.TestCase):
         return self.api.profiles220_edit("Synthetic", data["revision"], edits, approve)
 
     def test_preview_save_and_existing_lifecycle(self):
+        self.mouse["unit"] = "test-binding"
         initial = self.read()
         self.assertNotIn("error", initial)
         self.assertFalse(initial["saved"]["limit_net"])
@@ -68,6 +69,7 @@ class SmartProfiles(unittest.TestCase):
         self.assertEqual(self.read(), initial)
         self.assertIsNone(store.get(profiles.APPROVAL))
         self.assertEqual(self.edit(initial, edits, True), {"saved": True})
+        self.assertEqual(store.get("slot_rules")["Synthetic"]["unit"], "test-binding")
         self.switch_slot.assert_not_called()
         self.assertEqual(self.read()["saved"], {**initial["saved"], **edits, "boost": ["editor.exe"]})
         self.assertEqual(lanes.profiles()["Synthetic"]["pause"], ["other.exe"])

@@ -12,11 +12,15 @@ import zlib
 from pathlib import Path
 import stat
 
+from archive_policy import MAX_PARTS
+
 _MAX_ENTRIES = 200_000
 _MAX_NAMES = 16 * 1024 * 1024
 _CHUNK = 128 * 1024
 _UNAVAILABLE = "This version of Windows lacks the required 7z and RAR reader."
 _PTR = c.c_void_p
+_READ = c.CFUNCTYPE(c.c_ssize_t, _PTR, _PTR, c.POINTER(_PTR))
+_SKIP = c.CFUNCTYPE(c.c_int64, _PTR, _PTR, c.c_int64)
 
 
 @lru_cache(maxsize=1)
@@ -32,6 +36,10 @@ def _library():
                        "entry_is_encrypted", "entry_size_is_set", "entry_sparse_count"):
             bind(method, c.c_int, _PTR)
         bind("read_open_filenames_w", c.c_int, _PTR, c.POINTER(c.c_wchar_p), c.c_size_t)
+        if hasattr(dll, "archive_read_open2"):
+            bind("read_open2", c.c_int, _PTR, _PTR, _PTR, _READ, _SKIP, _PTR)
+        if hasattr(dll, "archive_read_open_memory"):
+            bind("read_open_memory", c.c_int, _PTR, _PTR, c.c_size_t)
         bind("read_next_header", c.c_int, _PTR, c.POINTER(_PTR))
         bind("read_data", c.c_ssize_t, _PTR, _PTR, c.c_size_t)
         bind("entry_pathname_w", c.c_wchar_p, _PTR)
@@ -79,7 +87,7 @@ def _vint(source):
     value = 0
     for shift in range(0, 64, 7):
         ch = source.read(1)
-        if not ch:
+        if not ch or (shift == 63 and ch[0] > 1):
             raise ValueError(_BAD)
         value |= (ch[0] & 127) << shift
         if ch[0] < 128:
@@ -87,7 +95,7 @@ def _vint(source):
     raise ValueError(_BAD)
 
 
-def _rar5(source):
+def _rar5(source, stored=None):
     # https://www.rarlab.com/technote.htm
     expected = _uint(source.read(4), 0, 4)
     start = source.tell()
@@ -102,22 +110,55 @@ def _rar5(source):
     h = io.BytesIO(header[length:])
     kind, flags = _vint(h), _vint(h)
     if flags & 1:
-        _vint(h)  # extra area size
+        # Optional records occupy the tail of this header. Required fields
+        # (especially the filename) must fit entirely before those records.
+        extra = _vint(h)
+        if extra > n - h.tell():
+            raise ValueError(_BAD)
+        h = io.BytesIO(h.read(n - h.tell() - extra))
     packed = _vint(h) if flags & 2 else 0
     if kind == 4:
         raise ValueError(_ENCRYPTED)
     if kind == 1:
         main = _vint(h)
-        return "main", packed, (_vint(h) if main & 2 else 0)
+        number = _vint(h) if main & 2 else 0
+        if stored is not None:
+            # The compatibility snapshot supports only simple volume headers.
+            # Leave other documented features to the ordinary Windows path.
+            if not main & 1:
+                raise ValueError(_BAD)
+            if flags or main not in (1, 3):
+                return "skip", packed, None
+            if h.read(1):
+                raise ValueError(_BAD)
+        return "main", packed, number
     if kind == 5:
-        return "end", packed, bool(_vint(h) & 1)
+        end_flags = _vint(h)
+        if stored is not None:
+            if flags not in (0, 4) or end_flags not in (0, 1):
+                return "skip", packed, None
+            if h.read(1):
+                raise ValueError(_BAD)
+        return "end", packed, bool(end_flags & 1)
     if kind == 2:
         file_flags = _vint(h)
-        _vint(h)  # unpacked size
-        _vint(h)  # attributes
-        if file_flags & 2:
-            h.read(4)
+        size = _vint(h)
+        attrs = _vint(h)
+        mtime = _uint(h.read(4), 0, 4) if file_flags & 2 else None
         crc = _uint(h.read(4), 0, 4) if file_flags & 4 else None
+        method, host, length = _vint(h), _vint(h), _vint(h)
+        if not 0 < length <= n:
+            raise ValueError(_BAD)
+        name = h.read(length)
+        # The native reader returns a NUL-terminated path and would silently
+        # discard the suffix of a name with an embedded zero byte.
+        if len(name) != length or b"\0" in name:
+            raise ValueError(_BAD)
+        if (stored is not None and flags in (10, 18, 26) and file_flags in (4, 6)
+                and attrs in (0, 32) and method == host == 0 and length <= 4096):
+            if h.read(1):
+                raise ValueError(_BAD)
+            stored.append((size, name, attrs, mtime))
         return "file", packed, (bool(flags & 8), bool(flags & 16), crc)
     return "skip", packed, None
 
@@ -204,24 +245,196 @@ def _audit(paths, check):
     return crcs
 
 
+def _short_split(paths, crcs, check):
+    """Supply Windows read-ahead only AFTER all RAR5 end markers.
+
+    Some Windows builds reject an intact short final volume while crossing
+    to it. Only use this for a single stored file with independently verified
+    bytes. Never extend the input files or guess any missing archive bytes.
+    """
+    if len(paths) < 2 or crcs is None or len(crcs) != 1 or crcs[0] is None:
+        return None
+    limit = 2 * 1024 * 1024
+    if os.path.getsize(paths[-1]) >= 512:
+        return None
+    remaining = limit - 512
+    pieces, stored = [], []
+    size = crc = 0
+    for index, path in enumerate(paths):
+        check()
+        continues = index + 1 < len(paths)
+        bound = remaining if continues else 511
+        expected = os.path.getsize(path)
+        if expected > bound:
+            return None
+        with open(path, "rb") as f:
+            raw = f.read(expected + 1)
+        if len(raw) != expected:
+            raise ValueError(_BAD)
+        remaining -= len(raw)
+        pieces.append(raw)
+        source = io.BytesIO(raw)
+        if source.read(8) != b"Rar!\x1a\x07\x01\x00" or _rar5(source, stored) != ("main", 0, index):
+            return None
+        kind, packed, info = _rar5(source, stored)
+        if kind != "file" or not packed or len(stored) != index + 1:
+            return None
+        before, after, checksum = info
+        if (before, after) != (bool(index), continues):
+            return None
+        data = source.read(min(packed, bound))
+        if len(data) != packed:
+            raise ValueError(_BAD)
+        size += packed
+        crc = zlib.crc32(data, crc)
+        # Every non-final volume has its own packed CRC, including middle parts.
+        if (zlib.crc32(data) if continues else crc) != checksum:
+            raise ValueError(_CRC)
+        if _rar5(source, stored) != ("end", 0, continues) or source.read(1):
+            return None
+    if any(item != stored[0] for item in stored) or size != stored[0][0] or crc != crcs[0]:
+        raise ValueError(_BAD)
+    return b"".join(pieces) + bytes(512)
+
+
+def _large_split_tail(paths, crcs, check, verify):
+    """Validate a short stored RAR5 tail without making a full archive snapshot."""
+    if (len(paths) < 2 or not crcs or len(crcs) != 1 or crcs[0] is None
+            or os.path.getsize(paths[-1]) >= 512
+            or sum(map(os.path.getsize, paths[:-1])) <= 2 * 1024 * 1024 - 512):
+        return None
+    total = crc = 0
+    first = None
+    for index, path in enumerate(paths):
+        check()
+        more = index + 1 < len(paths)
+        stored = []
+        with open(path, "rb") as file:
+            if more:
+                source = file
+            else:
+                tail = file.read(512)
+                if len(tail) >= 512:
+                    raise ValueError(_BAD)
+                source = io.BytesIO(tail)
+            if (source.read(8) != b"Rar!\x1a\x07\x01\x00"
+                    or _rar5(source, stored) != ("main", 0, index)):
+                return None
+            kind, packed, info = _rar5(source, stored)
+            if kind != "file" or not packed or len(stored) != 1:
+                return None
+            before, after, checksum = info
+            if (before, after) != (bool(index), more):
+                return None
+            if index == 0:
+                first = stored[0]
+            total += packed
+            if stored[0] != first or total > first[0]:
+                raise ValueError(_BAD)
+            if verify:
+                part_crc = 0
+                while packed:
+                    check()
+                    data = source.read(min(_CHUNK, packed))
+                    if not data:
+                        raise ValueError(_BAD)
+                    packed -= len(data)
+                    crc = zlib.crc32(data, crc)
+                    part_crc = zlib.crc32(data, part_crc)
+                if (part_crc if more else crc) != checksum:
+                    raise ValueError(_CRC)
+            else:
+                source.seek(packed, os.SEEK_CUR)
+            if _rar5(source, stored) != ("end", 0, more) or source.read(1):
+                return None
+    if total != first[0]:
+        raise ValueError(_BAD)
+    return tail + bytes(512)
+
+
+class _VolumeInput:
+    """Expose consecutive volumes and a verified in-memory tail to Windows.
+
+    The callbacks and buffer must outlive archive_read_free. Never propagate
+    a Python exception through the native callback boundary.
+    """
+    def __init__(self, paths, tail, check):
+        self.parts = iter([*paths[:-1], None])
+        self.tail = tail
+        self.check = check
+        self.buffer = c.create_string_buffer(_CHUNK)
+        self.file = self.error = None
+
+    def close(self):
+        if self.file is not None:
+            self.file.close()
+            self.file = None
+
+    def ready(self):
+        if self.error is not None:
+            raise self.error
+        self.check()
+        if self.file is None:
+            path = next(self.parts, False)
+            if path is False:
+                return False
+            self.file = io.BytesIO(self.tail) if path is None else open(path, "rb")
+            self.remaining = len(self.tail) if path is None else os.fstat(self.file.fileno()).st_size
+        return True
+
+    def read(self, _reader, _context, address):
+        try:
+            if not self.ready():
+                return 0
+            count = self.file.readinto(self.buffer)
+            if not count or count > self.remaining:
+                raise ValueError(_BAD)
+            address[0] = c.addressof(self.buffer)
+            self.remaining -= count
+            if not self.remaining:
+                self.close()
+            return count
+        except BaseException as exc:
+            self.error = exc
+            return -1
+
+    def skip(self, _reader, _context, amount):
+        try:
+            if amount <= 0 or not self.ready():
+                return 0
+            count = min(self.remaining, amount)
+            self.file.seek(count, os.SEEK_CUR)
+            self.remaining -= count
+            if not self.remaining:
+                self.close()
+            return count
+        except BaseException as exc:
+            self.error = exc
+            # Windows retries a negative skip indefinitely. Zero requests
+            # ordinary reads, which propagate the saved failure instead.
+            return 0
+
+
 def _read(parts, begin, write, end, check):
     if isinstance(parts, (str, os.PathLike)):
         parts = (parts,)
     paths = [os.path.abspath(p) for p in parts]
-    if not paths or len(paths) > 4096 or len(set(map(os.path.normcase, paths))) != len(paths):
+    if not paths or len(paths) > MAX_PARTS or len(set(map(os.path.normcase, paths))) != len(paths):
         raise ValueError("Choose one complete set of archive parts.")
     for path in paths:
         check()
         if not Path(path).is_file():
             raise ValueError("One or more archive parts are missing.")
     crcs = _audit(paths, check)
-    names = (c.c_wchar_p * (len(paths) + 1))(*paths, None)
     dll = _library()
+    volumes = None
     reader = dll.archive_read_new()
     if not reader:
         raise ValueError("Windows could not allocate the archive reader.")
 
     def ok(result):
+        if volumes is not None and volumes.error is not None:
+            raise volumes.error
         if result != 0:  # Including WARN and RETRY. Never publish a partial file.
             detail = (dll.archive_error_string(reader) or b"").lower()
             if b"encrypt" in detail or b"passphrase" in detail:
@@ -234,7 +447,20 @@ def _read(parts, begin, write, end, check):
         ok(dll.archive_read_support_format_7zip(reader))
         ok(dll.archive_read_support_format_rar(reader))
         ok(dll.archive_read_support_format_rar5(reader))
-        ok(dll.archive_read_open_filenames_w(reader, names, _CHUNK))
+        # Keep the immutable buffer alive through archive_read_free.
+        snapshot = _short_split(paths, crcs, check) if hasattr(dll, "archive_read_open_memory") else None
+        if snapshot is None:
+            tail = (_large_split_tail(paths, crcs, check, verify=write is not None)
+                    if hasattr(dll, "archive_read_open2") else None)
+            if tail is None:
+                names = (c.c_wchar_p * (len(paths) + 1))(*paths, None)
+                ok(dll.archive_read_open_filenames_w(reader, names, _CHUNK))
+            else:
+                volumes = _VolumeInput(paths, tail, check)
+                read_cb, skip_cb = _READ(volumes.read), _SKIP(volumes.skip)
+                ok(dll.archive_read_open2(reader, None, None, read_cb, skip_cb, None))
+        else:
+            ok(dll.archive_read_open_memory(reader, snapshot, len(snapshot)))
         header = _PTR()
         buffer = c.create_string_buffer(_CHUNK)
         chars = 0
@@ -242,6 +468,7 @@ def _read(parts, begin, write, end, check):
             check()
             status = dll.archive_read_next_header(reader, c.byref(header))
             if status == 1:  # ARCHIVE_EOF
+                ok(0)  # A callback may have failed during a native look-ahead.
                 if crcs is not None and len(crcs) != index:
                     raise ValueError(_BAD)
                 break
@@ -263,8 +490,7 @@ def _read(parts, begin, write, end, check):
             while True:
                 check()
                 n = dll.archive_read_data(reader, buffer, _CHUNK)
-                if n < 0:
-                    ok(n)
+                ok(n if n < 0 else 0)
                 if not n:
                     break
                 if n > remaining or n > _CHUNK:
@@ -285,7 +511,11 @@ def _read(parts, begin, write, end, check):
             end()
         ok(dll.archive_read_close(reader))
     finally:
-        dll.archive_read_free(reader)
+        try:
+            dll.archive_read_free(reader)
+        finally:
+            if volumes is not None:
+                volumes.close()
 
 
 def scan(parts, check=lambda: None):

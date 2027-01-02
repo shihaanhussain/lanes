@@ -57,7 +57,7 @@ changes mid-copy, a partial file may remain beside the backup for manual inspect
 ## Toolbox
 
 Lanes 1.81.0 combines File Power, Productivity and the expanded Toolbox in one release.
-The Toolbox now contains 240 local tools. The PDF group can inspect, reorder, rotate,
+The Toolbox now contains 246 local tools. Security includes exact, case-sensitive phrase masking and a local JPEG metadata check. The latter flags selected marker types without showing their contents. Neither guarantees that a file or text is safe to share. Business can total same-day CSV shifts in whole minutes. The booklet tool arranges pages two per side for A4 or Letter. Print landscape with short-edge duplex and fold the stack. Data includes a copyable CSV bar chart and JSON Schema inference from a sample. Check inferred required fields before using the schema. The PDF group can inspect, reorder, rotate,
 compress, duplicate or remove pages and add watermarks or page numbers. Use Save a copy
 to keep the original. The new PDF tools accept up to 8 MiB and 400 pages. Encrypted
 documents and edits to interactive or signed forms are unsupported. See the
@@ -77,7 +77,7 @@ documents and edits to interactive or signed forms are unsupported. See the
 
 - **A careful way back**: a new refresh rate is only a trial. It goes back by itself unless you keep it, even if Lanes is closed halfway. Mouse changes wait while FACEIT is running.
 - **Your history and backups**: Lanes keeps every session unless you set a limit in Settings, and backs up its database before an upgrade.
-- **Light when you're not using it**: Home's moving background rests after ten seconds. In the tray the window goes to sleep, and after ten minutes it gives its memory back, unless you left something unfinished.
+- **Light when you're not using it**: Home's moving background rests after ten seconds. In the tray the window goes to sleep, and after 9 minutes 55 seconds Lanes unloads it unless you left something unfinished.
 
 In **Settings → Backup**, turn on **Daily backup** to save a verified copy of your Lanes settings and
 session history in **Open backups**. The first copy is due 24 hours after you turn it on. Lanes can
@@ -174,7 +174,7 @@ are controlled separately.
 - [Lanes Health](220-health.md) checks CPU, memory, disk space and startup entries. Choose **Check now** for a single sample. Repeating checks are off by default and stop when you leave the panel.
 - [Performance Timeline](220-timeline.md) charts CPU, GPU, memory and available temperature readings. **Start recording** requires confirmation. Lanes then stores up to one local sample per minute, including foreground executable names and available device connections. Recording continues in the tray, resumes on restart and pauses at 10,080 samples. **Stop recording** keeps your history. Clearing it leaves existing backup copies intact.
 - [Notification Centre](220-alerts.md) gathers health recommendations, cached drive information and recovery notices when you select **Check now**. Dismissing a notice leaves the underlying issue unchanged.
-- [Home and tray settings](220-performance.md) let you release an eligible suspended window after 30 seconds instead of ten minutes. Enable **Release tray memory sooner** under **Settings → General**. Drafts, dialogs and running work can delay release.
+- [Home and tray settings](220-performance.md) let you release an eligible suspended window after 30 seconds instead of 9 minutes 55 seconds. Enable **Release tray memory sooner** under **Settings → General**. Drafts, dialogs and running work can delay release.
 
 ### Review a change before committing
 

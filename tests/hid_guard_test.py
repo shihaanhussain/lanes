@@ -129,6 +129,107 @@ class GuardTest(unittest.TestCase):
             self.assertEqual(undo["before"], start)
             self.assertEqual(undo["after"], panel.inspect(m))
 
+    def test_lost_reply_between_mode_and_slot_selection(self):
+        self.permit()
+        for automatic in (False, True):
+            for lost in ("mode", "slot"):
+                m = FakeMouse()
+                start = panel.inspect(m)
+                send = m.request
+                def drop_reply(dev, index, op, data=b""):
+                    if lost == "slot" and op == 3:
+                        return None  # switching to the requested slot failed
+                    result = send(dev, index, op, data)
+                    if lost == "mode" and op == 1 and data == b"\1":
+                        return None  # firmware switched to its previous slot
+                    return result
+                with patch.object(mousedpi, "_mouse", return_value=m), patch.object(m, "request", side_effect=drop_reply):
+                    if automatic:
+                        mode_devices.rules("Code", 5, start)
+                        lanes.ON_MODE[0] = "Code"
+                        with self.assertRaises(RuntimeError):
+                            mode_devices.switch(None, "Code")
+                        lanes.ON_MODE[0] = None
+                        self.assertIsNone(store.get("slot_restore"))
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            panel.onboard(start, 1, 5)
+                        changed = panel.onboard()
+                        self.assertTrue(changed["undo"])
+                        self.assertEqual(changed["profile"]["slot"], 1)
+                        panel.onboard(changed["profile"], undo=True)
+                    self.assertEqual(panel.inspect(m), start)
+                    self.assertEqual(m.writes, [1, 1])
+
+    def test_old_slot_and_desktop_records_require_manual_return_and_verification(self):
+        self.permit()
+        m = FakeMouse()
+        m.get_dpi = Mock(return_value=(800, 800))
+        m.set_dpi = Mock()
+        desktop = panel.inspect(m)
+        m.mode = 1
+        store.put("slot_restore", dict(before=desktop, after=panel.inspect(m)))
+        store.put("desktop_mouse_restore", dict(device=desktop["device"], before=dict(dpi=[1600,1600], hz=None),
+                                                 inherited=dict(dpi=[800,800], hz=None)))
+        with patch.object(mousedpi, "_mouse", return_value=m), patch.object(panel, "unit_binding", return_value="unit"):
+            mode_devices.arm_pending()
+            mode_devices.retry_pending()
+            self.assertFalse(self.events.is_set())
+            self.assertEqual(m.writes, [])
+            panel.onboard(panel.inspect(m), 2, None)
+            with self.assertRaisesRegex(ValueError, "manually"):
+                mode_devices.retry()
+            m.get_dpi.return_value = (1600, 1600)
+            state = mode_devices.retry()
+            self.assertFalse(state["pending"])
+            self.assertFalse(state["note"])
+            self.assertEqual(m.writes, [1])  # Only the explicit Desktop control switch.
+            m.set_dpi.assert_not_called()
+
+    def test_legacy_desktop_and_onboard_slot_can_be_verified_in_sequence(self):
+        self.permit()
+        m = FakeMouse()
+        m.get_dpi = Mock(return_value=(1600, 1600))
+        m.set_dpi = Mock()
+        with patch.object(mousedpi, "_mouse", return_value=m):
+            # Desktop -> manual slot 1 -> activity slot 5, before unit IDs were recorded.
+            original = panel.onboard(panel.inspect(m), 1, 1)["profile"]
+            mode_devices.rules("Code", 5, original)
+            lanes.ON_MODE[0] = "Code"
+            mode_devices.switch(None, "Code")
+            lanes.ON_MODE[0] = None
+            self.assertEqual(m.slot, 5)
+            m.writes.clear()
+            m.get_dpi.return_value = (800, 800)
+            with patch.object(panel, "unit_binding", return_value="unit"):
+                mode_devices.arm_pending()
+                mode_devices.retry_pending()
+                self.assertFalse(self.events.is_set())
+                with self.assertRaisesRegex(ValueError, "Desktop control"):
+                    mode_devices.retry()
+                self.assertEqual(m.writes, [])
+                panel.onboard(panel.inspect(m), 2, None)
+                with self.assertRaisesRegex(ValueError, "manually"):
+                    mode_devices.retry()
+                self.assertTrue(store.get("slot_restore")["unconfirmed"])
+                self.assertTrue(store.get("desktop_mouse_restore")["unconfirmed"])
+                m.get_dpi.return_value = (1600, 1600)
+                state = mode_devices.retry()
+                self.assertIsNone(store.get("desktop_mouse_restore"))
+                self.assertTrue(state["manual"])
+                self.assertIn("onboard slot 1", state["note"])
+                self.assertEqual(m.writes, [1])
+                panel.onboard(panel.inspect(m), 1, 1)
+                fresh = store.get("desktop_mouse_restore")
+                self.assertEqual(fresh["unit"], "unit")
+                self.assertFalse(mode_devices.retry()["manual"])
+                self.assertIsNone(store.get("slot_restore"))
+                self.assertEqual(store.get("desktop_mouse_restore"), fresh)
+                self.assertEqual(m.writes, [1, 1, 3])  # Only the explicit user selections.
+                panel.onboard(panel.inspect(m), 2, None)
+                self.assertFalse(mode_devices.rules()["pending"])
+                m.set_dpi.assert_not_called()
+
     def test_macro_stops_after_delay(self):
         self.permit()
         ran=[]

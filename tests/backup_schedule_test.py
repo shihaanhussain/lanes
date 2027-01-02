@@ -96,6 +96,105 @@ class BackupScheduleTests(unittest.TestCase):
         self.assertEqual(len(store.history_backups()), 1)
         self.assertEqual(self.timer.call_args.args[0], daily.RECHECK)
 
+    def test_unconfirmed_schedule_does_not_start_rechecks(self):
+        with patch.object(self.schedule, "_saved_time", side_effect=PermissionError("locked")):
+            self.schedule.start()
+            self.timer.assert_not_called()
+        self.schedule._save_time(self.now, b"malformed")
+        self.schedule.start()
+        self.timer.assert_not_called()
+
+    def test_locked_marker_at_start_recovers_without_opening_settings(self):
+        store.put("profiles", {"Test": {}})
+        import file_power as fp
+        previous = self.now - 2 * daily.DAY
+        reservation = f"{previous}|lanes-20261231-120000-fixture.db|0|0".encode("ascii")
+        self.schedule._save_time(self.now, reservation)
+        with fp._file_stream(self.schedule.marker, fp._READ, 0, fp._OPEN_EXISTING, "rb"):
+            with self.assertRaises(PermissionError):
+                self.schedule._saved_time()
+            self.schedule.start()
+            self.assertIsNotNone(self.schedule._timer)
+            self.fire(daily.RECHECK)
+            self.assertEqual(store.history_backups(), [])
+        self.fire(daily.RECHECK)
+        self.assertEqual(len(store.history_backups()), 1)
+        self.assertAlmostEqual(self.schedule._next, self.now + daily.DAY, delta=1)
+
+    def test_locked_marker_after_sleep_rechecks_opt_in(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        with patch.object(self.schedule, "_saved_time", side_effect=PermissionError("locked")):
+            self.fire(3 * daily.DAY)
+        self.assertIsNotNone(self.schedule._timer)
+        self.schedule.marker.unlink()  # Another owner disabled it.
+        self.fire(daily.RECHECK)
+        self.assertIsNone(self.schedule._timer)
+        self.assertEqual(store.history_backups(), [])
+
+    def test_marker_read_error_preserves_retry_backoff(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        with patch.object(self.schedule, "_snapshot", side_effect=OSError("no space")):
+            self.fire(daily.DAY)
+        due = self.now + daily.RETRY
+        with patch.object(self.schedule, "_saved_time", side_effect=PermissionError("locked")):
+            self.fire(daily.RECHECK)
+        self.assertEqual(self.schedule._next, due)
+        self.fire(daily.RECHECK)
+        self.assertEqual(store.history_backups(), [])
+        self.fire(due - self.now)
+        self.assertEqual(len(store.history_backups()), 1)
+
+    def test_unexpected_snapshot_failure_does_not_leave_saving_forever(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        with patch.object(self.schedule, "_snapshot", side_effect=RuntimeError("worker failed")):
+            self.fire(daily.DAY)
+        self.assertIn("Next attempt", self.schedule.status()["message"])
+        self.fire(daily.RETRY)
+        self.assertEqual(len(store.history_backups()), 1)
+
+    def test_unhandled_worker_error_reports_failure_and_retries_once(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        stale = self.schedule._cancel
+        with patch.object(self.schedule, "_snapshot", side_effect=TypeError("bad result")):
+            with self.assertRaisesRegex(TypeError, "bad result"):
+                self.fire(daily.DAY)
+        self.assertFalse(self.schedule._workers)
+        self.assertIn("Next attempt", self.schedule.status()["message"])
+        self.assertEqual(self.schedule._next, self.now + daily.RETRY)
+        self.assertTrue(stale.is_set())
+        self.schedule._run(stale)
+        self.assertEqual(store.history_backups(), [])
+        self.fire(daily.RETRY)
+        self.assertEqual(len(store.history_backups()), 1)
+        self.assertFalse(self.schedule._failed)
+
+    def test_failed_old_worker_cannot_replace_reenabled_schedule(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        old = self.schedule._cancel
+
+        def replace(cancel, expected):
+            self.schedule.set_enabled(False)
+            self.assertTrue(cancel.is_set())
+            self.schedule.set_enabled(True)
+            raise TypeError("old worker")
+
+        with patch.object(self.schedule, "_snapshot", side_effect=replace):
+            with self.assertRaisesRegex(TypeError, "old worker"):
+                self.fire(daily.DAY)
+        self.schedule._run(old)
+        self.assertFalse(self.schedule._workers)
+        self.assertFalse(self.schedule._failed)
+        self.assertEqual(self.timer.call_count, 2)
+        self.assertEqual(self.schedule._next, self.now + daily.DAY)
+        self.assertEqual(store.history_backups(), [])
+        self.fire(daily.DAY)
+        self.assertEqual(len(store.history_backups()), 1)
+
     def test_disable_cancels_copy_before_publication(self):
         store.put("profiles", {})
         self.schedule.set_enabled(True)
@@ -163,9 +262,9 @@ class BackupScheduleTests(unittest.TestCase):
         self.schedule.set_enabled(True)
         original = daily.db_safety.before_upgrade
         def disable_at_publish(db, *, cancelled, publish):
-            def cancel(part, dest):
+            def cancel(part, dest, identity):
                 self.schedule.set_enabled(False)
-                publish(part, dest)
+                publish(part, dest, identity)
             return original(db, cancelled=cancelled, publish=cancel)
         with patch.object(daily.db_safety, "before_upgrade", side_effect=disable_at_publish):
             self.fire(daily.DAY)
@@ -177,6 +276,150 @@ class BackupScheduleTests(unittest.TestCase):
         self.assertEqual(list((self.db.parent / "backups").iterdir()), [])
         self.fire(daily.RETRY)
         self.assertEqual(len(store.history_backups()), 1)
+
+    def test_interruption_before_publish_retries_due_time(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        original = self.schedule._saved_time()
+        with patch("file_power._publish_recovery", side_effect=SystemExit("interrupted")):
+            with self.assertRaises(SystemExit):
+                self.fire(daily.DAY)
+        self.schedule.stop()
+        self.assertEqual(store.history_backups(), [])
+        restarted = daily.BackupSchedule(self.db)
+        self.addCleanup(restarted.stop)
+        self.assertEqual(restarted._saved_time(), original)
+        restarted.start()
+        self.fire(0)
+        self.assertEqual(len(store.history_backups()), 1)
+        self.assertEqual(restarted.marker.stat().st_size, 0)
+
+    def test_interruption_after_publish_does_not_duplicate(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        original = self.schedule._save_time
+        def interrupt(when, reservation=b""):
+            if not reservation:
+                raise SystemExit("interrupted")
+            original(when, reservation)
+        with patch.object(self.schedule, "_save_time", side_effect=interrupt):
+            with self.assertRaises(SystemExit):
+                self.fire(daily.DAY)
+        self.schedule.stop()
+        names = store.history_backups()
+        self.assertEqual(len(names), 1)
+        restarted = daily.BackupSchedule(self.db)
+        self.addCleanup(restarted.stop)
+        restarted.start()
+        self.assertAlmostEqual(restarted._next, self.now + daily.DAY, delta=1)
+        self.fire(daily.RECHECK)
+        self.assertEqual(store.history_backups(), names)
+
+    def test_wrong_file_at_reserved_name_does_not_count(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        backup = daily.db_safety.before_upgrade(self.db)
+        expected = self.schedule._saved_time()
+        self.now += daily.DAY
+        self.schedule._save_time(self.now, f"{expected}|{backup.name}|0|0".encode("ascii"))
+        self.assertEqual(self.schedule._saved_time(), expected)
+        self.schedule.start()
+        self.fire(0)
+        self.assertEqual(len(store.history_backups()), 2)
+        self.assertTrue(backup.is_file())
+
+    def test_malformed_reservation_is_not_followed(self):
+        store.put("profiles", {})
+        self.schedule._save_time(self.now, b"1|../untrusted.db|1|2")
+        self.assertFalse(self.schedule.status()["available"])
+        self.timer.assert_not_called()
+
+    def test_rename_failure_retries_and_final_marker_error_is_safe(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        with patch("file_power._publish_recovery", return_value=False):
+            self.fire(daily.DAY)
+        self.assertEqual(store.history_backups(), [])
+        self.assertIn("Next attempt", self.schedule.status()["message"])
+        original = self.schedule._save_time
+        def blocked(when, reservation=b""):
+            if not reservation:
+                raise PermissionError("locked")
+            original(when, reservation)
+        with patch.object(self.schedule, "_save_time", side_effect=blocked):
+            self.fire(daily.RETRY)
+        self.assertEqual(len(store.history_backups()), 1)
+        self.assertAlmostEqual(self.schedule._saved_time(), self.now, delta=1)
+        self.assertIn("Next backup", self.schedule.status()["message"])
+
+    def test_stage_is_pinned_during_reservation(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        original = self.schedule._save_time
+        attempts = []
+        def swap(when, reservation=b""):
+            original(when, reservation)
+            if reservation:
+                stage, = (self.db.parent / "backups").glob("lanes-*.tmp")
+                with self.assertRaises(PermissionError):
+                    stage.rename(stage.with_suffix(".moved"))
+                with self.assertRaises(PermissionError):
+                    stage.write_bytes(b"replacement")
+                attempts.append(stage)
+        with patch.object(self.schedule, "_save_time", side_effect=swap):
+            self.fire(daily.DAY)
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(len(store.history_backups()), 1)
+        self.assertFalse(attempts[0].exists())
+
+    def test_swap_before_pin_neither_publishes_nor_removes_replacement(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        original = daily.db_safety.before_upgrade
+        def swap_before_pin(db, *, cancelled, publish):
+            def swap(part, dest, identity):
+                part.rename(part.with_suffix(".moved"))
+                part.write_bytes(b"unrelated")
+                publish(part, dest, identity)
+            return original(db, cancelled=cancelled, publish=swap)
+        with patch.object(daily.db_safety, "before_upgrade", side_effect=swap_before_pin):
+            self.fire(daily.DAY)
+        self.assertEqual(store.history_backups(), [])
+        stage, = (self.db.parent / "backups").glob("lanes-*.tmp")
+        self.assertEqual(stage.read_bytes(), b"unrelated")
+        self.assertIn("Next attempt", self.schedule.status()["message"])
+
+    def test_validation_reads_disk_instead_of_cached_pages(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        digest = daily.db_safety.snapshot_digest
+        def damage(stream, check):
+            if isinstance(stream.name, str):
+                with open(stream.name, "r+b") as f:
+                    f.write(b"damage")
+            return digest(stream, check)
+        with patch.object(daily.db_safety, "snapshot_digest", side_effect=damage) as hook:
+            self.fire(daily.DAY)
+        self.assertEqual(store.history_backups(), [])
+        hook.assert_called_once()
+        self.assertIn("Next attempt", self.schedule.status()["message"])
+
+    def test_same_file_edit_before_pin_aborts_publication(self):
+        store.put("profiles", {})
+        self.schedule.set_enabled(True)
+        original = daily.db_safety.before_upgrade
+        def edit_before_pin(db, *, cancelled, publish):
+            def edit(part, dest, proof):
+                before = part.stat()
+                with part.open("r+b") as stream:
+                    stream.write(b"broken")
+                os.utime(part, ns=(before.st_atime_ns, before.st_mtime_ns))
+                publish(part, dest, proof)
+            return original(db, cancelled=cancelled, publish=edit)
+        with patch.object(daily.db_safety, "before_upgrade", side_effect=edit_before_pin):
+            self.fire(daily.DAY)
+        self.assertEqual(store.history_backups(), [])
+        self.assertIn("Next attempt", self.schedule.status()["message"])
 
     def test_stop_waits_for_temp_cleanup(self):
         import threading

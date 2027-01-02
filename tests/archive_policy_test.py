@@ -60,6 +60,13 @@ class Parts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 policy.resolve_parts(part)
 
+    def test_volume_limit_before_gap_scan(self):
+        within, over = self.files("max.7z.4096", "over.7z.4097")
+        with self.assertRaisesRegex(ValueError, "Missing max.7z.0001"):
+            policy.resolve_parts(within)
+        with self.assertRaisesRegex(ValueError, "4096"):
+            policy.resolve_parts(over)
+
     def test_not_regular(self):
         first, = self.files("a.part1.rar")
         (self.root/"a.part2.rar").mkdir()

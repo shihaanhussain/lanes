@@ -10,22 +10,58 @@ let api = null, S = null, picked = null, tab = "overview";
 let syncHomeRadios;
 const HIST = { cpu: [], gpu: [], ram: [], fps: [] }, HMAX = 60;
 
+// Supply one-use proof of a top-document click when WebView2 omits its main-frame flag.
+if (window === window.top && window.chrome?.webview) {
+  let click;
+  const frames = "iframe, frame, object, embed, fencedframe";
+  const editable = el => el && !el.closest(frames) &&
+    (el.isContentEditable || el.matches("textarea:read-write, input:read-write"));
+  document.addEventListener("pointerdown", () => { click = undefined; }, true);
+  window.addEventListener("blur", () => { click = undefined; });
+  window.addEventListener("contextmenu", event => {
+    click = undefined;
+    if (!event.isTrusted || event.defaultPrevented) return;
+    const {clientX: x, clientY: y} = event;
+    const element = document.elementFromPoint(x, y);
+    if (editable(element) && event.composedPath().includes(element)) {
+      click = {x, y, element, scale: devicePixelRatio, at: performance.now()};
+    }
+  });
+  window.lanesConfirmEditMenu = (url, x, y) => {
+    const hit = click;
+    click = undefined;
+    return !!hit && editable(hit.element) && location.href.split("#", 1)[0] === url &&
+      performance.now() - hit.at < 500 &&
+      Math.abs(hit.x * hit.scale - x) <= 2 && Math.abs(hit.y * hit.scale - y) <= 2 &&
+      document.elementFromPoint(hit.x, hit.y) === hit.element &&
+      document.elementFromPoint(x / hit.scale, y / hit.scale) === hit.element &&
+      !document.activeElement?.matches(frames);
+  };
+}
+
 // ---------- small UI helpers ----------
 // Only the latest read can paint or schedule a follow-up. Resume unfinished work on return.
 const pagePolls = new Set();
 const userDrafts = new Set();
+const calendarInput = el => el.tagName === "INPUT" && ["time", "date", "datetime-local"].includes(el.type);
 let busyActions = 0;
 document.addEventListener("input", e => {
   const el = e.target;
-  if (el.id==="kit-search" || !e.isTrusted || !el.matches('textarea,input:not([type]),input:is([type=text],[type=url],[type=search],[type=number],[type=email],[type=password]),[contenteditable]')) return;
+  if (!e.isTrusted || el.id==="kit-search" || el.closest?.("#lf-root")) return;
+  if (calendarInput(el)) {
+    // defaultValue is the last committed value, including after an automatic save.
+    if (el.readOnly || el.matches(":disabled")) return;
+  } else if (!el.matches('textarea,input:not([type]),input:is([type=text],[type=url],[type=search],[type=number],[type=email],[type=password]),[contenteditable]')) return;
   userDrafts.add(el);
 }, true);
 window.lanesCanRest = () => {
   for (const el of userDrafts) {
-    if (el.isConnected && (el.value ?? el.textContent)) return false;
+    if (el.isConnected && (el.value ?? el.textContent) &&
+        (!calendarInput(el) || el.value !== el.defaultValue)) return false;
     userDrafts.delete(el);
   }
-  if (window.lanesKitBusy || window.lanesMacroDraft) return false;
+  if (window.lanesKitBusy || window.lanesMacroDraft || window.lanesWriteBusy ||
+      window.lanesCompareBusy || window.lanesPdfCompareBusy || window.lanesPDFBusy) return false;
   if (busyActions || document.querySelector("dialog[open],.modal-bg,[aria-modal=true]:not([hidden])")) return false;
   const pending = window.pywebview?._returnValuesCallbacks;
   return !!api && !!pending && !Object.values(pending).some(group => Object.keys(group).length);
@@ -179,13 +215,15 @@ function renderHeader() {
   const version = S.version ? "v"+S.version : "";
   if ($("#header-version").textContent !== version) $("#header-version").textContent = version;
   const p = $("#pill"), txt = { on: "On now", waiting: "Waiting for a game", stopped: "Lanes is stopped", off: S.running ? "Lanes is running" : "Lanes is stopped" }[S.status] + (S.running && S.heat?.gpu_hot ? " · graphics card is hot" : "");
-  p.className = "pill " + (S.status === "on" ? "accent" : S.running ? "on" : "");
+  const cls = "pill " + (S.status === "on" ? "accent" : S.running ? "on" : "");
+  if (p.className !== cls) p.className = cls;
   setVal($("#engine-status"), esc(txt));
   Dashboard.pulse(S);
   setVal($("#startstop span"), S.running ? "Stop" : "Start");
-  $("#startstop").dataset.tip = S.running ? "Stops Lanes: everything a mode changed goes back" : "Starts Lanes";
+  const button = $("#startstop"), tip = S.running ? "Stops Lanes: everything a mode changed goes back" : "Starts Lanes";
+  if (button.dataset.tip !== tip) button.dataset.tip = tip;
   const up = $("#upd-pill");
-  up.hidden = !S.update;
+  if (up.hidden !== !S.update) up.hidden = !S.update;
   if (S.update) setVal($("span", up), esc(S.update_msg || `Update to ${S.update.version}`));
 }
 
@@ -394,6 +432,7 @@ async function recoverSessionHistory() {
 }
 function renderSettings() {
   $("#s-boot").checked = S.boot;
+  window.StartupPage?.syncBoot(S.boot);
   $("#s-focus").checked = S.focus;
   const a = $("#s-admin-pill");
   a.className = "pill " + (S.admin_old ? "warn" : S.admin ? "on" : "");
@@ -445,7 +484,7 @@ async function tick() {
   window.Workspace?.start(S.prior_home);
   if(pendingQuickSearch){pendingQuickSearch=false;window.requestQuickSearch();}
   const globalSearch=$("#qs-global");
-  if(!globalSearch.disabled)globalSearch.checked=!!S.quick_bound;
+  if(!globalSearch.disabled && globalSearch.checked!==!!S.quick_bound)globalSearch.checked=!!S.quick_bound;
   renderHeader(); renderKpis(); window.Workspace?.readings(); Dashboard.chart(); renderVram();
   if (tab === "modes" || !tick.ready) { renderTiles(); renderOptimized(); renderJobs(); }
   if (tab === "settings" || !tick.ready) renderSettings();
@@ -1004,13 +1043,12 @@ async function loadRam() {
   $("#rk-skip").onchange = e => save(null, null, e.target.value);
 }
 async function loadStartup() {
-  const mine = ++suRev, r = await call("startup_apps");
+  const mine = ++suRev;
+  let r;
+  try { r = await call("startup_apps"); }
+  catch { /* call showed the error. Clear stale controls and offer a retry. */ }
   if (mine !== suRev) return;
-  const on = r.apps.filter(a => a.on).length;
-  $("#su-facts").textContent = `${on} of ${r.apps.length} start with Windows`;
-  $("#su tbody").innerHTML = r.apps.map(a => `<tr data-id="${esc(a.id)}"><td><div>${esc(a.name)}</div><div class="cmd" title="${esc(a.command)}">${esc(a.command)}</div></td>
-    <td class="ink2">${esc(a.where)}</td><td>${a.locked ? `<span class="lockc" data-tip="Anti-cheat and Windows Security are never switched off by Lanes">${icon("lock")}${a.on ? "On" : "Off"}</span>`
-      : `<label class="switch" ${a.admin && !r.admin ? 'data-tip="All-users apps need admin tweaks"' : ""}><input type="checkbox" data-su aria-label="${esc(a.name)}" ${a.on ? "checked" : ""} ${a.admin && !r.admin ? "disabled" : ""}><span></span></label>`}</td></tr>`).join("");
+  StartupPage.show(r);
 }
 async function loadDriver(force = false) {
   const mine = ++drRev;
@@ -2164,13 +2202,14 @@ function wireControls() {
   }
   add("#input-read",async()=>renderInput(await call("input_options")));
   let onboard, rules;
+  window.displayedOnboardProfile=()=>$("#onboard-options").hidden ? null : onboard;
   function showRule(){
     if(!rules)return;
     const mode=$("#slot-mode").value, item=rules.saved[mode];
     $("#slot-clear").disabled=!item;
     $("#slot-retry").hidden=!rules.pending;
     $("#slot-state").textContent=(item?item.device[2]+(item.desktop?" · "+item.dpi+" DPI · "+item.hz+" Hz":" · Slot "+item.slot):"No saved rule for "+mode)+
-      (rules.pending?" · Restore pending until activity ends.":"")+" "+rules.note;
+      (rules.pending&&!rules.manual?" · Restore pending until activity ends.":"")+" "+rules.note;
   }
   let desktopTarget=null;
   function resetDesktop(){
@@ -3380,6 +3419,7 @@ function showTab(v, directSection = "") {
   if (v === "speed") loadSpeed();
   if (v === "files") loadFiles();
   if (v === "memory") loadHogs();
+  if (v !== "toolbox") window.cancelLanesWrite?.();
   if (v === "toolbox") {
     if (window.openToolbox) window.openToolbox();
     else if (!$("#kit-loader")) {
@@ -3511,6 +3551,15 @@ function nextLine(n) {  // the most pressing thing: [key, the line, the button]
 function renderNow() {
   const n = NOW, box = $("#now");
   if (!n || !box || !S) return;
+  // Home uses the note and counters. All tools calls renderNow synchronously on open.
+  const ae = document.activeElement;
+  const next = nextLine(n), note = $("#h-note");  // Home says one thing at a time, and only when something needs you
+  const keepNote = ae && note.contains(ae) ? (ae.dataset.next ? ["next", ae.dataset.next] : ae.dataset.later ? ["later", ae.dataset.later] : null) : null;
+  setVal(note, next ? `<span>${esc(next[1])}</span><button data-next="${next[0]}">${esc(next[2])}</button><button class="nx" data-later="${next[0]}">Not now</button>` : "");
+  if (keepNote && !note.contains(document.activeElement)) $(`[data-${keepNote[0]}="${keepNote[1]}"]`, note)?.focus({ preventScroll: true });
+  Top.numbers();
+  if (renderNow.line !== !!next) { renderNow.line = !!next; window.Home?.layout(); }  // the cards make room for it
+  if (!$(".app").classList.contains("tools-on")) return;
   const live = S.armed ? (S.live ? "on" : "armed") : "";
   const chip = (k, icon, text, tip, cls = "") => `<button class="nchip ${cls}" data-now="${k}" data-tip="${esc(tip)}"><svg class="i"><use href="#${icon}"/></svg><span>${text}</span></button>`;
   const all = [
@@ -3527,16 +3576,9 @@ function renderNow() {
     NET_RATE ? chip("net", "activity", `↓ ${rate(NET_RATE[0])}`, `Network now: down ${rate(NET_RATE[0])}, up ${rate(NET_RATE[1])}, all apps. Click for the performance graphs.`) : "",
     chip("up", "clock", `Up ${n.up >= 86400 ? Math.floor(n.up / 86400) + "d " : ""}${Math.floor(n.up % 86400 / 3600)}h ${Math.floor(n.up % 3600 / 60)}m`, "Time since Windows started. A restart now and then clears leaks and finishes updates."),
   ].filter(Boolean);
-  const ae = document.activeElement, keepNow = ae && box.contains(ae) ? ae.dataset.now : "";
+  const keepNow = ae && box.contains(ae) ? ae.dataset.now : "";
   setVal(box, all.join(""));
   if (keepNow && !box.contains(document.activeElement)) $(`[data-now="${keepNow}"]`, box)?.focus({ preventScroll: true });
-  const next = nextLine(n), note = $("#h-note");  // Home says one thing at a time, and only when something needs you
-  const keepNote = ae && note.contains(ae) ? (ae.dataset.next ? ["next", ae.dataset.next] : ae.dataset.later ? ["later", ae.dataset.later] : null) : null;
-  setVal(note, next ? `<span>${esc(next[1])}</span><button data-next="${next[0]}">${esc(next[2])}</button><button class="nx" data-later="${next[0]}">Not now</button>` : "");
-  if (keepNote && !note.contains(document.activeElement)) $(`[data-${keepNote[0]}="${keepNote[1]}"]`, note)?.focus({ preventScroll: true });
-  Top.numbers();
-  if (renderNow.line !== !!next) { renderNow.line = !!next; window.Home?.layout(); }  // the cards make room for it
-  if (!$(".app").classList.contains("tools-on")) return;
   const chips = [...box.children];  // narrow window: the least important chips go first, from the right
   chips.forEach(c => { if (c.hidden) c.hidden = false; });
   const width = box.clientWidth, widths = chips.map(c => c.offsetWidth);
@@ -3948,8 +3990,9 @@ function wireQuick() {
     for(const name of ["wifi","bluetooth"]){
       const b=$("#dash-"+name), value=states[name];
       const text=name==="wifi"?(states.link||"Status unavailable"):(value==="on"?"On":value==="off"?"Off":"Manage");
-      b.dataset.state=text==="Connected"||text==="On"?"on":"off";
-      b.querySelector("small").textContent=text;
+      const state=text==="Connected"||text==="On"?"on":"off", label=b.querySelector("small");
+      if(b.dataset.state!==state)b.dataset.state=state;
+      if(label.textContent!==text)label.textContent=text;
     }
   }
   const dashboardVisible = () => !document.hidden && !panel.open && tab === "overview" &&
@@ -4576,17 +4619,19 @@ wirePC();
   $("#n-cap").onchange = e => saveNet("", null, null, null, null, list(e.target.value));
   // startup apps
   $("#su").addEventListener("change", async e => {
-    const c = e.target.closest("[data-su]"); if (!c) return;
-    const wanted = c.checked;
-    c.disabled = true;
+    const c = e.target.closest("[data-su]"); if (!c || c.disabled) return;
+    const table = $("#su"), id = c.closest("tr").dataset.id, wanted = c.checked;
+    if (table.inert) { c.checked = !wanted; return; }
+    table.inert = c.disabled = true;
     try {
-      const ok = await call("startup_set", c.closest("tr").dataset.id, wanted);
+      const ok = await call("startup_set", id, wanted);
       if (!ok) { c.checked = !wanted; toast("Windows didn't allow that change."); }
-      loadStartup();
+      await loadStartup();
     } catch {
       c.checked = !wanted;
     } finally {
-      c.disabled = false;
+      table.inert = c.disabled = false;
+      window.StartupPage?.restoreFocus(id, "[data-su]");
     }
   });
   $("#dr-check").onclick = e => busy(e.currentTarget, () => loadDriver(true));
@@ -4613,7 +4658,10 @@ wirePC();
       const mine = ++revision;
       try {
         const on = await call("set_" + name, box.checked);
-        if (mine === revision) box.checked = on;
+        if (mine === revision) {
+          box.checked = on;
+          if (name === "boot") void loadStartup();
+        }
       } catch {
         if (mine === revision) box.checked = S[name];
       }

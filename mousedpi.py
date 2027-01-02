@@ -286,6 +286,8 @@ def status():
 
 def set_dpi(dpi):
     """Set the mouse's DPI now. None, or what went wrong."""
+    if type(dpi) not in (str, int):
+        return "DPI must be a whole number."
     try:
         dpi = int(dpi)
     except (TypeError, ValueError):
@@ -295,14 +297,16 @@ def set_dpi(dpi):
     with _LOCK:
         try:
             mouse_guard.check()
-            m = _mouse()
-            if not m or not m.set_dpi(dpi):
-                m = _mouse(fresh=True)
-                mouse_guard.check()
-                if not m or not m.set_dpi(dpi):
-                    return "The mouse didn't answer. Is it switched on and its receiver plugged in?"
+            m = _mouse() or _mouse(fresh=True)
+            # A lost acknowledgement can mean the write succeeded. Never replay
+            # it on a different mouse discovered after the first one vanished.
+            if not m:
+                return "The mouse didn't answer. Is it switched on and its receiver plugged in?"
+            m.set_dpi(dpi)
+            if m.get_dpi() != (dpi, dpi):
+                return "The mouse did not confirm both DPI values. Refresh and check other mouse apps."
             return None
-        except (OSError, ValueError, mouse_guard.Blocked) as e:
+        except (OSError, ValueError, struct.error, mouse_guard.Blocked) as e:
             return str(e)
 
 

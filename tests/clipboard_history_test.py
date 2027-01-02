@@ -160,6 +160,17 @@ class History(unittest.TestCase):
         self.assertFalse(clips._safe_formats([2], None))
 
 
+    def test_generated_copy_uses_exclusion_writer_without_history(self):
+        with patch.object(clips, "_Windows") as win:
+            for invalid in (None, "", "a"*129, "a\x00b", "a\n", []):
+                self.assertFalse(clips.copy_generated(invalid))
+            win.assert_not_called()
+            self.assertTrue(clips.copy_generated("aB_-012"))
+            win.return_value.write.assert_called_once_with("aB_-012")
+            win.return_value.write.side_effect = BlockingIOError()
+            self.assertFalse(clips.copy_generated("x"))
+
+
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]], verbosity=2)
 

@@ -1,10 +1,15 @@
 """Install, start and remove Lanes from the download that brings its own Python.
 
-Run: python -B tests/bundle_trial.py Lanes-x.y.z-win64.zip (or Lanes-Setup-x.y.z.exe) [self-test report]
-Everything goes to a temporary folder and a disposable registry key; the admin helper is never touched.
+Run: python -B tests/bundle_trial.py Lanes-x.y.z-win64.zip (or Lanes-Setup-x.y.z.exe) [self-test report | --idle-window]
+Release: python -B tests/bundle_trial.py --release-evidence <Setup.exe> <update.zip> <new-private-report.json>
+Use a disposable interactive Windows environment for native reports. The test registers real shortcuts.
+Install paths and registry entries are temporary and the admin helper is stubbed.
 """
 import json, os, subprocess, sys, tempfile, time, uuid, winreg, zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from build.window_evidence import bundle_identity, mandatory_checks, validate_window_report
 
 INNER = r'''
 import json, runpy, sys, winreg
@@ -25,9 +30,33 @@ print(json.dumps(rt.install(todo)) if todo != "uninstall" else rt.uninstall())
 '''
 
 
+def window_report(pythonw, app, base, env, version, destination):
+    """Validate the final installed-window report before exporting any evidence."""
+    # The window writes once before quitting and again after shutdown. A crash
+    # can leave an otherwise passing interim report. The caller's output might
+    # also contain a report from a previous build, so never use it as input.
+    with tempfile.TemporaryDirectory(dir=base, prefix="window-check-") as folder:
+        fresh = Path(folder) / "report.json"
+        # The native child exits via os._exit, bypassing its own tempfile finalizers.
+        scratch = fresh.parent / "scratch"
+        scratch.mkdir()
+        child_env = dict(env, TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch))
+        run = subprocess.run([pythonw, "-B", str(app / "lanes_app.pyw"), "--selftest", str(fresh)],
+                             cwd=base, env=child_env, timeout=240)
+        run.check_returncode()
+        raw = fresh.read_bytes()
+        count = validate_window_report(raw, version)
+        output = Path(destination)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(raw)
+        print(f"PASS window self-test {count} of {count} from the installed copy")
+
+
 def main(zip_path, report=None):
+    if not __debug__:
+        raise SystemExit("The installer trial requires Python assertions")
     key = "Software\\LanesBundleTrial_" + uuid.uuid4().hex
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp).resolve() / "Zoë's PC"  # a name with a space, an accent and an apostrophe
         base.mkdir()
         if str(zip_path).lower().endswith(".exe"):
@@ -49,54 +78,128 @@ def main(zip_path, report=None):
             assert r.returncode == 0, r.stderr[-2000:]
             return r.stdout.strip().splitlines()[-1]
 
+        source_py = root / "py" / "python.exe"
+        source_installer = root / "app" / "build" / "install_runtime.py"
+        app = base / "Local" / "Programs" / "Lanes" / "app"
+        desktop = base / "Desktop" / "Lanes.lnk"
+        menu = base / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Lanes.lnk"
+
+        def uninstall(py, installer):
+            run(py, "uninstall", installer)
+            deadline = time.monotonic() + 30
+            while app.exists() and time.monotonic() < deadline:
+                time.sleep(1)
+            assert not app.exists(), "the program folder is still there"
+            assert not desktop.exists() and not menu.exists(), "an installed shortcut remains"
+            for name in (key, key + "Old"):
+                try:
+                    winreg.OpenKey(winreg.HKEY_CURRENT_USER, name).Close()
+                except FileNotFoundError:
+                    continue
+                raise AssertionError("the Settings > Apps entry is still there")
+
+        installed = False
+        failure = None
         try:
             for turn in ("install", "update", "repair"):
                 if turn != "install":
-                    Path(done["desktop_shortcut"]).unlink(missing_ok=True)
+                    desktop.unlink(missing_ok=True)
                     (app / "lanes.py").write_text("broken", encoding="utf-8")
-                done = json.loads(run(root / "py" / "python.exe", turn, root / "app" / "build" / "install_runtime.py"))
-                app = Path(done["app_dir"])
-                assert Path(done["pythonw"]) == app / "py" / "pythonw.exe" and Path(done["pythonw"]).is_file()
+                done = json.loads(run(source_py, turn, source_installer))
+                for field, target in (("app_dir", app), ("desktop_shortcut", desktop),
+                                      ("start_menu_shortcut", menu), ("pythonw", app / "py" / "pythonw.exe")):
+                    if Path(done[field]) != target or target.resolve() != target:
+                        raise RuntimeError("Installer returned an unexpected or redirected trial path")
+                assert Path(done["pythonw"]).is_file()
                 assert (app / "lanes.py").read_bytes() == (root / "app" / "lanes.py").read_bytes()
                 assert Path(done["desktop_shortcut"]).is_file() == (turn != "update")  # a removed one stays removed
                 assert Path(done["start_menu_shortcut"]).is_file() and (app / "setup_window.py").is_file()
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
                     assert str(app) in winreg.QueryValueEx(k, "UninstallString")[0]
                 print(f"PASS {turn}: Lanes {done['version']} with its own Python")
+            installed = True
             hook = ("import sys; sys.path.insert(0, sys.argv[1]); import cli, subprocess; cli._path = lambda add: None; "
                     "print(cli.hook()); r = subprocess.run([str(cli.BIN / ('lanes.exe' if (cli.BIN / 'lanes.exe').exists() else 'lanes.cmd')), 'status'], capture_output=True); "
                     "sys.exit(0 if r.returncode == 3 and b\"isn't open\" in r.stderr else 1)")
-            r = subprocess.run([str(app / "py" / "pythonw.exe").replace("pythonw", "python"), "-B", "-s", "-c", hook, str(app)], env=env, cwd=base, capture_output=True, text=True, timeout=60)
+            r = subprocess.run([str(app / "py" / "python.exe"), "-B", "-s", "-c", hook, str(app)], env=env, cwd=base, capture_output=True, text=True, timeout=60)
             assert r.returncode == 0, r.stdout + r.stderr[-1500:]
             print(f"PASS the lanes command starts from the installed copy ({r.stdout.strip()})")
             r = subprocess.run([done["pythonw"], "-B", str(app / "lanes_app.pyw"), "--verify-install"], env=env, cwd=base,
                                timeout=60)
             assert r.returncode == 42, r.returncode
-            print("PASS the installed copy starts with no other Python on PATH")
-            if report:
-                subprocess.run([done["pythonw"], "-B", str(app / "lanes_app.pyw"), "--selftest", report], env=env,
-                               cwd=base, timeout=240)
-                got = json.loads(Path(report).read_text(encoding="utf-8"))
-                assert got["passed"] == got["total"], [c for c in got["checks"] if not c.get("ok")]
-                print(f"PASS window self-test {got['passed']} of {got['total']} from the installed copy")
-            run(app / "py" / "python.exe", "uninstall", app / "install_runtime.py")
-            end = time.time() + 30
-            while app.exists() and time.time() < end:
-                time.sleep(1)
-            assert not app.exists(), "the program folder is still there"
-            assert not Path(done["desktop_shortcut"]).exists() and not Path(done["start_menu_shortcut"]).exists()
-            try:
-                winreg.OpenKey(winreg.HKEY_CURRENT_USER, key).Close()
-                raise AssertionError("the Settings > Apps entry is still there")
-            except FileNotFoundError:
-                pass
-            print("PASS uninstall removed the program, its Python, the shortcuts and the Settings entry")
+            print("PASS installed startup imports with no other Python on PATH")
+            if report == "--idle-window":
+                from packaged_idle import installed_idle
+                installed_idle(app, base, env)
+            elif report:
+                window_report(done["pythonw"], app, base, env, done["version"], report)
+            else:
+                print("SKIP installed window self-test. Supply a report path to run it.")
+        except BaseException as exc:
+            failure = exc
+            raise
         finally:
+            errors = []
             try:
-                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
-            except OSError:
-                pass
+                if installed:
+                    uninstall(app / "py" / "python.exe", app / "install_runtime.py")
+                    print("PASS uninstall removed the program, its Python, the shortcuts and the Settings entry")
+                else:
+                    # Setup can fail after registration or leave a damaged app.
+                    # Use the extracted installer, never a partially reported path.
+                    uninstall(source_py, source_installer)
+            except Exception as exc:
+                errors.append(exc)
+            # Registry entries survive deletion of the temporary directory.
+            for name in (key, key + "Old"):
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, name)
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    errors.append(exc)
+            if errors:
+                if failure is None:
+                    raise ExceptionGroup("Trial cleanup failed", errors)
+                failure.add_note(f"Trial cleanup also failed: {errors!r}")
+
+
+def release_evidence(setup, archive, version, raw, identity):
+    """Export check labels and verdicts only after the trial and uninstall passed."""
+    validate_window_report(raw, version)
+    if identity != bundle_identity(setup, archive):
+        raise ValueError("The installer or ZIP changed during the trial")
+    report = json.loads(raw)
+    return dict(version=version, passed=report["passed"], total=report["total"],
+                checks=[dict(check=row["check"], ok=row["ok"]) for row in report["checks"]],
+                trial="setup-repair-window-uninstall-v1", **identity)
+
+
+def release_trial(setup, archive, destination):
+    import re
+    match = re.fullmatch(r"Lanes-Setup-(\d+\.\d+\.\d+)\.exe", setup.name)
+    if not match or archive.name != f"Lanes-{match[1]}-win64.zip":
+        raise ValueError("Choose the matching versioned Setup and ZIP")
+    if destination.exists():
+        raise FileExistsError("Choose a new private evidence path")
+    before = bundle_identity(setup, archive)
+    with tempfile.TemporaryDirectory() as folder:
+        fresh = Path(folder)/"checks.json"
+        main(setup, fresh)
+        evidence = release_evidence(setup, archive, match[1], fresh.read_bytes(), before)
+    with destination.open("x", encoding="utf8") as output:
+        json.dump(evidence, output, indent=2)
 
 
 if __name__ == "__main__":
-    main(*(str(Path(a).resolve()) for a in sys.argv[1:3]))
+    if sys.argv[1:2] == ["--release-evidence"]:
+        if len(sys.argv) != 5:
+            sys.exit("Use --release-evidence <Setup.exe> <update.zip> <new-private-report.json> in a disposable Windows environment")
+        release_trial(*(Path(a).resolve() for a in sys.argv[2:]))
+    else:
+        if len(sys.argv) not in (2,3) or (len(sys.argv) == 3 and sys.argv[2].startswith("-") and sys.argv[2] != "--idle-window"):
+            sys.exit("Choose a bundle and optional report path or --idle-window")
+        report = sys.argv[2] if len(sys.argv) > 2 else None
+        if report and report != "--idle-window":
+            report = str(Path(report).resolve())
+        main(str(Path(sys.argv[1]).resolve()), report)

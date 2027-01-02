@@ -80,7 +80,9 @@ def trial():
     main = app / "lanes_app.pyw"
     def version(folder, v):
         (folder / main.name).write_text(f'VERSION = "{v}"')
+    arguments = []
     def shortcut(path, *args):
+        if len(args) >= 2: arguments.append(args[1])
         path.write_text(args[-1])
     def failed(call):
         try:
@@ -107,6 +109,9 @@ def trial():
         rt.install()
         check("bundled install in a long Unicode path", (len(str(main)) > 260 or not far) and
               (app / "py" / "pythonw.exe").exists() and desk.exists() and menu.exists())
+        check("fresh install adds no sign-in launch", not startup.exists() and
+              all("--sign-in" not in a and "--min" not in a for a in arguments))
+        arguments.clear()
         desk.unlink()
         startup.touch()
         version(src, "2.0.0")
@@ -116,6 +121,9 @@ def trial():
             rt.install("update")
             snapshot.assert_called_once_with()
         check("update respects desktop and startup", not desk.exists() and startup.read_text() == "Lanes 2.0.0")
+        check("only existing startup shortcut gets both sign-in arguments", len(arguments) == 2
+              and "--sign-in" not in arguments[0] and "--min" not in arguments[0]
+              and arguments[1].endswith(" --min --sign-in"))
         main.unlink()
         check("missing entry point still offers repair", "repair" in rt.choices(rt.installed(), "2.0.0"))
         rt.install("repair")
@@ -176,19 +184,43 @@ def trial():
         check("repair completes interrupted registration", not prev.exists() and not list(root.glob(".app-stage-*"))
               and menu.read_text() == "Lanes 3.0.0")
         for wipe in (False, True):
+            startup.touch()
             rt.uninstall(wipe)
             check("remove and keep or wipe data", not any(p.exists() for p in (app, desk, menu, startup))
                   and (home / "prefs").exists() != wipe)
             rt.install()
-            check("reinstall after removal", rt.read_version(main) == "3.0.0" and desk.exists())
+            check("reinstall after removal leaves startup off", rt.read_version(main) == "3.0.0"
+                  and desk.exists() and not startup.exists())
         home.mkdir(exist_ok=True)
         prefs = home / "prefs"
         prefs.touch()
         with prefs.open("rb"):
             check("locked settings reported", failed(lambda: rt.uninstall(True)) and prefs.exists())
         rt.install()
-        with main.open("rb"):
-            check("locked main file prevents false uninstall", failed(rt.uninstall) and main.exists() and menu.exists())
+        startup.write_text("Lanes 3.0.0 --min --sign-in")
+        prefs.write_text("keep preferences")
+        originals = {p: p.read_bytes() for p in (main, menu, desk, startup, prefs)}
+        for locked in (main, startup):
+            with locked.open("rb"), patch.object(rt, "remove_helper") as helper:
+                check(f"locked {locked.name} preserves app, shortcuts and settings",
+                      failed(lambda: rt.uninstall(True)) and not helper.called
+                      and all(p.is_file() and p.read_bytes() == value for p, value in originals.items())
+                      and not list(app.glob(".lanes-remove-*")))
+
+        # A concurrent writer must not be overwritten by shortcut failure rollback.
+        unlink = Path.unlink
+        def blocked(path, *args, **kwargs):
+            if path == startup:
+                assert not main.exists()
+                main.write_text("replacement")
+                raise PermissionError("shortcut is locked")
+            return unlink(path, *args, **kwargs)
+        with patch.object(Path, "unlink", blocked), patch.object(rt, "remove_helper") as helper:
+            check("rollback leaves a replacement entry point intact",
+                  failed(lambda: rt.uninstall(True)) and not helper.called
+                  and main.read_text() == "replacement" and prefs.read_bytes() == originals[prefs]
+                  and startup.read_bytes() == originals[startup]
+                  and [p.read_bytes() for p in app.glob(".lanes-remove-*")] == [originals[main]])
 
 trial()
 

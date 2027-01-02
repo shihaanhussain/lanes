@@ -358,6 +358,17 @@ def clock():
     return a.value, b.value
 
 
+def _restore_focus(u, front):
+    # If the user switched to another app during Tk startup, leave it alone.
+    current = u.GetForegroundWindow()
+    if not front or not current or current == front:
+        return
+    pid = w.DWORD()
+    if (u.GetWindowThreadProcessId(ctypes.c_void_p(current), ctypes.byref(pid))
+            and pid.value == os.getpid() and u.GetForegroundWindow() == current):
+        u.SetForegroundWindow(ctypes.c_void_p(front))
+
+
 def hidden_root(tk):
     """Tk's own main window, unseen. Tk always activates its first window, so the user's app gets the keyboard straight back."""
     u = ctypes.windll.user32
@@ -368,8 +379,7 @@ def hidden_root(tk):
     root.attributes("-toolwindow", True, "-alpha", 0)
     root.geometry("1x1+0+0")
     root.update()
-    if front and u.GetForegroundWindow() != front:
-        u.SetForegroundWindow(ctypes.c_void_p(front))
+    _restore_focus(u, front)
     return root
 
 

@@ -1,0 +1,36 @@
+@font-face{font-family:Dots;src:url(LanesDots.ttf)}
+*{box-sizing:border-box}
+body{width:385px;max-height:560px;background:#f4f4f4;color:#101010;margin:0;font:14px/1.45 Consolas,monospace;--blue:#134bdf}
+body[data-layout=a]{width:340px}
+body[data-layout=c]{width:548px}
+header,.row,label{display:flex;align-items:center;gap:10px;justify-content:space-between}
+header{background:white;border-bottom:1px solid #ddd;padding:12px 15px}
+main{padding:16px;background:radial-gradient(#bbb .8px,transparent 1px) 0 0/112px 112px}
+.dots,h1,h2{font:normal 22px Dots,monospace;text-transform:uppercase;margin:0}
+h1{font-size:27px}
+h2{font-size:19px}
+button,select{font:inherit;color:inherit;background:#fff;border:1px solid #a2a2a2;border-radius:5px;padding:7px 10px;cursor:pointer;flex-shrink:0}
+button:hover:not(:disabled),select:hover{background:#e6edff}
+button:disabled{opacity:.65;cursor:default}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+button[role=switch]{display:flex;align-items:center;gap:8px;min-width:80px;justify-content:center}
+button[role=switch]:before{content:"";width:12px;height:12px;border:3px solid #777;border-radius:50%}
+button[aria-checked=true]:before{background:var(--blue);border-color:var(--blue);box-shadow:inset 0 0 0 2px white}
+section{background:#fff;border-radius:7px;padding:14px;margin-top:12px;overflow-wrap:anywhere}
+strong{display:block;font-size:16px;margin-bottom:10px}
+small,details{font-size:13px;color:#505050}
+small{display:block;margin-top:7px}
+#number{display:block;font-size:41px;line-height:1.1}
+[data-on=true] #number,[data-on=true] #state{color:var(--blue)}
+#breakdown .row,#list .row{border-top:1px solid #ddd;padding-top:8px;margin-top:8px}
+#list{max-height:180px;overflow:auto;padding:3px}
+#list span{min-width:0}
+#status{margin:10px 0 0}
+#status:empty{margin:0}
+summary{cursor:pointer;color:#111;padding:10px 0 0}
+details{overflow-wrap:anywhere}
+details p{margin:10px 0}
+[data-layout=a] #report{display:flex;align-items:center;gap:16px}
+[data-layout=c] main{display:grid;grid-template-columns:1.3fr 1fr;column-gap:10px}
+[data-layout=c] main>:not(#site):not(#report){grid-column:1/-1}
+[hidden]{display:none!important}

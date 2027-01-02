@@ -10,7 +10,28 @@ waiting=threading.Event()
 
 
 def _pending():
-    return bool(store.get("slot_restore") or (store.get("desktop_mouse_restore") or {}).get("activity"))
+    slot=store.get("slot_restore") or {}
+    desktop=store.get("desktop_mouse_restore") or {}
+    return bool((slot or desktop.get("activity")) and not slot.get("unconfirmed") and not desktop.get("unconfirmed"))
+
+
+def _desktop_first(slot,desktop):
+    # An older manual Desktop -> slot A selection may precede an activity's
+    # slot A -> slot B switch. Slot selection stays blocked until Desktop is verified.
+    return bool(slot and slot.get("unconfirmed") and slot["before"]["mode"]==1 and desktop.get("unconfirmed"))
+
+
+def _manual_note(slot,desktop):
+    notes=[]
+    if _desktop_first(slot,desktop):
+        notes.append("Verify Desktop control before returning to the saved onboard slot.")
+    elif slot and slot.get("unconfirmed"):
+        old=slot["before"]
+        target="Desktop control" if old["mode"]==2 else f"onboard slot {old['slot']}"
+        notes.append(f"The saved profile has no mouse unit ID. Select {target} on the original mouse, then Retry restore to verify.")
+    if desktop.get("unconfirmed"):
+        notes.append(panel.manual_recovery_note(desktop["before"],desktop.get("legacy")))
+    return " ".join(notes)
 
 
 def arm_pending():
@@ -57,10 +78,13 @@ def rules(mode=None,slot=None,expected=None):
                     if (not current or current!=expected or type(slot) is not int or
                         slot not in current["enabled"]):
                         raise ValueError("Read the current profiles and select an enabled slot.")
-                    data[mode]=dict(slot=slot,device=current["device"],format=current["format"])
+                    data[mode]=dict(slot=slot,**panel.identity(current),format=current["format"])
             store.put("slot_rules",data)
+        recovery=store.get("desktop_mouse_restore") or {}
+        slot_restore=store.get("slot_restore")
+        note=_manual_note(slot_restore,recovery)
         return dict(modes=[m for m in lanes.profiles() if m!="Baseline"],saved=data,
-                    pending=bool(store.get("slot_restore") or store.get("desktop_mouse_restore")),note=store.get("slot_notice",""))
+                    pending=bool(slot_restore or recovery),manual=bool(note),note=note or store.get("slot_notice",""))
 
 def desktop(mode,expected,dpi=None,hz=None):
     import polling
@@ -81,13 +105,13 @@ def desktop(mode,expected,dpi=None,hz=None):
                 or type(hz)!=int or hz not in rates["choices"]):
             raise ValueError("Choose a valid DPI and supported polling rate.")
         data=store.get("slot_rules",{})
-        data[mode]=dict(desktop=True,dpi=dpi,hz=hz,device=current["device"],format=current["format"])
+        data[mode]=dict(desktop=True,dpi=dpi,hz=hz,**panel.identity(current),format=current["format"])
         store.put("slot_rules",data)
     return rules()
 
 def apply_desktop(mouse,current,rule):
     import polling
-    if not current or current["mode"]!=2 or current["device"]!=rule["device"] or current["format"]!=rule["format"]:
+    if not panel.same_device(current,rule) or current["mode"]!=2 or current["format"]!=rule["format"]:
         raise ValueError("Connect the saved mouse in Desktop control.")
     if store.get("desktop_mouse_restore"):
         raise ValueError("Retry the pending restore first.")
@@ -100,7 +124,7 @@ def apply_desktop(mouse,current,rule):
     target=dict(dpi=[dpi,dpi],hz=hz)
     if target==before:
         return
-    record=dict(device=current["device"],before=before,inherited=dict(before),activity=True)
+    record=dict(**panel.identity(current),before=before,inherited=dict(before),activity=True)
     try:
         if target["dpi"]!=before["dpi"]:
             record["inherited"]["dpi"]=target["dpi"]
@@ -136,14 +160,14 @@ def apply_desktop(mouse,current,rule):
 
 def restore(mouse,current,record):
     mouse_guard.check()
-    if not current or current["device"]!=record["before"]["device"]:
+    if not panel.same_device(current,record["before"]):
         raise ValueError("Reconnect the original mouse and retry restoring its profile.")
     old=record["before"]
-    if current==record["after"]:
+    if panel.same_profile(current,record["after"]):
         panel.select_profile(mouse,current,old["mode"],old["slot"])
-    elif current==old and old["mode"]==2:
+    elif panel.same_profile(current,old) and old["mode"]==2:
         panel.restore_desktop(mouse,current)
-    elif current!=old:
+    elif not panel.same_profile(current,old):
         store.put("slot_notice","Mouse changed manually. Its current profile was left alone.")
     store.delete("slot_restore")
 
@@ -153,17 +177,30 @@ def switch(old,new):
             return
         record=store.get("slot_restore")
         rule=store.get("slot_rules",{}).get(new)
-        pending=store.get("desktop_mouse_restore") or {}
-        if not record and not rule and not pending.get("activity"):
+        if not record and not rule and not (store.get("desktop_mouse_restore") or {}).get("activity"):
             return
         with hid._LOCK:
             try:
                 mouse_guard.check()
+                # A flash attempt may have finished while we waited for HID.
+                # Leave the manual journal alone and never create a slot undo.
+                pending=store.get("desktop_mouse_restore") or {}
+                if note:=_manual_note(record,pending):
+                    if not rule:
+                        return
+                    raise ValueError(note)
                 store.put("slot_notice","")
                 mouse=hid._mouse(fresh=True)
                 current=panel.inspect(mouse)
+                if record and panel.missing_saved_unit(current,record["before"]):
+                    record=dict(record,unconfirmed=True)
+                    store.put("slot_restore",record)
+                if panel.missing_saved_unit(current,pending):
+                    pending=panel.defer_legacy_desktop(pending)
+                if note:=_manual_note(record,pending):
+                    raise ValueError(note)
                 if pending.get("activity"):
-                    if not current or current["device"]!=pending["device"] or current["mode"]!=2:
+                    if not panel.same_device(current,pending) or current["mode"]!=2:
                         raise ValueError("Return the saved mouse to Desktop control and retry restore.")
                     panel.restore_desktop(mouse,current)
                 if record:
@@ -171,9 +208,11 @@ def switch(old,new):
                     current=panel.inspect(mouse)
                 if not rule or lanes.ON_MODE[0]!=new:
                     return
+                if panel.missing_saved_unit(current,rule):
+                    raise ValueError("This rule has no mouse unit ID. Read the original mouse and save its rule again.")
                 if rule.get("desktop"):
                     return apply_desktop(mouse,current,rule)
-                if (not current or rule["device"]!=current["device"] or rule["format"]!=current["format"]
+                if (not panel.same_device(current,rule) or rule["format"]!=current["format"]
                    or rule["slot"] not in current["enabled"]):
                     raise ValueError("Saved mouse or slot unavailable. Read profiles again.")
                 target=dict(current,mode=1,slot=rule["slot"])
@@ -186,13 +225,15 @@ def switch(old,new):
                 except Exception:
                     with suppress(Exception):
                         actual=panel.inspect(mouse)
-                        if actual and actual["device"]==current["device"]:
+                        if panel.same_device(actual,current):
                             interrupted=store.get("slot_restore")
                             if interrupted:
                                 restore(mouse,actual,interrupted)
                     raise
             except Exception as e:
-                if _pending() and (isinstance(e,mouse_guard.Blocked) or mouse_guard.blocked()):
+                # A sleeping mouse can disappear on mode exit. Retry only the
+                # outstanding undo, never the entry rule or manual slot changes.
+                if _pending():
                     waiting.set()
                 store.put("slot_notice","Check the mouse profile. "+str(e))
                 raise
@@ -203,13 +244,31 @@ def retry():
             raise ValueError("End the current activity first.")
         mouse_guard.check()
         switch(None,None)
-        if store.get("desktop_mouse_restore"):
-            with hid._LOCK:
+        with hid._LOCK:
+            slot=store.get("slot_restore")
+            desktop=store.get("desktop_mouse_restore") or {}
+            manual=_manual_note(slot,desktop)
+            if slot and slot.get("unconfirmed") and not _desktop_first(slot,desktop):
+                current=panel.inspect(hid._mouse(fresh=True))
+                old=slot["before"]
+                # Only explicit, read-only verification may clear an older
+                # restore. Never adopt the current unit as the original one.
+                if (not (panel.same_device(current,old) or panel.missing_saved_unit(current,old))
+                        or current["mode"]!=old["mode"] or current["slot"]!=old["slot"]):
+                    raise ValueError(_manual_note(slot,{}))
+                store.delete("slot_restore")
+                if old["mode"]==1:
+                    # A fresh manual slot selection has its own Desktop undo.
+                    # Leave it intact until the user returns to Desktop.
+                    desktop={}
+            if desktop:
                 mouse=hid._mouse(fresh=True)
                 current=panel.inspect(mouse)
                 if not current or current["mode"]!=2:
-                    raise ValueError("Return to desktop control first.")
+                    raise ValueError(manual or "Return to desktop control first.")
                 panel.restore_desktop(mouse,current)
+        if manual:
+            store.delete("slot_notice")
         return rules()
 
 MIXES={"stereo":"","blend":"Copy: L=0.85*L+0.15*R R=0.15*L+0.85*R\n",

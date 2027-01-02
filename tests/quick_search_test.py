@@ -50,3 +50,63 @@ with patch.object(keys.store,"put") as save:
         raise AssertionError("Settings failure was ignored")
     assert not keys.SEARCH_BOUND
 print("PASS registered apps only, refreshed identity, hotkey conflict and release")
+
+# Simulate the owner thread. No actual global key or desktop interaction.
+from concurrent.futures import Future
+from types import SimpleNamespace
+user.reset_mock()
+with patch.object(keys,"ctypes",SimpleNamespace(windll=SimpleNamespace(user32=user))), patch.object(keys.store,"put") as save:
+    keys.THREAD=123
+    keys.bind(user,1)
+    keys.bind(user,31)
+    keys.search_binding(user,True,persist=False)
+    pending, cancelled = Future(), Future()
+    cancelled.cancel()
+    keys.REQUESTS.put((1,[],pending))
+    keys.REQUESTS.put((2,[],cancelled))
+    keys.request_stop()
+    user.PostThreadMessageW.assert_called_once_with(123,keys.REFRESH,0,0)
+    keys.release_all(user)
+    assert not keys.BOUND and not keys.SEARCH_BOUND and not keys.THREAD
+    assert isinstance(pending.exception(timeout=1), RuntimeError) and cancelled.cancelled()
+    assert [call.args for call in user.UnregisterHotKey.call_args_list] == [(None,101),(None,90)]
+    keys.request_stop()
+    assert user.PostThreadMessageW.call_count == 1
+    save.assert_not_called()
+
+api=Mock()
+with patch.object(keys,"load",return_value={"1":["show","shot"]}), patch.object(keys,"catalog",return_value=keys.ACTIONS):
+    show=Mock()
+    keys.execute(1,api,show,stopping=lambda: show.called)
+    show.assert_called_once()
+    api.shot_key.assert_not_called()
+print("PASS shortcut wake, release, pending requests and shutdown between actions")
+
+with patch.object(keys,"load",return_value={"1":["media"]}), patch.object(keys,"catalog",return_value=keys.ACTIONS):
+    api.playback.return_value={"available":True,"playing":True,"actions":["pause"],"source":"dummy"}
+    keys.execute(1,api,Mock(),stopping=lambda:api.playback.called)
+    api.playback.assert_called_once_with()
+
+first,second=Future(),Future()
+keys.REQUESTS.put((1,[],first))
+keys.REQUESTS.put((2,[],second))
+with patch.object(keys,"change",return_value={}) as change:
+    keys.process(user,stopping=first.done)
+    change.assert_called_once_with(user,1,[])
+    assert first.result(timeout=1)=={} and not second.done()
+    keys.release_all(user)
+    assert isinstance(second.exception(timeout=1),RuntimeError)
+print("PASS outstanding refresh and media reads respect shutdown")
+
+# Failed unhook must not free a callback that Windows may still reference.
+owner=Mock()
+owner.disable.side_effect=[RuntimeError("busy"),None]
+keys.EXPLORER=owner
+keys.BOUND.add(41)
+with patch.object(keys.lanes,"log") as log:
+    keys.release_all(user)
+    assert keys.EXPLORER is owner and 41 in keys.BOUND
+    log.assert_called_once()
+    keys.release_all(user)
+    assert keys.EXPLORER is None and not keys.BOUND
+print("PASS Explorer callback lifetime when release fails")

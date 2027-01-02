@@ -6,7 +6,7 @@ Only stand-ins this test starts are touched (a copy of Python renamed lanes_rect
 import json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
-WORK = Path(sys.argv[2]) / "rectest"
+WORK = Path(sys.argv[2]).resolve() / "rectest"
 if WORK.exists():
     shutil.rmtree(WORK, ignore_errors=True)
 WORK.mkdir(parents=True, exist_ok=True)
@@ -185,40 +185,67 @@ check("a change Windows refused leaves no record", "power" not in rec2, rec2)
 # ---- a crash watcher that was ended is started again
 note = lanes.HOME / "watcher.json"
 note.unlink(missing_ok=True)
-child = subprocess.Popen([sys.executable, "-B", "-c", "import lanes, time\nlanes.WATCH_EVERY = 1.5\nlanes.keep_watched()\n"
-                          "assert not (lanes.HOME / 'watcher.json').exists()\nlanes.spawn_watcher()\n"
-                          "while True:\n    time.sleep(.2); lanes.keep_watched()"], cwd=str(Path(sys.argv[1]).resolve()))
+# Track every watcher by its own launch handle. The note alone cannot identify
+# workers that are still importing Lanes or that lost a race to publish their PID.
+from unittest.mock import patch
+
+workers = []
+popen = subprocess.Popen
+worker_code = """
+import sys, lanes, psutil
+owner = int(sys.argv[1])
+# Exercise real registration and parent wait. Never enter desktop recovery.
+def wait_only(path, default):
+    assert path == lanes.STATE
+    lanes.load = lambda *_: sys.exit()
+    return {"daemon_pid": owner}
+lanes.load = wait_only
+lanes.watch(owner)
+"""
 
 
-def watcher(but=None, t=15):
-    end = time.time() + t
-    while time.time() < end:
+def launch(line, **kwargs):
+    assert f'"watch" "{os.getpid()}"' in line
+    worker = popen([sys.executable, "-B", "-c", worker_code, str(os.getpid())],
+                   cwd=str(Path(sys.argv[1]).resolve()), **kwargs)
+    workers.append(worker)
+    return worker
+
+
+def watcher(but=None):
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        lanes.keep_watched()
         w = lanes.load(note, {})
-        if w.get("of") == child.pid and w.get("pid") != but and psutil.pid_exists(w["pid"]):
-            return psutil.Process(w["pid"])
+        for worker in workers:
+            if (worker is not but and w.get("of") == os.getpid() and w.get("pid") == worker.pid
+                    and worker.poll() is None and lanes._watched()):
+                return worker
         time.sleep(0.1)
 
 
-first = second = None
 try:
-    first = watcher()
-    check("the crash watcher notes itself", first is not None)
-    time.sleep(4)
-    check("a living watcher is left alone", first and watcher().pid == first.pid)
-    if first:
-        first.kill()
-        second = watcher(but=first.pid)
-    check("a lost watcher is started again", second is not None)
-finally:  # the watchers go first: with their Lanes gone they would run the real clean-up
-    child.suspend() if hasattr(child, "suspend") else psutil.Process(child.pid).suspend()
-    time.sleep(1)
-    last = watcher(t=1)
-    for p in (second, last):
-        try:
-            p and p.kill()
-        except psutil.Error:
-            pass
-    child.kill()
+    with patch.object(lanes, "WATCH_EVERY", 1.5), patch.object(subprocess, "Popen", launch):
+        lanes.keep_watched()
+        assert not note.exists()
+        lanes.spawn_watcher()
+        first = watcher()
+        check("the crash watcher notes itself", first is not None)
+        if first:
+            end = time.monotonic() + 4
+            while time.monotonic() < end:
+                time.sleep(.2)
+                lanes.keep_watched()
+            check("a living watcher is left alone", len(workers) == 1 and watcher() is first)
+            first.kill()
+            first.wait(5)
+            check("a lost watcher is started again", watcher(but=first) is not None)
+finally:
+    for worker in workers:
+        if worker.poll() is None:
+            worker.kill()
+    for worker in workers:
+        worker.wait(5)
 
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "145",
+  "name": "Lanes Ad Filter",
+  "version": "1.0.2",
+  "description": "Opt in to blocking requests to selected third-party ad networks. Manage site exceptions locally.",
+  "permissions": ["activeTab", "declarativeNetRequest"],
+  "icons": {"128": "lanes.png"},
+  "action": {
+    "default_title": "Lanes Ad Filter",
+    "default_popup": "index.html"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}

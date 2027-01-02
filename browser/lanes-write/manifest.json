@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Lanes Write",
+  "description": "Review selected English text locally, with spelling, grammar and tone suggestions.",
+  "version": "1.0.2",
+  "permissions": ["activeTab", "scripting"],
+  "action": {
+    "default_title": "Review text with Lanes Write",
+    "default_popup": "index.html"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}

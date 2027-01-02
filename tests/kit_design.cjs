@@ -37,5 +37,5 @@ test("Pixels to rem","-24 16","-1.5rem","10 0");
 test("Viewport units","60 1200 600","5vw\n10vh\n10vmin\n5vmax","1 0 1");
 test("Column grid","1200 12 16 24",/^\/\* Column width 81\.333333px \*\/\ndisplay: grid;/,"32 4 10 1");
 test("Golden ratio split","100","Long section 61.803399px\nShort section 38.196601px","-1");
-assert.equal(tools.size,14);
-console.log("PASS 14 design tools, all hint examples, CSS output, numeric accuracy, bounds and malformed input");
+assert.equal(tools.size,15);
+console.log("PASS 15 design tools, all hint examples, CSS output, numeric accuracy, bounds and malformed input");

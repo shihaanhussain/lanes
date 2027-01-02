@@ -542,9 +542,9 @@ ConvertTo-Json -InputObject $d -Compress
         import hardware_controls
         return hardware_controls.set_fan_mode(target,undo) if (target is not None or undo) else hardware_controls.fan_curve_state()
 
-    def apply_fan_curve(self,points=None,undo=False):
+    def apply_fan_curve(self,points=None,undo=False,expected=None):
         import hardware_controls
-        return hardware_controls.apply_legion_fan_curve(points,undo)
+        return hardware_controls.apply_legion_fan_curve(points,undo,expected)
 
     def desktop_gpu_fan(self,percent=None,undo=False):
         import hardware_controls

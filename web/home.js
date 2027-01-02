@@ -2,7 +2,7 @@
    Drawn on a 1200-wide board and scaled to the window, so it looks the same on a laptop and on a 4K screen. */
 const Top = (() => {  // the space beside the clock: what's playing on the left, internet and disk on the right
   const box = $("#top-l"), np = $("#np"), view = $("#v-overview"), note = $("#h-note"), app = $(".app"), img = $("img", np), keys = $(".np-b", np);
-  let timer = 0, rev = 0, actions = 0, track = "";
+  let timer = 0, rev = 0, actions = 0, track = "", controls = "";
   const say = (e, v) => { if (e.textContent !== v) e.textContent = v; };
   const seen = () => !document.hidden && window.Look?.L.top && app.dataset.view === "overview";
   function place() {  // nothing playing: Home's one line takes the spot. True when that line needs room under the cards.
@@ -13,7 +13,8 @@ const Top = (() => {  // the space beside the clock: what's playing on the left,
   }
   function numbers() {
     if (NET_RATE) { say($(".t-down b"), rate(NET_RATE[0])); say($(".t-up b"), rate(NET_RATE[1])); }
-    const d = NOW?.disk; $(".t-disk").hidden = !d;
+    const d = NOW?.disk, disk = $(".t-disk");
+    if (disk.hidden !== !d) disk.hidden = !d;
     if (d) { say($(".t-disk span"), d.root); say($(".t-disk b"), `${d.free >= 1024 ** 3 ? Math.floor(d.free / 1024 ** 3) + " GB" : fmtB(d.free)} free`); }
   }
   async function read() {
@@ -23,17 +24,26 @@ const Top = (() => {  // the space beside the clock: what's playing on the left,
     timer = -1; const mine = ++rev; let m; try { m = await api.playback(); } catch { m = null; }
     if (mine !== rev) return;
     if (!seen()) { timer = 0; return; }
-    const on = !!m?.available, was = np.hidden; np.hidden = !on;
+    const on = !!m?.available, visibilityChanged = np.hidden === on;
+    if (visibilityChanged) np.hidden = !on;
     if (on) {
-      say($("b", np), m.title); say($("small", np), m.artist || ""); np.title = [m.title, m.artist].filter(Boolean).join(" · ");
-      const had = keys.contains(document.activeElement) ? document.activeElement.dataset.play : "";
-      setVal(keys, [["previous", "prev", "Previous"], m.playing ? ["pause", "pause", "Pause"] : ["play", "play", "Play"], ["next", "skip", "Next"]].map(([k, i, n]) => `<button data-play="${k}" aria-label="${n}" ${m.actions.includes(k) ? "" : "disabled"}>${icon(i)}</button>`).join(""));
-      if (had) (keys.querySelector(`[data-play="${had}"]`) || (had === "pause" || had === "play" ? keys.querySelector('[data-play="play"],[data-play="pause"]') : null))?.focus({ preventScroll: true });
-      keys.dataset.source = m.source;
-      const now = [m.source, m.title, m.artist].join("|");
+      say($("b", np), m.title); say($("small", np), m.artist || "");
+      const title = [m.title, m.artist].filter(Boolean).join(" · ");
+      if (np.title !== title) np.title = title;
+      // Only the visible actions affect the buttons. A new track can reuse them.
+      const middle = m.playing ? "pause" : "play";
+      const state = [middle, m.actions.includes("previous"), m.actions.includes(middle), m.actions.includes("next")].join("/");
+      if (state !== controls) {
+        const had = keys.contains(document.activeElement) ? document.activeElement.dataset.play : "";
+        setVal(keys, [["previous", "prev", "Previous"], m.playing ? ["pause", "pause", "Pause"] : ["play", "play", "Play"], ["next", "skip", "Next"]].map(([k, i, n]) => `<button data-play="${k}" aria-label="${n}" ${m.actions.includes(k) ? "" : "disabled"}>${icon(i)}</button>`).join(""));
+        if (had) (keys.querySelector(`[data-play="${had}"]`) || (had === "pause" || had === "play" ? keys.querySelector('[data-play="play"],[data-play="pause"]') : null))?.focus({ preventScroll: true });
+        controls = state;
+      }
+      if (keys.dataset.source !== m.source) keys.dataset.source = m.source;
+      const now = JSON.stringify([m.source, m.title, m.artist]);
       if (now !== track) { track = now; img.hidden = true; api.playback_art(m.source).then(u => { if (u && track === now) { img.src = u; img.hidden = false; } }).catch(() => {}); }
-    } else { track = ""; img.hidden = true; img.removeAttribute("src"); }
-    if (was !== np.hidden) Home.layout();
+    } else if (track) { track = ""; img.hidden = true; img.removeAttribute("src"); }
+    if (visibilityChanged) Home.layout();
     timer = seen() ? setTimeout(read, on ? 4000 : 10000) : 0;
   }
   keys.addEventListener("click", e => {
@@ -87,12 +97,23 @@ const Home = (() => {
   function draw() {
     const modes = list(), n = modes.length, at = modes.findIndex(m => m.name === cur), m0 = modes[at];
     if (!m0) return;
-    // The one-second resource poll rarely changes the mode cards.
-    const key = JSON.stringify([cur, half, !!turning, app.className, S.armed, S.live,
-      modes.map(m => [m.name, line(m), isOn(m)])]);
-    if (draw.key === key) return;
+    // Elapsed time changes every second, independently of card layout and mode state.
+    const timed = S.live && S.since ? modes.findIndex(m => m.name === S.armed) : -1;
+    // Workspace keeps the selected tile pinned while keyboard focus is in the row.
+    const onRow = alt.lastChild?.contains(document.activeElement);
+    const key = JSON.stringify([cur, half, !!turning, app.className, S.armed, S.live, S.running,
+      timed, timed >= 0 && onRow, window.Look?.L.used,
+      modes.map((m, i) => [m.name, m.auto, i === timed ? null : line(m), isOn(m)])]);
+    if (draw.key === key) {
+      if (timed >= 0) {
+        const text = line(modes[timed]);
+        say($("p", stage.children[timed]), text);
+        if (timed === at) say($("p", alt), text);
+      }
+      return;
+    }
     draw.key = key;
-    const onCard = stage.contains(document.activeElement), onRow = alt.lastChild?.contains(document.activeElement);
+    const onCard = stage.contains(document.activeElement);
     modes.forEach((m, i) => {
       const t = stage.children[i]; let d = ((i - at) % n + n) % n; if (d > n / 2) d -= n;
       const a = Math.abs(d), inner = a * 600 - 269, outer = Math.min(a * 600 + 269, half), seen = !a || outer - inner > 60;
@@ -144,7 +165,14 @@ const Home = (() => {
   ctl.innerHTML = [["dash-wifi", WIFI, "Wi-Fi"], ["dash-bluetooth", BT, "Bluetooth"]].map(([id, i, n]) => `<button id="${id}" aria-haspopup="dialog" aria-controls="quick">${i}<span><b>${n}</b><small>Checking…</small></span></button>`).join("")
     + `<button id="h-dnd" aria-pressed="false">${icon("target")}<span><b>Do Not Disturb</b><small>Checking…</small></span></button>`
     + [["sound", "Sound"], ["vib", "Vibrance"]].map(([id, n]) => `<div class="hs"><span><button id="${id === "sound" ? "dash-audio" : "h-vib-open"}" ${id === "sound" ? 'aria-haspopup="dialog" aria-controls="quick"' : ""}>${n}</button><small></small></span><input type="range" id="h-${id}" min="${id === "vib" ? 50 : 0}" max="100" aria-label="${n}" disabled></div>`).join("");
-  const put = (id, v, text) => { const e = $("#h-" + id), min = +e.min; e.value = v; e.style.setProperty("--v", (e.value - min) / (100 - min)); say(e.parentNode.querySelector("small"), text); };
+  const put = (id, v, text) => {
+    const e = $("#h-" + id), min = +e.min;
+    if (+e.value !== v) e.value = v;
+    // During a drag the native thumb has moved but its painted fill may not have.
+    const fill = String((e.value - min) / (100 - min));
+    if (e.style.getPropertyValue("--v") !== fill) e.style.setProperty("--v", fill);
+    say(e.parentNode.querySelector("small"), text);
+  };
   const vibText = v => v <= 50 ? "Normal" : `${v}%`;
   let busyUntil = 0, controlsRevision = 0, controlRetry = 0;
   const controlsVisible = () => !!api && !document.hidden && tab === "overview" &&
@@ -161,9 +189,18 @@ const Home = (() => {
     const mine = ++controlsRevision;
     let c; try { c = (await api.home_controls()) || {}; } catch { c = {}; }
     if (mine !== controlsRevision || !controlsVisible() || performance.now() < busyUntil) return;
-    const d = $("#h-dnd"); d.disabled = !c.dnd?.supported; d.classList.toggle("y", !!c.dnd?.enabled); d.setAttribute("aria-pressed", !!c.dnd?.enabled); say($("small", d), !c.dnd?.supported ? "Not available" : c.dnd.enabled ? "On" : "Off");
-    $("#h-sound").disabled = c.volume == null; put("sound", c.volume ?? 0, c.volume == null ? "No sound device" : c.mute ? "Muted" : `${c.volume}%`);
-    const v = c.vib; $("#h-vib").disabled = v == null; $("#h-vib").parentNode.hidden = c.vib === null; ctl.classList.toggle("one", c.vib === null); put("vib", v ?? 50, v == null ? "" : vibText(v));
+    const d = $("#h-dnd"), enabled = !!c.dnd?.enabled;
+    if (d.disabled !== !c.dnd?.supported) d.disabled = !c.dnd?.supported;
+    d.classList.toggle("y", enabled);
+    if (d.getAttribute("aria-pressed") !== String(enabled)) d.setAttribute("aria-pressed", enabled);
+    say($("small", d), !c.dnd?.supported ? "Not available" : enabled ? "On" : "Off");
+    const sound = $("#h-sound"), vib = $("#h-vib"), v = c.vib;
+    if (sound.disabled !== (c.volume == null)) sound.disabled = c.volume == null;
+    put("sound", c.volume ?? 0, c.volume == null ? "No sound device" : c.mute ? "Muted" : `${c.volume}%`);
+    if (vib.disabled !== (v == null)) vib.disabled = v == null;
+    if (vib.parentNode.hidden !== (v === null)) vib.parentNode.hidden = v === null;
+    ctl.classList.toggle("one", v === null);
+    put("vib", v ?? 50, v == null ? "" : vibText(v));
   }
   const send = (id, fn) => { const e = $("#h-" + id); let t = 0;
     e.addEventListener("input", () => { ++controlsRevision; busyUntil = performance.now() + 2500; put(id, +e.value, id === "vib" ? vibText(+e.value) : `${e.value}%`); clearTimeout(t); t = setTimeout(async () => { try { await call(fn, +e.value); } catch { busyUntil = 0; readControls(); } }, 180); }); };

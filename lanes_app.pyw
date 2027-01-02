@@ -12,6 +12,12 @@ updater.py; this file only connects them to the page, the tray icon and the glob
 """
 import ctypes, json, os, queue, shlex, shutil, sqlite3, subprocess, sys, threading, time
 from pathlib import Path
+from collections import deque
+
+if __name__ == "__main__" and sys.argv[1:] == ["--home-readings"]:
+    from window_rest import run_home_readings
+    run_home_readings()
+    raise SystemExit
 
 if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--watch" and sys.argv[2].isdecimal():
     import lanes
@@ -28,13 +34,13 @@ if "--selftest" in sys.argv or sys.argv[1:]==["--pc-check"]:
 
 import backup_schedule
 import alerts220
-import recovery220
-import lanes, store, weather, shots, recorder, torrents, phone, aihelp, proxies, tweaks, gpu, hw, startup, vibrance, updater, cleaner, monitors, mousecurve, gamescreen, disks, battery, modelook, temps, netuse, installed, mousedpi, machine, tobin, junk, finder, fetch, filedl, dltools, ramkeep, tune, boxes, tidy, cli, pagecache, reddit, siteview, speed, browserlink, filer, papers, convert, nextup
+import replay
+import lanes, store, shots, recorder, torrents, aihelp, proxies, tweaks, gpu, hw, vibrance, updater, cleaner, monitors, mousecurve, gamescreen, disks, battery, modelook, temps, mousedpi, machine, tobin, finder, fetch, filedl, dltools, ramkeep, boxes, tidy, cli, pagecache, reddit, siteview, browserlink, nextup
 
-import controls, sound_modes, action_keys, device_sessions, endpoint_tools, pc_platform
+import controls, sound_modes, action_keys, device_sessions, pc_platform
 import power_policy, native_tray, rules210, performance220, studio220
-from tray_page import TrayPage
-VERSION = "2.2.0"
+from window_rest import HomeReadings, HomeUnavailable, RestingPage, is_media_source, read_home
+VERSION = "2.3.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 ICON, LOGO = HERE / "lanes.ico", HERE / "lanes.png"
@@ -49,6 +55,24 @@ ICONS = {"Meetings":"radio", "Battery Saver":"battery", "Local AI":"cpu", "Prese
          "3D & Rendering": "cube", "Video editing": "clapper", "Streaming": "radio", "Music": "music", "Focus": "target"}
 HOTKEYS = {"G": "Gaming", "F": "Focus", "O": None, "L": "show", "M": "ram", "D": "page", "V": "copied", "S": "shot"}  # Ctrl+Alt+<key>
 NOWIN = 0x08000000
+
+
+class _OnDemandModule:
+    """Keep on-demand tools out of a session that has only opened Home."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def __getattr__(self, attribute):
+        from importlib import import_module
+
+        return getattr(import_module(self.name), attribute)
+
+
+filer = _OnDemandModule("filer")
+convert = _OnDemandModule("convert")
+speed = _OnDemandModule("speed")
+phone = _OnDemandModule("phone")
 
 
 def make_shortcut(lnk, args="", target=None):
@@ -443,6 +467,22 @@ class Api(controls.Controls):
 
     def __init__(self):
         self._thread, self._manual, self._window = None, set(), None
+        self._pdf_lock = threading.Lock()
+        self._replay_lock = threading.Lock()
+        self._replay_until = 0
+        self._replay_epoch = object()
+        self._pdf_auth = threading.Lock()
+        self._pdf_pending = None
+        self._dictation_service = None
+        self._write_lock = threading.Lock()
+        self._write_request = None
+        self._write_cancelling = None
+        self._write_busy = False
+        self._write_epoch = object()
+        self._write_source = None
+        self._recording_pending = None
+        self._write_until = 0
+        self._write_recent = deque(maxlen=128)
         self._plug=power_policy.PlugSwitch()
         self._activation_lock=threading.RLock()
         self._rules210 = rules210.Rules(self._activation_lock)
@@ -489,8 +529,14 @@ class Api(controls.Controls):
             except Exception as exc:
                 lanes.log(f"Everyday DPI: {exc!r}")
 
-    def _daemon(self):
-        finder.busy[0] = fetch.busy[0] = speed.busy[0] = shots.busy[0] = convert.busy[0] = in_game
+    def _startup_services(self):
+        if not getattr(self, "_rate_recovered", False):
+            self._rate_recovered = True
+            try:
+                native_tray.RATE.recover()  # a rate being tried when the last Lanes ended
+            except Exception as e:
+                log_crash("refresh rate", repr(e))
+        finder.busy[0] = fetch.busy[0] = shots.busy[0] = in_game
         recorder.done[0] = recorded
         fetch.power[0], fetch.warn[0] = power_down, downloads_ended
         if store.get("cli"):
@@ -503,7 +549,8 @@ class Api(controls.Controls):
         fetch.start()
         torrents.start()
         threading.Thread(target=AI.switch, daemon=True, name="ai apps").start()
-        phone.start(*self._phone)
+        if (store.get("phone") or {}).get("on"):
+            phone.start(*self._phone)
         temps.start()  # a temperature reading every minute while Lanes runs, for the PC tab's history
         import mode_devices
         self._startup_mouse()
@@ -522,8 +569,10 @@ class Api(controls.Controls):
             lanes.MODE_HOOKS.append(mouse_prog.apply_mode_rgb)
         if _look_hook not in lanes.MODE_HOOKS:
             lanes.MODE_HOOKS.append(_look_hook)
+
+    def _daemon(self):
         try:
-            lanes.daemon(app_rules=self._rules210, studio_rules=self._studio220)
+            lanes.daemon(app_rules=self._rules210, studio_rules=self._studio220, startup=self._startup_services)
         except SystemExit:  # another Lanes is already running
             msgbox("Lanes is already open. Look for its icon by the clock.")
             os._exit(0)
@@ -559,10 +608,10 @@ class Api(controls.Controls):
             "modes": [{"name": n, "custom":bool(p.get("custom_tile")) and n not in lanes.DEFAULT_PROFILES, "desc": p.get("desc", ""), "icon": ICONS.get(n, "spark"), "look": looks.get(n) if n else None,
                        "auto": bool(p.get("trigger") or p.get("auto_games"))} for n, p in profs.items()],
             "kpi": {"cpu": hw.cpu(), "threads": psutil.cpu_count(), "ram": vm.percent,
-                    "ram_free": vm.available / lanes.GB, "ram_total": vm.total / lanes.GB, "reserve": lanes.base_reserve(),
+                    "ram_free": vm.available / lanes.GB, "ram_total": vm.total / lanes.GB, "reserve": lanes.base_reserve(vm.total),
                     "gpu": g, "paused": len(st.get("paused", [])) if on else 0,
                     "fps": tweaks.fps_live() if live else None},
-            "optimized": optimized(st if on else lanes.load(lanes.STATE, {}), on),
+            "optimized": optimized(st, on),
             "jobs": jobs, "admin": tweaks.admin_ready(), "boot": STARTUP_LNK.exists(),
             "focus": lanes.FOCUS.is_set(), "update": self._update, "update_msg": self._update_msg, "admin_old": tweaks.admin_old(),
             "quick_bound": action_keys.SEARCH_BOUND, "admin_can": tweaks.can_admin(), "hotkeys_off": HOTKEYS_OFF, "shift_keys":HOTKEYS_SHIFT,
@@ -798,12 +847,19 @@ class Api(controls.Controls):
     @store.one()
     def now(self, chips_visible=True, mouse_visible=True):
         """Home status and search choices, plus chip-only readings when All tools is visible."""
-        cfg = lanes.vib_cfg()
+        # Status does not need to initialize a driver or save the initial
+        # saturation. The vibrance editor and engine still do that on use.
+        cfg = lanes.load(lanes.VIBRANCE, {})
+        if not isinstance(cfg, dict):
+            cfg = {}
         try:
             front = lanes.front_name(lanes.foreground_pid())
         except Exception:
             front = ""
-        games = {g.lower() for g in lanes.GAMES} | set(cfg["apps"]) | set(cfg["res"])
+        games = {g.lower() for g in lanes.GAMES}
+        for key in ("apps", "res"):
+            if isinstance(cfg.get(key), dict):
+                games.update(cfg[key])
         vn = lanes.VIB_NOW if isinstance(getattr(lanes, "VIB_NOW", None), dict) else None
         on = store.get("mon_look_on") if chips_visible is True else None
         looks = sorted(set((on or {}).values()))
@@ -1005,24 +1061,30 @@ class Api(controls.Controls):
         return tobin.keep_list()
 
     def junk_state(self):
+        import junk
         return {"roots": junk.roots(), "projects": junk.status("projects"), "installers": junk.status("installers")}
 
     def junk_root(self, path, add=True):
+        import junk
         return junk.add_root(path) if add else junk.remove_root(path) or ""
 
     def junk_start(self, kind):
+        import junk
         try:
             return junk.start(str(kind))
         except ValueError as e:
             return {"error": str(e)}
 
     def junk_cancel(self, kind):
+        import junk
         return junk.cancel(str(kind))
 
     def junk_recycle(self, kind, path):
+        import junk
         return junk.recycle(str(kind), str(path))
 
     def junk_reveal(self, kind, path):
+        import junk
         return junk.reveal(str(kind), str(path))
 
     def leftovers(self):
@@ -1294,9 +1356,82 @@ class Api(controls.Controls):
         import image_viewer
         return image_viewer.read_image(path, thumbnail)
 
+    def toolbox_copy_generated(self, text):
+        import clipboard_history
+        return clipboard_history.copy_generated(text)
+
     def toolbox_pdf(self, action, options, encoded):
         import toolbox_pdf
         return toolbox_pdf.run(action, options, encoded)
+
+    def pdf_compare_pick(self):
+        import pdf_compare
+        if not self._pdf_lock.acquire(blocking=False):
+            return {"error": "Another PDF operation is in progress."}
+        try:
+            return pdf_compare.select(self._window, self._editor_visible)
+        finally:
+            self._pdf_lock.release()
+
+    def pdf_editor(self, action, options, encoded):
+        import pdf_editor
+        import hashlib
+        if action == "discard":
+            with self._pdf_auth:
+                if self._pdf_pending and isinstance(options, dict) and options.get("ticket") == self._pdf_pending[0]:
+                    self._pdf_pending = None
+            return {}
+        if not self._pdf_lock.acquire(blocking=False):
+            return {"error": "Finish the current PDF operation first."}
+        try:
+            if action in ("inspect", "fill"):
+                with self._pdf_auth:
+                    self._pdf_pending = None
+            reply = pdf_editor.run(action, options, encoded)
+            if action == "fill" and reply.get("data") and not reply.get("error"):
+                import secrets
+                reply["ticket"] = secrets.token_hex(16)
+                digest = hashlib.sha256(reply["data"].encode("ascii")).digest()
+                with self._pdf_auth:
+                    self._pdf_pending = (reply["ticket"], digest)
+            return reply
+        finally:
+            self._pdf_lock.release()
+
+    def pdf_save_copy(self, encoded):
+        """Only a current worker result and a native picker can authorize a copy."""
+        import base64, hashlib, pdf_destination, pdf_editor, webview
+        if not self._pdf_lock.acquire(blocking=False):
+            return {"error": "Finish the current PDF operation first."}
+        try:
+            with self._pdf_auth:
+                pending = self._pdf_pending
+            if (not pending or not isinstance(encoded, str)
+                    or len(encoded) > 4*((pdf_editor.LIMIT+2)//3) or not encoded.isascii()
+                    or hashlib.sha256(encoded.encode("ascii")).digest() != pending[1]):
+                return {"expired": True, "error": "This copy expired. Choose Save a copy to prepare it again."}
+            if not self._editor_visible():
+                return {"saved": False}
+            chosen = self._window.create_file_dialog(webview.FileDialog.SAVE,
+                save_filename="filled-copy.pdf", file_types=("PDF document (*.pdf)",))
+            if not chosen or not self._editor_visible():
+                return {"saved": False}
+            path = chosen if isinstance(chosen, str) else chosen[0]
+            raw = base64.b64decode(encoded, validate=True)
+            with self._pdf_auth:
+                if pending is not self._pdf_pending:
+                    return {"expired": True, "error": "The draft was cleared."}
+                pdf_destination.publish(path, raw)
+                self._pdf_pending = None
+            return {"saved": True}
+        except FileExistsError:
+            return {"error": "Choose a new .pdf filename. Lanes will not replace an existing file."}
+        except ValueError:
+            return {"error": "Choose a new .pdf file in a local folder without links."}
+        except Exception:
+            return {"error": "Could not save the PDF. Check permissions and available space."}
+        finally:
+            self._pdf_lock.release()
 
     def viewer_pick(self):
         import webview
@@ -1406,6 +1541,7 @@ class Api(controls.Controls):
         return convert.add(paths)
 
     def convert_pick(self):
+        import papers
         import webview
         ends = lambda s: ";".join("*." + e for e in sorted(s))
         r = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True, file_types=(
@@ -1421,8 +1557,25 @@ class Api(controls.Controls):
     def convert_option(self, name, value):
         return convert.set_option(str(name), value)
 
-    def convert_start(self):
-        return convert.start()
+    def _conversion_service(self):
+        import convert
+        convert.busy[0] = in_game
+        return convert
+
+    def convert_start(self, crop=None, crop_ids=None):
+        return self._conversion_service().start(crop, crop_ids)
+
+    def convert_crop_frame(self, i, ms=0, tag=""):
+        import media_crop
+        if not self._editor_visible():
+            return {"error": "Open Lanes to preview a crop."}
+        self._conversion_service()
+        return media_crop.preview(i, ms, tag)
+
+    def convert_crop_start(self, i, tag, box):
+        if not self._editor_visible():
+            return "Open Lanes to start cropping."
+        return self._conversion_service().start(media=(i, tag, box))
 
     def convert_stop(self):
         convert.stop()
@@ -1584,13 +1737,34 @@ class Api(controls.Controls):
     # -- phone ----------------------------------------------------------------------------
     @property
     def _phone(self):
-        return self, in_game, phone_asks, fetch.folder
+        from types import SimpleNamespace
+
+        def home_controls():
+            try:
+                volume, _ = sound_modes.output_levels()
+            except Exception:
+                volume = None
+            return {"volume": volume}
+
+        # Phone serves paired devices independently of the desktop document.
+        # Only its authorized sound calls use these direct readers.
+        remote = SimpleNamespace(state=self.state, activate=self.activate, dl_state=self.dl_state,
+                                 dl_add=self.dl_add, dl_pause=self.dl_pause, dl_resume=self.dl_resume,
+                                 home_volume=self.home_volume, home_controls=home_controls,
+                                 playback=super().playback)
+        return remote, in_game, phone_asks, fetch.folder
 
     def phone_state(self):
         return {**phone.state(), "folder": Path(fetch.folder()).name or fetch.folder()}
 
     def phone_switch(self, on):
+        import phone
         phone.switch(on is True, *self._phone)
+
+    def phone_slides(self, action, owner, grant="", layout=""):
+        if action != "stop" and not self._editor_visible():
+            return {"why": "Open Lanes before allowing a remote."}
+        return phone.slides(action, owner, grant, layout)
 
     def phone_code(self):
         return phone.code()
@@ -1641,10 +1815,14 @@ class Api(controls.Controls):
             self._page.hide()
             time.sleep(.3)
         try:
+            if QUITTING[0] or _exit_lock.locked():
+                return {}
             r = shots.pick(str(mode))
         finally:
-            if ours:
+            if ours and not QUITTING[0] and not _exit_lock.locked():
                 show_window()
+        if QUITTING[0] or _exit_lock.locked():
+            return {}
         o = shots.options()
         if r.get("color"):
             shots.copy_text(r["color"])
@@ -1656,11 +1834,17 @@ class Api(controls.Controls):
     def shot_key(self):
         """Ctrl+Alt+S: ends a recording, or takes an area or a window."""
         def go():
-            if recorder.stop():
+            if QUITTING[0] or _exit_lock.locked():
+                return
+            if recorder.stop() or QUITTING[0] or _exit_lock.locked():
                 return
             r = self.shots_take("area", ours=False)
+            if QUITTING[0] or _exit_lock.locked():
+                return
             if r.get("name") and r["open"]:
                 show_window()
+                if QUITTING[0] or _exit_lock.locked():
+                    return
                 self._page.send(f"shellGo('shots');shMark({json.dumps(r['name'])})")
             elif r.get("name") or r.get("error"):
                 tell(r.get("error") or ("Screenshot saved and copied" if r["copied"] else "Screenshot saved"))
@@ -1715,8 +1899,82 @@ class Api(controls.Controls):
     def rec_option(self, name, value):
         return recorder.set_option(str(name), value)
 
+    def replay_status(self, indicator=False):
+        # Only an already visible indicator may extend the lease. A frozen
+        # renderer, a reload or a hidden window must let capture expire.
+        if indicator is True and self._editor_visible() and time.monotonic() < self._replay_until:
+            self._replay_until = time.monotonic() + 5
+        return replay.status()
+
+    def _replay_allowed(self):
+        return (time.monotonic() < self._replay_until and self._editor_visible()
+                and not in_game() and not recorder._S["state"])
+
+    @staticmethod
+    def _refresh_replay_tray():
+        try:
+            tray_refresh()
+        except Exception:
+            pass
+
+    def replay_start(self, seconds, quality="low"):
+        def denied(message):
+            return {**replay.status(), "why": message}
+
+        if type(seconds) is not int or seconds not in (15, 30, 60, 120):
+            return denied("Choose 15, 30, 60 or 120 seconds.")
+        presets = {"low": "720p, 15 fps", "standard": "720p, 30 fps", "high": "1080p, 30 fps"}
+        if type(quality) is not str or quality not in presets:
+            return denied("Choose one of the replay quality presets.")
+        if not self._replay_lock.acquire(blocking=False):
+            return denied("Another capture request is pending.")
+        try:
+            if replay.busy() or recorder._S["state"]:
+                return denied("Finish the current recording or save first.")
+            token = self._replay_epoch
+            if not self._editor_visible() or in_game():
+                return denied("Keep Lanes visible and exit game mode first.")
+            prompt = (f"Buffer the last {seconds} seconds of your entire primary screen?\n\n"
+                      "All visible windows, passwords and notifications could appear. "
+                      f"Up to {presets[quality]}. No sound or microphone. The rolling buffer stays in memory. "
+                      "Only clips you save are written to Videos\\Lanes.\n\n"
+                      "Stop replay or minimize Lanes to discard unsaved footage.")
+            owner = ctypes.c_void_p(self._window.native.Handle.ToInt64())
+            # Yes/No with No selected. A dismissed prompt never authorizes capture.
+            if ctypes.windll.user32.MessageBoxW(owner, prompt, "Lanes · Start instant replay?", 0x134) != 6:
+                return denied("Replay cancelled.")
+            self._replay_until = time.monotonic() + 5
+            def allowed():
+                return self._replay_epoch is token and self._replay_allowed()
+            if not allowed():
+                return denied("Replay did not start. Check visibility and game mode.")
+            result = replay.start(seconds, allowed, quality)
+            self._refresh_replay_tray()
+            return result
+        finally:
+            self._replay_lock.release()
+
+    def replay_stop(self):
+        self._replay_epoch = object()
+        self._replay_until = 0
+        result = replay.stop()
+        self._refresh_replay_tray()
+        return result
+
+    def replay_save(self, seconds):
+        if type(seconds) is not int or not 1 <= seconds <= 120 or not self._replay_allowed():
+            return {**replay.status(), "why": "Keep Lanes visible with replay running to save a clip."}
+        return replay.save(seconds)
+
     def rec_start(self, what):
-        why = recorder.start(what)
+        if not self._replay_lock.acquire(blocking=False):
+            return "Another capture request is pending."
+        try:
+            if replay.busy():
+                return "Stop instant replay and finish saving first."
+            why = recorder.start(what)
+        finally:
+            self._replay_lock.release()
         if not why:
             REC_OURS[0] = True
             self._page.hide()
@@ -1749,6 +2007,8 @@ class Api(controls.Controls):
         return speed.state()
 
     def speed_start(self, seconds=8, lag=False, private=True, limit=0):
+        import speed
+        speed.busy[0] = in_game
         return speed.start(seconds, lag, private, limit)
 
     def speed_delete(self, stamp):
@@ -1791,8 +2051,14 @@ class Api(controls.Controls):
         hwnd = ctypes.windll.user32.GetForegroundWindow()
 
         def go():
+            if QUITTING[0] or _exit_lock.locked():
+                return
             link, why = browserlink.page(hwnd) if what == "page" else browserlink.copied()
+            if QUITTING[0] or _exit_lock.locked():
+                return
             why = why or add_link(link)
+            if QUITTING[0] or _exit_lock.locked():
+                return
             tell(why or f"Downloading from {link.split('/')[2]}")
         threading.Thread(target=go, daemon=True, name="grab").start()
 
@@ -1859,6 +2125,7 @@ class Api(controls.Controls):
         return temps.history(h)
 
     def net_use(self, period="today", fresh=False):
+        import netuse
         return netuse.usage(str(period), bool(fresh))
 
     def win_events(self, period="7d", fresh=False):
@@ -1902,6 +2169,7 @@ class Api(controls.Controls):
             return False
 
     def installed_apps(self):
+        import installed
         try:
             return installed.listing()
         except OSError as e:
@@ -1932,6 +2200,7 @@ class Api(controls.Controls):
         return replace220.checkpoint(product, step, value)
 
     def app_uninstall(self, app_id):
+        import installed
         return installed.uninstall(str(app_id))
 
     def win_apps(self):
@@ -1944,15 +2213,19 @@ class Api(controls.Controls):
         return winapps.remove_all(ids) if everyone else winapps.remove(ids)
 
     def tune_scan(self, fresh=False):
+        import tune
         return tune.scan(bool(fresh))
 
     def tune_fix(self, row):
+        import tune
         return tune.fix(str(row))
 
     def tune_undo(self, row):
+        import tune
         return tune.undo(str(row))
 
     def tune_open(self, page):
+        import tune
         return tune.show(str(page))
 
     def home_display_count(self):
@@ -2027,6 +2300,7 @@ class Api(controls.Controls):
         return False
 
     def app_folder(self, app_id):
+        import installed
         return installed.open_folder(str(app_id))
 
     def apps_settings(self):
@@ -2216,8 +2490,10 @@ class Api(controls.Controls):
 
     def set_boot(self, on):
         if on:
-            make_shortcut(STARTUP_LNK, "--min")
+            make_shortcut(STARTUP_LNK, "--min --sign-in")
         else:
+            if "startup_launch" in sys.modules:
+                sys.modules["startup_launch"].stop()
             STARTUP_LNK.unlink(missing_ok=True)
         return STARTUP_LNK.exists()
 
@@ -2240,21 +2516,45 @@ class Api(controls.Controls):
         return theme
 
     # -- home ---------------------------------------------------------------------
+    def _home_read(self, name, *args):
+        readings = getattr(self, "_home_readings", None)
+        return readings.read(name, *args) if readings is not None else read_home(name, *args)
+
+    def playback(self, action=None, expected=None):
+        if action is not None:
+            return super().playback(action, expected)
+        try:
+            return self._home_read("playback")
+        except HomeUnavailable:
+            return {"available": False}
+
+    def playback_art(self, source):
+        if not is_media_source(source):
+            return None
+        try:
+            return self._home_read("art", source)
+        except HomeUnavailable:
+            return None
+
+    def dashboard_status(self):
+        try:
+            return self._home_read("network")
+        except HomeUnavailable:
+            return {}
+
     def home_controls(self):
         """The quick controls on Home. A control this PC doesn't have comes back as None."""
         out = {"volume": None, "mute": None, "dnd": None, "vib": None}
         try:
-            out["volume"], out["mute"] = sound_modes.output_levels()
+            out["volume"], out["mute"], saturation = self._home_read("levels")
+            if saturation:
+                cfg = lanes.load(lanes.VIBRANCE, {})
+                custom = isinstance(cfg, dict) and cfg.get("enabled") and cfg.get("desktop") != "normal"
+                out["vib"] = vibrance.percent(cfg.get("windows", 0)) if custom else 50
         except Exception:
             pass
         try:
             out["dnd"] = self.native_dnd()
-        except Exception:
-            pass
-        try:
-            vibrance.displays()
-            cfg = lanes.vib_cfg()
-            out["vib"] = vibrance.percent(cfg.get("windows", 0)) if cfg.get("enabled") and cfg["desktop"] == "custom" else 50
         except Exception:
             pass
         return out
@@ -2276,6 +2576,7 @@ class Api(controls.Controls):
         return dict(Counter(r["profile"] for r in store.sessions(500) if r.get("profile")))
 
     def weather(self, town=None):
+        import weather
         return weather.now(town)
 
     # -- queue --------------------------------------------------------------------
@@ -2669,6 +2970,158 @@ class Api(controls.Controls):
     def quit(self):
         request_exit()
 
+    def write_review(self, text, spoken=False, action="check", region="keep"):
+        try:
+            import writing_assistant, writing_style
+            if not isinstance(spoken, bool):
+                raise ValueError
+            edits = writing_assistant.review(text, spoken)
+            # A grammatical correction takes priority over an optional rewrite.
+            for choice in writing_style.review(text, action, region):
+                if len(edits) >= writing_assistant.MAX_SUGGESTIONS:
+                    break
+                if not any(e["start"] < choice["end"] and choice["start"] < e["end"] for e in edits):
+                    edits.append(choice)
+            # JavaScript string offsets count UTF-16 code units, including
+            # two for each supplementary character. Never normalize the draft.
+            offsets = [0]
+            for char in text:
+                if 0xd800 <= ord(char) <= 0xdfff:
+                    raise ValueError
+                offsets.append(offsets[-1] + (2 if ord(char) > 0xffff else 1))
+            items = [dict(e, start=offsets[e["start"]], end=offsets[e["end"]])
+                     for e in sorted(edits, key=lambda e: e["start"])]
+            return {"ok": True, "items": items}
+        except Exception:
+            return {"ok": False, "items": [], "error": "Check the review options and enter up to 36,000 characters."}
+
+    def _editor_visible(self):
+        try:
+            page = self._page
+            handle = self._window.native.Handle.ToInt32()
+            user32 = ctypes.windll.user32
+            return (not QUITTING[0] and not _exit_lock.locked() and page.phase == "shown"
+                    and not page.stopped and user32.IsWindowVisible(handle) and not user32.IsIconic(handle))
+        except Exception:
+            return False
+
+    def _write_id(self, value):
+        import re
+        return isinstance(value, str) and len(value) == 36 and bool(
+            re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", value))
+
+    def write_prepare(self, request_id, source="microphone"):
+        """Reserve one short-lived UI request. This never starts capture."""
+        epoch = self._write_epoch
+        if source not in ("microphone", "recording") or not self._write_id(request_id) or not self._editor_visible():
+            return False
+        with self._write_lock:
+            now = time.monotonic()
+            if (epoch is not self._write_epoch or self._write_busy or request_id in self._write_recent or
+                    (self._write_request is not None and now < self._write_until)):
+                return False
+            self._write_recent.append(request_id)
+            self._write_request = request_id
+            self._write_source = source
+            self._write_until = now + 5
+            return True
+
+    def write_listen(self, request_id=None, region="keep"):
+        return self._write_speech(request_id, "microphone", region)
+
+    def write_transcribe(self, request_id=None, region="keep"):
+        return self._write_speech(request_id, "recording", region)
+
+    @property
+    def _dictation(self):
+        from speech_dictation import Dictation
+
+        with self._write_lock:
+            if self._dictation_service is None:
+                self._dictation_service = Dictation()
+            return self._dictation_service
+
+    def _write_speech(self, request_id, source, region):
+        recording = source == "recording"
+        cancelled = {"ok": False, "text": "", "error": "Transcription cancelled." if recording else "Dictation cancelled."}
+        with self._write_lock:
+            if (not self._write_id(request_id) or self._write_busy or
+                    source != self._write_source or request_id != self._write_request or time.monotonic() >= self._write_until):
+                return cancelled
+            self._write_busy = True
+            if recording:
+                self._recording_pending = (threading.current_thread(), threading.Event())
+        try:
+            # Dictation checks this under its own lock before admitting capture.
+            # No bridge lock is taken there, so Stop cannot deadlock it.
+            def allowed():
+                return (self._write_request == request_id and not QUITTING[0] and not _exit_lock.locked()
+                        and self._page.phase == "shown" and not self._page.stopped)
+            if not self._editor_visible():
+                return cancelled
+            if recording:
+                import webview
+                from recording_input import load_audio, RecordingError
+                if not allowed():
+                    return cancelled
+                chosen = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                    file_types=("Audio (*.wav;*.mp3;*.m4a;*.flac;*.ogg)",))
+                if not chosen or not allowed() or not self._editor_visible():
+                    return cancelled
+                if not isinstance(chosen, (list, tuple)) or len(chosen) != 1:
+                    return cancelled
+                try:
+                    audio = load_audio(chosen[0], allowed)
+                except RecordingError as error:
+                    if not allowed() or not self._editor_visible():
+                        return cancelled
+                    return {"ok": False, "text": "", "error": str(error)}
+                if not allowed() or not self._editor_visible():
+                    return cancelled
+                reply = self._dictation.transcribe(audio, allowed, region)
+            else:
+                reply = self._dictation.listen(allowed, region)
+            return reply if self._editor_visible() and allowed() else cancelled
+        except Exception:
+            message = "Could not transcribe this recording." if recording else "Windows could not complete offline dictation."
+            return {"ok": False, "text": "", "error": message}
+        finally:
+            with self._write_lock:
+                self._write_request = None
+                self._write_busy = False
+                self._write_cancelling = None
+                if recording:
+                    self._recording_pending[1].set()
+                    self._recording_pending = None
+
+    def write_cancel(self, request_id=None):
+        with self._write_lock:
+            if request_id is not None:
+                if not self._write_id(request_id):
+                    return True
+                # Bridge calls run on separate threads. Stop may even overtake
+                # prepare. Remember only recent opaque IDs, never transcripts.
+                if request_id not in self._write_recent:
+                    self._write_recent.append(request_id)
+                if request_id not in (self._write_request, self._write_cancelling):
+                    return True
+            else:
+                self._write_epoch = object()
+            if self._write_busy and self._write_request is not None:
+                self._write_cancelling = self._write_request
+            self._write_request = None
+            pending = self._recording_pending
+            dictation = self._dictation_service
+            child = dictation.request_stop() if dictation is not None else None
+        stopped = dictation is None or dictation.confirm_stop(child)
+        # The file picker and decoder precede the recognition child. A reply
+        # to Stop must also cover their cleanup and release the busy ticket.
+        if pending:
+            owner, done = pending
+            if owner is threading.current_thread() or not done.wait(2):
+                return False
+        return stopped
+
     # -- focus timer ------------------------------------------------------------
     def pomo_start(self, work=25, brk=5):
         work, brk = max(1, min(180, int(work))), max(1, min(60, int(brk)))
@@ -2811,13 +3264,28 @@ class Api(controls.Controls):
 
     # -- startup apps, drivers, backup ---------------------------------------------
     def startup_apps(self):
-        return {"apps": startup.apps(), "admin": tweaks.admin_ready()}
+        import startup_launch
+        return {"apps": startup_launch.listing(), "admin": tweaks.admin_ready(),
+                "delay_boot": startup_launch.shortcut_ready(STARTUP_LNK)}
+
+    def startup_delay_prepare(self, entry, seconds, token):
+        import startup_launch
+        return startup_launch.prepare(entry, seconds, token)
+
+    def startup_delay_set(self, entry, seconds, token):
+        import startup_launch
+        return startup_launch.configure(entry, seconds, token)
 
     def startup_set(self, id_, on):
         if id_.startswith("HKLM|"):
             r = tweaks.admin("startup_set", id=id_, on=bool(on))
             return bool(r and r.get("ok"))
-        return startup.set_enabled(id_, bool(on))
+        import startup
+        ok = startup.set_enabled(id_, bool(on))
+        if (ok and not on and id_.casefold() == "hkcu|startupfolder|lanes.lnk"
+                and "startup_launch" in sys.modules):
+            sys.modules["startup_launch"].stop()
+        return ok
 
     def driver(self, force=False):
         """Graphics cards and drivers; for NVIDIA also the newest driver, looked up at most once a day."""
@@ -2907,19 +3375,21 @@ class Api(controls.Controls):
         return self._alerts220.set_state(ident, state)
 
     def recovery220_status(self):
+        import recovery220
         return recovery220.status()
 
     def recovery220_validate(self, name):
+        import recovery220
         return recovery220.validate(name)
 
     def recovery220_preview(self, name):
-        return _RECOVERY220.preview(name)
+        return _recovery220().preview(name)
 
     def recovery220_discard(self, token):
-        _RECOVERY220.discard(token)
+        _recovery220().discard(token)
 
     def recovery220_restore(self, token, confirmed):
-        return _RECOVERY220.restore(token, confirmed)
+        return _recovery220().restore(token, confirmed)
 
     def backup_status(self):
         return dict(store.backup_status(), schedule=self._backup_schedule.status())
@@ -2990,7 +3460,20 @@ class Api(controls.Controls):
             os.startfile(url)
 
 
-_RECOVERY220 = recovery220.Recovery()
+_RECOVERY220 = None
+_RECOVERY220_LOCK = threading.Lock()
+
+
+def _recovery220():
+    import recovery220
+
+    global _RECOVERY220
+    with _RECOVERY220_LOCK:
+        if _RECOVERY220 is None:
+            _RECOVERY220 = recovery220.Recovery()
+        return _RECOVERY220
+
+
 API = Api()
 TRAY, ACTIONS, TOLD = [], queue.Queue(), [False]
 
@@ -3184,13 +3667,42 @@ def tray_refresh():
         TRAY[0].update_menu()
 
 
+def replay_busy():
+    return replay.busy()
+
+
+def stop_replay():
+    # A hidden window must invalidate a pending consent dialog too.
+    try:
+        if API._replay_lock.locked() or API._replay_until or replay_busy():
+            API.replay_stop()
+    except Exception as exc:
+        log_crash("stop replay", repr(exc))
+        try:
+            replay.shutdown()
+        except Exception as failure:
+            log_crash("replay shutdown", repr(failure))
+
+
+def stop_private_inputs():
+    """The window can disappear without the browser reporting visibilitychange."""
+    try:
+        stop_replay()
+    finally:
+        API.write_cancel()
+
+
 def page_busy():
-    server = phone._server
-    return bool(COMMANDS.waits or AI.waits or recorder._S["state"] or
-                (server and (server.pending or server.receiving or phone.moving())) or
+    phone_service = sys.modules.get("phone")
+    server = getattr(phone_service, "_server", None)
+    conversion = getattr(sys.modules.get("convert"), "_S", {})
+    files = getattr(sys.modules.get("filer"), "_JOB", {})
+    speed_test = getattr(sys.modules.get("speed"), "_S", {})
+    return bool(COMMANDS.waits or AI.waits or recorder._S["state"] or replay_busy() or
+                (server and (server.pending or server.receiving or phone_service.moving())) or
                 ("archive_jobs" in sys.modules and sys.modules["archive_jobs"].busy()) or
                 ("file_power" in sys.modules and sys.modules["file_power"].busy()) or
-                convert._S["running"] or filer._JOB["running"] or speed._S["running"] or
+                conversion.get("running") or files.get("running") or speed_test.get("running") or
                 dltools.STATE["busy"] or fetch._busy_jobs() or
                 any(j.get("state") in ("running", "metadata", "sharing", "waiting")
                     for j in list((torrents._jobs or {}).values())))
@@ -3212,6 +3724,7 @@ def show_window():
 
 def hide_window():
     if not TRAY:
+        stop_private_inputs()
         return API._window.minimize()
     API._page.hide()
     if not TOLD[0]:
@@ -3370,6 +3883,7 @@ def keep_boxes():
         try:
             boxes.tick(BOXES_OFF[0] or in_game())
             if in_game():  # nothing of Lanes stays over a game, and nothing films it
+                stop_replay()
                 shots.stop()
                 recorder.stop()
                 recorder.stop_scenes()
@@ -3388,12 +3902,18 @@ def quit_all():
         except Exception as exc:
             log_crash("quit " + label, repr(exc))
     try:
+        attempt("shortcuts", action_keys.request_stop)
+        attempt("instant replay", replay.shutdown)
+        attempt("dictation", API.write_cancel)
         if getattr(API, "_page", None):
             attempt("tray timer", API._page.stop)
         if "vpn_retry" in sys.modules:
             attempt("VPN reconnect", sys.modules["vpn_retry"].stop)
+        if "startup_launch" in sys.modules:
+            attempt("startup delays", sys.modules["startup_launch"].stop)
         attempt("daily backup", API._backup_schedule.stop)
-        attempt("reconnect", endpoint_tools.cancel_all)
+        if "endpoint_tools" in sys.modules:
+            attempt("reconnect", lambda: __import__("endpoint_tools").cancel_all())
         attempt("search", finder.stop)
         attempt("downloads", fetch.stop)
         attempt("tidy", tidy.stop)
@@ -3406,14 +3926,17 @@ def quit_all():
             attempt("backups", sys.modules["file_power"].shutdown)
         if "timeline220" in sys.modules:
             attempt("performance timeline", sys.modules["timeline220"].RECORDER.close)
-        attempt("files", filer.stop)
-        attempt("convert", convert.stop)
+        if "filer" in sys.modules:
+            attempt("files", lambda: filer.stop())
+        if "convert" in sys.modules:
+            attempt("convert", lambda: convert.stop())
         if "apphub" in sys.modules:
             attempt("apps", lambda: sys.modules["apphub"].stop())
         attempt("torrents", torrents.stop)
         attempt("proxies", proxies.stop)
         attempt("ai apps", AI.stop)
-        attempt("phone", phone.stop)
+        if "phone" in sys.modules:
+            attempt("phone", lambda: phone.stop())
         attempt("recording", recorder.stop)
         attempt("stills", recorder.stop_scenes)
         attempt("commands", COMMANDS.stop)
@@ -3478,43 +4001,67 @@ def hotkey_thread():
     from ctypes import wintypes
     u = ctypes.windll.user32
     keys, taken = list(HOTKEYS), []
-    for i, k in enumerate(keys, 1):
-        if _types_a_letter(ord(k)):  # not registered: the user needs that key to type
-            HOTKEYS_OFF.append({"key": f"Ctrl+Alt+{k}", "why": "letter"})
-        elif not u.RegisterHotKey(None, i, 0x0001 | 0x0002 | 0x4000, ord(k)):  # ALT | CONTROL | NOREPEAT
-            if not _types_a_letter(ord(k),True) and u.RegisterHotKey(None,i,0x4007,ord(k)):
-                HOTKEYS_SHIFT.append(k)
-                continue
-            taken.append(f"Ctrl+Alt+{k}")
-            HOTKEYS_OFF.append({"key": f"Ctrl+Alt+{k}", "why": "taken"})
-    HOTKEYS_TAKEN.extend(taken)
-    action_keys.initialize(u,lambda slot:ACTIONS.put(("sequence",slot)))
-    if store.get("quick_search_hotkey") is True:
-        try:
-            if _types_a_letter(ord("K")):
-                HOTKEYS_OFF.append({"key":"Ctrl+Alt+K","why":"letter"})
+    owned = set()
+    def stopping():
+        return QUITTING[0] or _exit_lock.locked()
+    try:
+        for i, k in enumerate(keys, 1):
+            if stopping():
+                return
+            if _types_a_letter(ord(k)):  # not registered: the user needs that key to type
+                HOTKEYS_OFF.append({"key": f"Ctrl+Alt+{k}", "why": "letter"})
+            elif not u.RegisterHotKey(None, i, 0x0001 | 0x0002 | 0x4000, ord(k)):  # ALT | CONTROL | NOREPEAT
+                if not _types_a_letter(ord(k),True) and u.RegisterHotKey(None,i,0x4007,ord(k)):
+                    owned.add(i)
+                    HOTKEYS_SHIFT.append(k)
+                    continue
+                taken.append(f"Ctrl+Alt+{k}")
+                HOTKEYS_OFF.append({"key": f"Ctrl+Alt+{k}", "why": "taken"})
             else:
-                action_keys.search_binding(u,True,persist=False)
-        except ValueError:
-            HOTKEYS_OFF.append({"key":"Ctrl+Alt+K","why":"taken"})
-    msg = wintypes.MSG()
-    while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-        if msg.message==action_keys.REFRESH:
-            action_keys.process(u)
-        elif msg.message==0x0312:
-            if 1<=msg.wParam<=len(keys):
-                if HOTKEYS[keys[msg.wParam-1]] in ("page","copied"):  # the window in front now, not when its turn comes
-                    API.grab(HOTKEYS[keys[msg.wParam-1]])
-                elif HOTKEYS[keys[msg.wParam-1]]=="shot":  # a menu that is open now is still open
-                    API.shot_key()
+                owned.add(i)
+        HOTKEYS_TAKEN.extend(taken)
+        action_keys.initialize(u,lambda slot: None if stopping() else ACTIONS.put(("sequence",slot)))
+        if stopping():
+            return
+        if store.get("quick_search_hotkey") is True:
+            try:
+                if _types_a_letter(ord("K")):
+                    HOTKEYS_OFF.append({"key":"Ctrl+Alt+K","why":"letter"})
                 else:
-                    ACTIONS.put(("hotkey",keys[msg.wParam-1]))
-            elif msg.wParam == action_keys.SEARCH_ID and action_keys.SEARCH_BOUND:
-                ACTIONS.put(("quick_search",None))
-            elif msg.wParam-action_keys.ID_BASE in action_keys.BOUND:
-                ACTIONS.put(("sequence",msg.wParam-action_keys.ID_BASE))
+                    action_keys.search_binding(u,True,persist=False)
+            except ValueError:
+                HOTKEYS_OFF.append({"key":"Ctrl+Alt+K","why":"taken"})
+        HOTKEYS_READY.set()
+        msg = wintypes.MSG()
+        while not stopping() and u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if stopping():
+                break
+            if msg.message==action_keys.REFRESH:
+                action_keys.process(u, stopping=stopping)
+            elif msg.message==0x0312:
+                if "--selftest" in sys.argv:
+                    continue  # the trial dispatches its own actions, never the user's keystrokes
+                if msg.wParam in owned:
+                    if HOTKEYS[keys[msg.wParam-1]] in ("page","copied"):  # the window in front now, not when its turn comes
+                        API.grab(HOTKEYS[keys[msg.wParam-1]])
+                    elif HOTKEYS[keys[msg.wParam-1]]=="shot":  # a menu that is open now is still open
+                        API.shot_key()
+                    else:
+                        ACTIONS.put(("hotkey",keys[msg.wParam-1]))
+                elif msg.wParam == action_keys.SEARCH_ID and action_keys.SEARCH_BOUND:
+                    ACTIONS.put(("quick_search",None))
+                elif msg.wParam-action_keys.ID_BASE in action_keys.BOUND:
+                    ACTIONS.put(("sequence",msg.wParam-action_keys.ID_BASE))
+    finally:
+        # Windows bindings belong to this thread. Never release another owner's IDs.
+        for identifier in owned:
+            if not u.UnregisterHotKey(None, identifier):
+                log_crash("shortcut release", str(identifier))
+        action_keys.release_all(u)
 
 
+
+HOTKEYS_READY = threading.Event()
 HOTKEYS_SHIFT = []
 HOTKEYS_TAKEN = []
 HOTKEYS_OFF = []  # [{key, why: "letter" | "taken"}] hotkeys that aren't working this run, shown once in the window
@@ -3541,11 +4088,13 @@ def action_thread():
     """Run tray and hotkey actions one at a time."""
     while True:
         kind, arg = ACTIONS.get()
+        if QUITTING[0] or _exit_lock.locked():
+            return
         try:
             target = HOTKEYS.get(arg) if kind == "hotkey" else arg
             if kind=="sequence":
                 try:
-                    action_keys.execute(arg,API,show_window)
+                    action_keys.execute(arg, API, show_window, stopping=lambda: QUITTING[0] or _exit_lock.locked())
                 except Exception as exc:
                     notify("Shortcut stopped. "+str(exc)[:120])
             elif kind == "show" or target == "show":
@@ -3554,10 +4103,12 @@ def action_thread():
                 notify(ramkeep.free())
             elif kind == "quick_search":
                 show_window()
-                API._page.send("window.requestQuickSearch()")
+                if not QUITTING[0] and not _exit_lock.locked():
+                    API._page.send("window.requestQuickSearch()")
             elif kind == "quick":
                 show_window()
-                API._page.send("window.openQuick()")
+                if not QUITTING[0] and not _exit_lock.locked():
+                    API._page.send("window.openQuick()")
             elif kind == "quit":
                 quit_all()
                 return
@@ -3569,10 +4120,41 @@ def action_thread():
             print(f"action {kind}: {e!r}")
 
 
+class _TrayArtwork:
+    """pystray on Windows serializes its image with save(stream, format="ICO")."""
+    def __init__(self, data):
+        self.data = data
+
+    def save(self, stream, format):
+        if format.upper() != "ICO":
+            raise ValueError("Expected a Windows icon")
+        stream.write(self.data)
+
+
+def _tray_artwork():
+    # Keep the original DPI variants. Check that Windows can load the file
+    # with pystray's flags before relying on it for access to a hidden window.
+    try:
+        user32 = ctypes.WinDLL("user32")
+        user32.LoadImageW.restype = ctypes.c_void_p
+        handle = user32.LoadImageW(None, str(ICON), 1, 0, 0, 0x50)  # IMAGE_ICON, DEFAULTSIZE | LOADFROMFILE
+        if handle:
+            user32.DestroyIcon(ctypes.c_void_p(handle))
+            return _TrayArtwork(ICON.read_bytes())
+    except OSError:
+        pass
+    from PIL import Image
+    try:
+        with Image.open(LOGO) as source:
+            return source.resize((64, 64), Image.Resampling.LANCZOS)
+    except (OSError, ValueError):
+        return Image.new("RGB", (64, 64), "#3e63dd")
+
+
 def tray_thread():
     try:
         import pystray
-        from PIL import Image
+        art = _tray_artwork()
     except ImportError:
         return
     def mode_item(name):
@@ -3585,12 +4167,12 @@ def tray_thread():
                              radio=True)]
     menu = pystray.Menu(pystray.MenuItem("Open Lanes", lambda: ACTIONS.put(("show", None)), default=True),
                         pystray.MenuItem("Quick controls", lambda: ACTIONS.put(("quick", None))),
+                        pystray.MenuItem("Stop instant replay", stop_replay, visible=lambda _: replay_busy()),
                         pystray.MenuItem("Free RAM", lambda: ACTIONS.put(("ram", None))),
                         pystray.MenuItem("Mode", pystray.Menu(modes)),
                         pystray.Menu.SEPARATOR,
                         pystray.MenuItem("Quit", request_exit))
-    icon = pystray.Icon("Lanes", Image.open(LOGO) if LOGO.exists() else Image.new("RGB", (64, 64), "#3e63dd"),
-                        "Lanes", menu)
+    icon = pystray.Icon("Lanes", art, "Lanes", menu)
     TRAY.append(icon)
     threading.Thread(target=show_in_tray, daemon=True).start()
     icon.run()
@@ -3661,18 +4243,25 @@ def main():
         import window_placement
         window_placement.attach(w, lanes.HOME / "main-window.json", lanes.load, lanes.save, log_crash)
     API._window = w
-    API._page = TrayPage(w, page_busy, log_crash, release_early=API.performance220_release())
+    API._home_readings = HomeReadings(__file__)
+    API._page = RestingPage(w, page_busy, log_crash, readings=API._home_readings,
+                            release_early=API.performance220_release(), on_hide=stop_private_inputs, edit_menu=True)
     w.events.minimized += API._page.stop_media
+    w.events.minimized += stop_private_inputs
+    w.events.before_load += stop_private_inputs
     siteview.opener[0] = siteview.window(lambda address: webview.create_window(
         "Play the video for a few seconds, then close this window", address, width=1100, height=_fit_height(850)))
     reddit.opener[0] = reddit.window(lambda address: webview.create_window("Reddit: pass its check here if it asks, and Lanes takes it from there", address, width=1000, height=_fit_height(800)))
 
     def closing():  # X hides to the tray; Quit really exits
+        stop_private_inputs()
         if QUITTING[0]:
             # An Alt+F4 during Quit must not bypass the pending bridge replies.
             page = getattr(API, "_page", None)
             return page is None or page.allow_close or bool(ctypes.windll.user32.GetSystemMetrics(0x2000))
         if ctypes.windll.user32.GetSystemMetrics(0x2000):  # Windows is shutting down or signing out
+            if "startup_launch" in sys.modules:
+                sys.modules["startup_launch"].stop()
             API._backup_schedule.stop()
             controls.close_meter()
             if "timeline220" in sys.modules:
@@ -3720,13 +4309,16 @@ def main():
         if paths:
             API._page.send(f"filesDropped({json.dumps(paths)})")
     w.events.loaded += loaded
-    try:
-        native_tray.RATE.recover()  # a rate being tried when the last Lanes ended
-    except Exception as e:
-        log_crash("refresh rate", repr(e))
     API.start_stop()  # Lanes starts with the window
     API._load_drive_alerts()
     if "--selftest" not in sys.argv:
+        if "--min" in sys.argv and "--sign-in" in sys.argv and STARTUP_LNK.is_file():
+            try:
+                import startup_launch
+                if startup_launch.shortcut_ready(STARTUP_LNK):
+                    startup_launch.boot(STARTUP_LNK)
+            except Exception as exc:
+                log_crash("Skipped startup delays", type(exc).__name__)
         API._backup_schedule.start()
         import timeline220
         timeline220.RECORDER.boot()
@@ -3752,9 +4344,12 @@ def main():
         pagecache.fresh(lanes.HOME / "webview", VERSION)
     except Exception as e:  # the window still opens
         print(f"fresh pages: {e!r}")
-    webview.start(storage_path=str(lanes.HOME / "webview"), private_mode=False, debug="--debug" in sys.argv,
-                  http_port=page_port(42011 if "--selftest" in sys.argv else 42001),
-                  icon=str(ICON) if ICON.exists() else None)  # else Windows shows pythonw.exe's Python icon
+    try:
+        webview.start(storage_path=str(lanes.HOME / "webview"), private_mode=False, debug="--debug" in sys.argv,
+                      http_port=page_port(42011 if "--selftest" in sys.argv else 42001),
+                      icon=str(ICON) if ICON.exists() else None)  # else Windows shows pythonw.exe's Python icon
+    finally:
+        API._home_readings.close()
 
 
 def _webview2():
@@ -3804,6 +4399,8 @@ def screen_thread():
 def tidy_install():
     """A little after a good start: the copy kept by the last update can go, and Settings > Apps shows this
     version (an update replaces the exe; nothing else rewrites that entry)."""
+    if "--selftest" in sys.argv:
+        return  # A frozen trial must leave rollback files and Settings registration alone.
     time.sleep(60)
     if not getattr(sys, "frozen", False) or QUITTING[0]:
         return
@@ -3836,15 +4433,38 @@ def page_port(want):
     return None
 
 
+def _test_profiles():
+    """The native UI trial must not promote, suspend or auto-start user workloads."""
+    return {name: {**p, "boost": [], "focus": False, "pause": [], "trigger": [],
+                   "auto_games": False, "pause_heavy_jobs": False, "reserve_gb": 0,
+                   "dnd": False, "power": False, "pause_updates": False, "purge_standby": False,
+                   "measure": False, "free_ram": False, "calm_cpu": False, "limit_net": False,
+                   "energy_saver": False, "power_policy": {}, "power_plan": None}
+            for name, p in lanes.DEFAULT_PROFILES.items()}
+
+
+def _test_shortcut():
+    if any(str(n) in action_keys.load() for n in action_keys.SLOTS):
+        return False
+    for n in reversed(action_keys.SLOTS):
+        try:
+            row = API.key_assign(n, ["show"])
+        except ValueError:
+            continue
+        removed = API.key_assign(n, [])
+        return n in row["bound"] and n not in removed["bound"]
+    return False
+
+
 def selftest():
-    """Lanes.exe --selftest [report.json]: open the real window, press through every tab and main button, switch
-    modes on and off, then quit. Exit code 0 = everything passed. Modes run with Windows tweaks off (no DND, power
-    plan or update changes), so it is safe to run any time."""
+    """Exercise the native window and engine only in a disposable Windows environment.
+
+    A temporary database cannot isolate system hotkeys, process inventory or integrations.
+    """
+    import installed
     report = Path(sys.argv[sys.argv.index("--selftest") + 1]) if len(sys.argv) > sys.argv.index("--selftest") + 1 \
         else lanes.HOME / "selftest.json"
-    profs = {n: {**p, "dnd": False, "power": False, "pause_updates": False, "purge_standby": False,
-                 "measure": False, "free_ram": False, "calm_cpu": False, "limit_net": False, "energy_saver":False, "power_policy":{}, "power_plan":None}
-             for n, p in lanes.DEFAULT_PROFILES.items()}
+    profs = _test_profiles()
     lanes.save(lanes.PROFILES, profs)
     # Only the isolated test DB. Reproduce the legacy profile migration even
     # if startup read defaults before the test fixture was written.
@@ -3879,8 +4499,8 @@ def selftest():
                         break
                 except Exception:
                     pass
-            js("window.__errs=[];addEventListener('error',e=>__errs.push(e.message));"
-               "addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)))")
+            # A replacement page loses the marker. An early fault survives until this check.
+            js("window.__lanesTrialDocument=true;true")
             time.sleep(2)
             check("window and page load", js("document.querySelectorAll('#tiles .tile').length") == len(profs))
             check("engine running", API.running())
@@ -3982,18 +4602,12 @@ def selftest():
             check("backup and six-step editor",js("!!document.getElementById('slot-backup').onclick && !!document.getElementById('slot-compare').onclick && document.querySelectorAll('#key-steps select').length===6"))
             check("mode EQ and side buttons",js("!!document.getElementById('eq-link').onclick && typeof sideAction==='function' && document.getElementById('key-slot').options.length===24 && !!document.getElementById('eq-mix')"))
             check("shortcut editor",js("!!document.getElementById('key-slot').onchange"))
-            if all(str(n) not in action_keys.load() for n in action_keys.SLOTS):
-                for n in reversed(action_keys.SLOTS):
-                    try:
-                        row=API.key_assign(n,["show"])
-                    except ValueError:
-                        continue
-                    check("register and release shortcut", n in row["bound"] and n not in API.key_assign(n,[])["bound"])
-                    break
+            check("register and release shortcut", _test_shortcut())
             check("device settings attached", js("['lamp-find','gpu-select','permission-check','mix-refresh'].every(id=>typeof document.getElementById(id).onclick==='function')"))
             check("lighting discovery", isinstance(API.device_lights(),list))
             check("privacy review", len(API.privacy_report())==6)
-            check("hotkeys free", not HOTKEYS_TAKEN, "taken: " + ", ".join(HOTKEYS_TAKEN) if HOTKEYS_TAKEN else "")
+            check("hotkeys free", HOTKEYS_READY.is_set() and not (HOTKEYS_TAKEN or HOTKEYS_OFF or HOTKEYS_SHIFT),
+                  {"unavailable": HOTKEYS_OFF, "fallback": HOTKEYS_SHIFT})
             for theme in ("dark", "light", "auto"):
                 js(f"document.querySelector('#theme [data-v={theme}]').click()")
                 time.sleep(0.3)
@@ -4198,7 +4812,7 @@ def selftest():
             while not rows and time.time() < end:
                 time.sleep(1)
                 rows = js("document.querySelectorAll('#cl-groups .cl-row').length")
-            check("clean tab shows places", bool(rows), js("JSON.stringify([location.href, document.querySelectorAll('#tabs button').length, !!document.getElementById('v-clean'), !!document.querySelector('#tabs [data-v=clean]'), (window.__errs || null)])"))
+            check("clean tab shows places", bool(rows), js("JSON.stringify([location.href, document.querySelectorAll('#tabs button').length, !!document.getElementById('v-clean'), !!document.querySelector('#tabs [data-v=clean]'), window.lanesPageFault])"))
             js("document.querySelector('#tabs [data-v=overview]')?.click()")
             hide_window(); time.sleep(1)
             ACTIONS.put(("show", None)); time.sleep(1.5)
@@ -4210,7 +4824,8 @@ def selftest():
             check("native Windows tray controls", isinstance(API.native_tray_state(), dict) and "refresh_rate" in API.native_tray_state())
             check("AI VRAM budget", isinstance(API.ai_vram_budget(), dict) and "adapters" in API.ai_vram_budget())
             check("1.41-1.46 UI buttons wired", js("['hw-refresh','onboard-write','remap-read','macro-save','dsp-refresh','gpu-vendor-read','q-native-refresh','svc-scan','ai-provider-check','ai-rec-run'].every(id=>typeof document.getElementById(id)?.onclick==='function')"))
-            check("no page errors", not js("window.__errs"), js("window.__errs"))
+            page_ok = js("window.__lanesTrialDocument === true && window.lanesPageFault === false")
+            check("no page errors", page_ok is True, page_ok)
         except Exception as e:  # the test itself must not hang the app
             import traceback
             check("self-test ran to the end", False, str(traceback.extract_tb(e.__traceback__)[0].lineno)+" "+repr(e))
@@ -4290,6 +4905,9 @@ if __name__ == "__main__":
         fetch.worker_main()
     elif sys.argv[1:2] == ["--proxy-undo"]:
         proxies.recover()
+    elif sys.argv[1:2] == ["--pdf-editor"]:
+        import pdf_editor
+        pdf_editor.worker_main()
     elif sys.argv[1:2] == ["--shots"]:
         shots.worker_main()
     elif sys.argv[1:2] == ["--boxes"]:

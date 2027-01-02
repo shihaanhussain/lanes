@@ -23,9 +23,23 @@ PREVIEW_SECONDS = 300
 INVALID_BACKUP = "Could not validate this local Lanes backup."
 STALE = "The preview expired or the settings or backup changed. Preview again before restoring."
 ERRORS = (OSError, ValueError, sqlite3.Error, RecursionError, OverflowError)
+
+
+def _side_label(value):
+    if convert.valid_side(value):
+        return f"{value} px" if value else "Original size"
+    return None
+
+
+def _label(value, default, choices):
+    if type(value) is not type(default):
+        return None
+    return choices(value) if callable(choices) else choices.get(value)
+
+
 FIELDS = (
     ("convert", "quality", "Conversion quality", "high", dict(zip(convert.QUALITY, ("High", "Medium", "Small")))),
-    ("convert", "side", "Maximum long side", 0, {side: f"{side} px" if side else "Original size" for side in convert.SIDES}),
+    ("convert", "side", "Maximum long side", 0, _side_label),
     ("convert", "clean", "Remove metadata", False, {False: "Off", True: "On"}),
     ("ui", "theme", "Appearance", "auto",
      {"auto": "Windows", "light": "Light", "dark": "Dark", "black": "True black"}),
@@ -108,7 +122,7 @@ def _preferences(db):
     desired = {}
     for section, key, _, default, choices in FIELDS:
         value = records[section].get(key, default)
-        if type(value) is not type(default) or value not in choices:
+        if _label(value, default, choices) is None:
             raise ValueError("Invalid preferences")
         desired[section, key] = value
     for mode, profile in records["profiles"].items():
@@ -135,11 +149,11 @@ def _plan(db, desired):
         record = originals[section][1]
         current = record.get(key, default)
         value = desired[section, key]
-        valid = type(current) is type(default) and current in choices
-        if valid and current == value:
+        before = _label(current, default, choices)
+        if before is not None and current == value:
             continue
-        changes.append({"label": label, "before": choices[current] if valid else "Invalid saved value",
-                        "after": choices[value]})
+        changes.append({"label": label, "before": before or "Invalid saved value",
+                        "after": _label(value, default, choices)})
         updates.setdefault(section, record.copy())[key] = value
     profiles = originals["profiles"][1]
     for (section, mode), reserve in desired.items():

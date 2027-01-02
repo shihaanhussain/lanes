@@ -127,4 +127,95 @@
       return formats.get(n).format(m[0]);
     }).join("\n");
   },"Locale on line one, then one number per line. Retains decimal places.\nde-DE\n1234567.80\n-42.00");
+
+  const sheetHeader="Date,Start,End,BreakMinutes";
+  function timesheet(s){
+    const [head,...rows]=table(s,",");
+    if(head.length!==4 || head.join(",")!==sheetHeader || !rows.length)
+      fail("Use the header "+sheetHeader+" followed by at least one shift.");
+    function minutes(time,row){
+      if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))
+        fail("Use 24-hour HH:MM times in row "+row+".");
+      return Number(time.slice(0,2))*60+Number(time.slice(3));
+    }
+    const days=new Map();
+    for(const [i,[day,from,to,pause]] of rows.entries()){
+      const row=i+2;
+      // Validate the calendar date in UTC. Shift lengths use only wall-clock minutes.
+      try { instant(day+"T00:00Z"); }
+      catch { fail("Use a valid YYYY-MM-DD date in row "+row+" (years 1000 to 9999)."); }
+      const start=minutes(from,row), end=minutes(to,row);
+      if(end<=start) fail("End must be later on the same day in row "+row+".");
+      if(!/^\d{1,4}$/.test(pause) || Number(pause)>=end-start)
+        fail("Enter whole break minutes from 0 to "+(end-start-1)+" in row "+row+".");
+      if(!days.has(day)) days.set(day,[]);
+      days.get(day).push({start,end,pause:Number(pause),row});
+    }
+    const result=[["Date","Shifts","GrossMinutes","BreakMinutes","NetMinutes"]];
+    let totalGross=0,totalBreaks=0;
+    for(const day of [...days.keys()].sort()){
+      const shifts=days.get(day).sort((a,b)=>a.start-b.start);
+      let gross=0,breaks=0,previous;
+      for(const shift of shifts){
+        if(previous && shift.start<previous.end)
+          fail("Shifts overlap in rows "+previous.row+" and "+shift.row+".");
+        gross+=shift.end-shift.start;
+        breaks+=shift.pause;
+        previous=shift;
+      }
+      result.push([day,shifts.length,gross,breaks,gross-breaks]);
+      totalGross+=gross;
+      totalBreaks+=breaks;
+    }
+    result.push(["Total",rows.length,totalGross,totalBreaks,totalGross-totalBreaks]);
+    return delimited(result,",");
+  }
+  add("Business","CSV timesheet summary",timesheet,"Paste one schedule. Use same-day shifts with no overlaps, 24-hour times (HH:MM) and whole break minutes. No daylight saving adjustment.\n"+
+    sheetHeader+"\n2026-06-01,09:00,17:30,30\n2026-06-02,08:15,12:00,0");
+  register("Business","Import CSV timesheet",async(_,file)=>{
+    if(!file || file.size>262144) fail("Choose a UTF-8 CSV file up to 256 KiB.");
+    const bytes=await file.arrayBuffer();
+    let source;
+    try { source=new TextDecoder("utf-8",{fatal:true}).decode(bytes); }
+    catch { fail("Save the timesheet as UTF-8 CSV and try again."); }
+    return check(timesheet(source));
+  },"Choose a UTF-8 CSV up to 256 KiB. Use non-overlapping same-day shifts in 24-hour time. No daylight saving adjustment.\n"+
+    sheetHeader+"\n2026-06-01,09:00,17:30,30",".csv");
+
+  add("Business","Purchase order",source=>{
+    const [first,items]=read(source);
+    const [meta]=table(first,",");
+    if(meta.length!==5) fail("Enter order number, date, currency, buyer and supplier on the first line.");
+    function label(value){
+      if(!value.trim() || value.length>160 || /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(value))
+        fail("Use names, descriptions and order numbers of 1–160 characters without control characters.");
+      return value.trim();
+    }
+    const [order,date,code,buyer,supplier]=meta.map(label);
+    try { instant(date+"T00:00Z"); }
+    catch { fail("Enter a valid order date in YYYY-MM-DD format."); }
+    const currency=code.toUpperCase();
+    if(!Intl.supportedValuesOf("currency").includes(currency)) fail("Enter a supported currency code such as USD.");
+    const digits=new Intl.NumberFormat("en",{style:"currency",currency}).resolvedOptions().maximumFractionDigits;
+    const scale=10n**BigInt(digits);
+    const amount=n=>digits ? (n/scale)+"."+(n%scale).toString().padStart(digits,"0") : n.toString();
+    const rows=table(items,",");
+    if(!rows.length || rows.length>500 || rows[0].length!==3)
+      fail("Enter 1–500 items with description, quantity and unit price.");
+    const output=["PURCHASE ORDER "+order,"Date  "+date,"Buyer  "+buyer,"Supplier  "+supplier,"Currency  "+currency,""];
+    let total=0n;
+    for(const [i,[description,qty,price]] of rows.entries()){
+      if(!/^[1-9]\d{0,8}$/.test(qty)) fail("Use a positive whole quantity up to 9 digits for item "+(i+1)+".");
+      const match=/^(\d{1,15})(?:\.(\d+))?$/.exec(price);
+      if(!match || (match[2]?.length||0)>digits)
+        fail("Use a nonnegative unit price with up to 15 whole digits and "+digits+" decimal places for item "+(i+1)+".");
+      const unit=BigInt(match[1])*scale+BigInt((match[2]||"0").padEnd(digits,"0"));
+      const line=unit*BigInt(qty);
+      total+=line;
+      output.push((i+1)+". "+label(description),"   "+qty+" × "+amount(unit)+" = "+amount(line));
+    }
+    output.push("","Total  "+currency+" "+amount(total));
+    return output.join("\n");
+  },"Enter order number, date, currency, buyer and supplier. Then one CSV row per item with description, quantity and unit price. No extra tax or shipping is added.\n"+
+    'PO-104,2026-06-01,USD,Oak Studio,North Supply\n"Pens, blue",3,1.25\nNotebook,2,4.50');
 })();

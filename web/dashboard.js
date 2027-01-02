@@ -18,7 +18,8 @@ const Dashboard=(()=>{
       active==="Focus"?"focus":active==="3D & Rendering"?"render":state.live?"active":"idle";
     if(pill.dataset.tone!==tone)pill.dataset.tone=tone;
     const fast=state.running && Math.max(state.kpi.cpu,state.kpi.gpu?.load||0)>=80;
-    pill.style.setProperty("--period",fast?"1.8s":state.live?"2.3s":"2.9s");
+    const period=fast?"1.8s":state.live?"2.3s":"2.9s";
+    if(pill.style.getPropertyValue("--period")!==period)pill.style.setProperty("--period",period);
   }
   function order(list){
     return list.slice().sort((a,b)=>Number(pins.has(b.name))-Number(pins.has(a.name)));

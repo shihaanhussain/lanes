@@ -51,6 +51,62 @@ assert run(src, dest)["unchanged"] == 1
 assert sorted(i.read_bytes() for i in (dest / "photos").glob("*.txt")) == [b"alpha", b"beta"]
 assert (dest / "photos/a.txt").read_bytes() == b"alpha"
 
+# A crash between the final rename and journal cleanup must not bind the
+# completed backup's directory forever. Test both original and version names.
+crash_src, crash_dest = work / "documents", work / "copies"
+crash_src.mkdir()
+crash_dest.mkdir()
+document = crash_src / "report.txt"
+for content in (b"v1", b"v2"):
+    document.write_bytes(content)
+    with patch.object(fp.journal, "forget", side_effect=OSError("simulated journal interruption")):
+        interrupted = run(crash_src, crash_dest)
+    assert interrupted["state"] == "Stopped" and "simulated journal" in interrupted["error"], interrupted
+    published = Path(interrupted["latest"])
+    stamp = fp._stamp(document.stat())
+    assert published.read_bytes() == content and fp.journal.lookup(document, published, stamp)
+    if content == b"v2":
+        os.utime(document, ns=(stamp[3], stamp[3] - 10_000_000_000))
+    retry = run(crash_src, crash_dest)
+    assert retry["state"] == "Finished" and retry["unchanged"] == 1, retry
+    assert not fp.journal.lookup(document, published, stamp), "completed copy still bound as partial"
+completed = crash_dest / crash_src.name
+completed.rename(crash_dest / "archived")
+assert run(crash_src, crash_dest)["copied"] == 1
+assert sorted(p.read_bytes() for p in (crash_dest / "archived").iterdir()) == [b"v1", b"v2"]
+
+# A timestamp-only source change must not strand a verified rename. Keep
+# the old journal entry for a replacement source even when its bytes match.
+touch_src, touch_dest = work / "reports", work / "report-copies"
+touch_src.mkdir()
+touch_dest.mkdir()
+for i in range(12):
+    (touch_src / f"sibling-{i}.txt").write_bytes(b"sibling")
+assert run(touch_src, touch_dest)["copied"] == 12
+report = touch_src / "daily.txt"
+report.write_bytes(b"same")
+with patch.object(fp.journal, "forget", side_effect=OSError("interrupted")):
+    interrupted = run(touch_src, touch_dest)
+assert interrupted["state"] == "Stopped"
+published = Path(interrupted["latest"])
+stamp = fp._stamp(report.stat())
+original_report = report.rename(work / "original-report.txt")
+report.write_bytes(b"same")
+assert run(touch_src, touch_dest)["unchanged"] == 13
+assert fp.journal.lookup(report, published, stamp), "replacement source claimed a paused copy"
+report.rename(work / "other-report.txt")
+original_report.rename(report)
+os.utime(report, ns=(stamp[3], stamp[3] - 10_000_000_000))
+assert fp._stamp(report.stat()) != stamp
+with patch.object(fp.journal, "_read", wraps=fp.journal._read) as reads:
+    retry = run(touch_src, touch_dest)
+assert retry["state"] == "Finished" and retry["unchanged"] == 13, retry
+assert not fp.journal.lookup(report, published, stamp), "mtime change stranded a completed backup"
+print("Journal reads for 13 unchanged files and one cleanup:", reads.call_count)
+assert reads.call_count <= 3, "unchanged siblings must not repeatedly scan the journal"
+(touch_dest / touch_src.name).rename(touch_dest / "archived")
+assert run(touch_src, touch_dest)["copied"] == 13
+
 big = src / "big.bin"
 big.write_bytes(os.urandom(2 * fp.BLOCK + 512))
 original = fp._space
@@ -67,16 +123,174 @@ with patch.object(fp, "_space", interrupt):
 assert paused["state"] == "Paused" and not (dest / big.name).exists(), paused
 part = Path(paused["partial"])
 assert part.stat().st_size > 0
+# The same path on a replacement drive must not inherit a pending copy.
+# Swapping two scratch directories preserves the paths while changing identity.
+old_folder = work / "offline"
+old_record = fp.store.get("file_power_part")
+old_last = fp.store.get(fp.LAST)
+dest.rename(old_folder)
+dest.mkdir()
+with patch.object(fp, "_job", {}):
+    fp.store.put(fp.LAST, dict(old_last, state="Interrupted"))
+    with patch.object(fp.journal, "check_pair", side_effect=AssertionError("lost prior identity")):
+        reply = fp.start(str(big), str(dest))
+    if reply.get("busy"):
+        reply = finish()
+    assert "replaced" in reply.get("error", ""), reply
+    assert not list(dest.iterdir())
+    assert fp.store.get("file_power_part") == old_record
+    assert fp.store.get(fp.LAST)["state"] == "Interrupted"
+dest.rename(work / "replacement")
+old_folder.rename(dest)
+# Another successful job must not consume the paused job's journal.
+interleaved = src / "interleaved.txt"
+interleaved.write_bytes(b"another copy")
+assert run(interleaved, dest)["copied"] == 1
+interleaved.unlink()
+assert part.is_file()
+# A different completed copy replaces LAST. The original journal must
+# independently reject a new destination, even when selected with different case.
+dest.rename(old_folder)
+dest.mkdir()
+reply = fp.start(str(big), str(dest).upper())
+if reply.get("busy"):
+    reply = finish()
+assert "replaced" in reply.get("error", ""), reply
+assert not list(dest.iterdir())
+assert fp.store.get("file_power_part") == old_record
+dest.rename(work / "other-replacement")
+old_folder.rename(dest)
+prefix = part.read_bytes()
+with patch.object(fp.msvcrt, "open_osfhandle", side_effect=OSError("descriptor unavailable")):
+    try:
+        with fp._file_stream(part, fp._READ | fp._WRITE | fp._DELETE, 0, fp._OPEN_EXISTING, "r+b"):
+            raise AssertionError("unexpected descriptor")
+    except OSError as exc:
+        assert "descriptor unavailable" in str(exc)
+assert part.read_bytes() == prefix
 r = run(big, dest)
 assert r["resumed"] > 0 and r["copied"] == 1, r
 assert big.read_bytes() == (dest / big.name).read_bytes()
 assert not part.exists()
+
+# A nested destination can be exchanged without changing the selected root.
+tree = work / "tree"
+leaf = tree / "nested"
+leaf.mkdir(parents=True)
+(leaf / "clip.bin").write_bytes(big.read_bytes())
+with patch.object(fp, "_space", interrupt):
+    paused = run(tree, dest)
+assert paused["state"] == "Paused"
+nested_part = Path(paused["partial"])
+saved_record = fp.store.get("file_power_part")
+# A legacy partial gains the binding on its next verified open, even
+# when the next attempt is also interrupted.
+fp.store.put("file_power_part", {k: v for k, v in saved_record.items() if k != "parent_id"})
+with patch.object(fp, "_space", interrupt):
+    assert run(tree, dest)["state"] == "Paused"
+assert fp.store.get("file_power_part") == saved_record
+nested_bytes = nested_part.read_bytes()
+old_leaf = work / "detached-leaf"
+output_leaf = nested_part.parent
+output_leaf.rename(old_leaf)
+output_leaf.mkdir()
+reply = run(tree, dest)
+assert reply["state"] == "Stopped" and "replaced" in reply["error"], reply
+assert not list(output_leaf.iterdir())
+# Choosing the nested file directly, with different casing and even a
+# changed timestamp, cannot evade its folder binding.
+file_in_leaf = leaf / "clip.bin"
+before = file_in_leaf.stat()
+os.utime(file_in_leaf, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+reply = run(file_in_leaf, str(output_leaf).upper())
+assert reply["state"] == "Stopped" and "replaced" in reply["error"], reply
+assert not list(output_leaf.iterdir()) and fp.store.get("file_power_part") == saved_record
+os.utime(file_in_leaf, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+# Older records lack the parent identity. If their file is missing,
+# preserve the record because this could be a different destination.
+legacy = {k: v for k, v in saved_record.items() if k not in ("parent_id", "folder_id", "folder")}
+fp.store.put("file_power_part", legacy)
+# A newer timestamp must not bypass an older journal's folder check.
+os.utime(file_in_leaf, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+for source, target in [(file_in_leaf, str(output_leaf).upper()), (tree, dest)]:
+    reply = run(source, target)
+    assert reply["state"] == "Stopped" and "original partial" in reply["error"], reply
+    assert not list(output_leaf.iterdir()) and fp.store.get("file_power_part") == legacy
+os.utime(file_in_leaf, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+reply = run(file_in_leaf, str(output_leaf).upper())
+assert reply["state"] == "Stopped" and "original partial" in reply["error"], reply
+assert not list(output_leaf.iterdir()) and fp.store.get("file_power_part") == legacy
+fp.store.put("file_power_part", saved_record)
+output_leaf.rmdir()
+reply = run(tree, dest)
+assert reply["state"] == "Stopped" and "replaced" in reply["error"], reply
+assert not output_leaf.exists()
+assert fp.store.get("file_power_part") == saved_record
+assert (old_leaf / nested_part.name).read_bytes() == nested_bytes
+old_leaf.rename(output_leaf)
+fp.store.put("file_power_part", legacy)
+reply = run(str(tree).upper(), str(dest).upper())
+assert reply["resumed"] == len(nested_bytes) and reply["copied"] == 1, reply
+assert (output_leaf / "clip.bin").read_bytes() == big.read_bytes()
+assert not nested_part.exists() and fp.store.get("file_power_part") is None
+
+# A missing partial in a verified directory can still restart safely.
+restart = work / "restart"
+restart.mkdir()
+with patch.object(fp, "_space", interrupt):
+    paused = run(big, restart)
+pending = Path(paused["partial"])
+aside = restart / "aside.bin"
+pending.rename(aside)
+kept = aside.read_bytes()
+reply = run(big, restart)
+assert reply["copied"] == 1 and reply["resumed"] == 0, reply
+assert aside.read_bytes() == kept and (restart / big.name).read_bytes() == big.read_bytes()
 
 small = src / "small.bin"
 small.write_bytes(b"secret")
 with patch.object(fp, "RESERVE", 10**20):
     assert run(small, dest)["state"] == "Stopped"
 assert not (dest / small.name).exists()
+# A late arrival must win, and the verified file and folder must stay pinned.
+race = work / "race.bin"
+race.write_bytes(b"verified")
+Path(str(race) + ":Zone.Identifier").write_bytes(b"[ZoneTransfer]\r\nZoneId=3")
+publish = fp._publish_recovery
+
+
+def competitor(handle, target):
+    for path in (Path(fp._job["partial"]), dest):
+        try:
+            path.rename(path.with_name("moved"))
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("rename of pinned path succeeded")
+    target.write_bytes(b"competing")
+    return publish(handle, target)
+
+with patch.object(fp, "_publish_recovery", competitor):
+    blocked = run(race, dest)
+assert blocked["state"] == "Stopped", blocked
+assert (dest / race.name).read_bytes() == b"competing"
+assert Path(blocked["partial"]).read_bytes() == race.read_bytes()
+# Even a byte-for-byte matching competitor with the same zone is not the
+# published partial. Preserve the resume record while its file is moved aside.
+other = dest / race.name
+other.write_bytes(race.read_bytes())
+Path(str(other) + ":Zone.Identifier").write_bytes(fp._zone(race))
+pending_copy = Path(blocked["partial"])
+aside = pending_copy.rename(dest / "moved-partial")
+assert run(race, dest)["unchanged"] == 1
+assert fp.journal.lookup(race, other, fp._stamp(race.stat()))["id"] == fp._id(aside.stat())
+aside.rename(pending_copy)
+(dest / race.name).unlink()
+resumed = run(race, dest)
+assert resumed["copied"] == 1 and resumed["resumed"] == len(race.read_bytes()), resumed
+assert fp._zone(race) == fp._zone(dest / race.name)
 # Never race a changed ancestor during path checks or the Windows query.
 probe = work / "rename-test"
 probe.mkdir()

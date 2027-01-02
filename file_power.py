@@ -18,6 +18,7 @@ import uuid
 from contextlib import ExitStack, contextmanager
 
 import cleaner
+import file_power_journal as journal
 import filer
 import store
 
@@ -25,7 +26,6 @@ BLOCK = 1024 * 1024
 RESERVE = 256 * BLOCK
 PLAN = "file_power_plan"
 LAST = "file_power_last"
-PART = "file_power_part"
 FOLDERS = "file_power_folders"  # where copies have gone, so recovery never lands inside one
 _lock = threading.RLock()
 _lock_query = threading.Lock()
@@ -121,7 +121,8 @@ def _digest(stream, check=_check):
 
 def _zone(p):
     try:
-        with open("\\\\?\\" + str(p) + ":Zone.Identifier", "rb") as f:
+        # A resumed partial can already hold DELETE access for publication.
+        with _file_stream(str(p) + ":Zone.Identifier", _READ, 7, _OPEN_EXISTING, "rb") as f:
             data = f.read(65537)
             if len(data) > 65536:
                 raise ValueError("Cannot preserve this file's Windows security marker.")
@@ -134,14 +135,29 @@ def _zone(p):
         raise
 
 
-def _same(dest, size, digest, zone):
+def _same(dest, size, digest, zone, pending=()):
     p = _safe(dest)
     if not p.is_file() or p.stat().st_size != size:
         return False
-    if zone is not None and _zone(p) != zone:
-        return False
-    with p.open("rb") as f:
-        return _digest(f) == digest
+    with _file_stream(p, _READ, 1, _OPEN_EXISTING, "rb") as f:
+        if _attributes(msvcrt.get_osfhandle(f.fileno())) & _UNSUPPORTED_ATTRIBUTES:
+            raise ValueError("Cannot compare a link or encrypted file.")
+        if (zone is not None and _zone(p) != zone) or _digest(f) != digest:
+            return False
+        if pending:
+            # A crash can leave a completed rename in the resume journal.
+            # Match the pinned final file, not just an identical competing copy.
+            current = os.fstat(f.fileno())
+            for row in pending:
+                if current.st_nlink != 1 or _id(current) != row["id"]:
+                    continue
+                try:
+                    dest.with_name(row["name"]).lstat()
+                except FileNotFoundError:
+                    journal.forget(row)
+                except OSError:
+                    pass  # Cannot prove the partial is absent.
+        return True
 
 
 def _space(folder, size):
@@ -149,56 +165,80 @@ def _space(folder, size):
         raise ValueError("Free up space on the destination. Lanes leaves 256 MiB free.")
 
 
-def _partial(dest, stamp, src):
-    saved = store.get(PART) or {}
-    if saved.get("dest") == str(dest) and saved.get("stamp") == stamp and saved.get("src") == str(src):
-        name = saved.get("name", "")
-        if len(name) == 44 and name.startswith(".lanes-") and name.endswith(".part") and Path(name).name == name:
-            p = dest.with_name(name)
-            if os.path.lexists(p):
-                _safe(p)
-                s = p.stat()
-                if _id(s) == saved.get("id") and s.st_nlink == 1 and s.st_size <= stamp[2]:
-                    return p, saved["id"]
+@contextmanager
+def _partial(dest, stamp, src, info):
+    row = journal.lookup(src, dest, stamp)
+    parent_id = _id(dest.parent.stat())  # _sync holds the folder pin.
+    expected = row.get("parent_id")
+    if expected is None and "folder" in row and Path(row["folder"]) == dest.parent:
+        expected = row["folder_id"]  # Older files copied straight into the root.
+    if expected is not None and parent_id != expected:
+        raise ValueError("The partial copy folder was replaced. Restore the original folder first.")
+    part = dest.with_name(row["name"]) if row else None
+    if part and os.path.lexists(part):
+        _safe(part)
+        disposition = _OPEN_EXISTING
+    else:
+        if row and expected is None:
+            raise ValueError("Cannot verify this folder without the original partial file. "
+                             "Restore it or choose another destination.")
+        _space(dest.parent, stamp[2])
+        part = dest.with_name(".lanes-" + uuid.uuid4().hex + ".part")
+        disposition = _CREATE_NEW
+    with _file_stream(part, _READ | _WRITE | _DELETE, 0, disposition, "r+b") as out:
+        handle = msvcrt.get_osfhandle(out.fileno())
+        try:
+            s = os.fstat(out.fileno())
+            if (_attributes(handle) & _UNSUPPORTED_ATTRIBUTES or not stat.S_ISREG(s.st_mode)
+                    or s.st_nlink != 1 or s.st_size > stamp[2]
+                    or disposition == _OPEN_EXISTING and _id(s) != row["id"]):
                 raise ValueError("The partial copy changed. Move it aside before resuming.")
-    _space(dest.parent, stamp[2])
-    part = dest.with_name(".lanes-" + uuid.uuid4().hex + ".part")
-    with part.open("xb") as f:
-        identity = _id(os.fstat(f.fileno()))
-    store.put(PART, {"dest": str(dest), "src": str(src), "stamp": stamp,
-                     "id": identity, "name": part.name})
-    return part, identity
+            # Bind older journal rows only after opening and verifying their
+            # exact partial file. A second interruption then has the same guard.
+            if disposition == _CREATE_NEW or "parent_id" not in row:
+                previous = row or None
+                row = {"dest": str(dest), "src": str(src), "stamp": stamp,
+                       "id": _id(s), "name": part.name,
+                       "folder": info["folder"], "folder_id": info["folder_id"], "parent_id": parent_id}
+                journal.remember(row, previous)
+        except BaseException:
+            if disposition == _CREATE_NEW:
+                _discard(handle)
+            raise
+        yield part, out, row
 
 
-def _copy(src, dest, info):
+def _copy(src, dest, info, expected=None, *, published=None):
+    # _sync keeps the source and destination directories pinned throughout.
     _check()
     _safe(src)
-    _safe(dest.parent)
-    stamp = _stamp(src.stat())
-    size = stamp[2]
-    zone = _zone(src)
-    info.update(name=src.name, size=size, done=0, state="Checking")
-    with src.open("rb") as inp:
+    with _file_stream(src, _READ, 1, _OPEN_EXISTING, "rb") as inp:
+        stamp = _stamp(os.fstat(inp.fileno()))
+        if (_attributes(msvcrt.get_osfhandle(inp.fileno())) & _UNSUPPORTED_ATTRIBUTES
+                or expected is not None and stamp[:2] != expected):
+            raise ValueError("The source was replaced. Choose it again.")
+        size = stamp[2]
+        zone = _zone(src)
+        info.update(name=src.name, size=size, done=0, state="Checking")
         digest = _digest(inp)
         if os.path.lexists(dest):
-            if _same(dest, size, digest, zone):
+            def candidates(path):
+                return published.get((src, path, tuple(stamp[:3])), ()) if published else ()
+
+            if _same(dest, size, digest, zone, candidates(dest)):
                 info["unchanged"] += 1
                 return
             # A changed file gets a deterministic version alongside the first.
             version = hashlib.sha256((digest + repr(zone)).encode()).hexdigest()[:16]
             dest = dest.with_name(f"{dest.stem} (Lanes {version}){dest.suffix}")
             if os.path.lexists(dest):
-                if not _same(dest, size, digest, zone):
+                if not _same(dest, size, digest, zone, candidates(dest)):
                     raise ValueError("A different file already uses the version name.")
                 info["unchanged"] += 1
                 return
         inp.seek(0)
-        part, identity = _partial(dest, stamp, src)
-        info.update(state="Copying", partial=str(part))
-        with part.open("r+b") as out:
-            s = os.fstat(out.fileno())
-            if _id(s) != identity or s.st_nlink != 1:
-                raise ValueError("The partial file was replaced.")
+        with _partial(dest, stamp, src, info) as (part, out, row):
+            info.update(state="Copying", partial=str(part))
             while chunk := out.read(BLOCK):
                 _check()
                 if inp.read(len(chunk)) != chunk:
@@ -217,36 +257,88 @@ def _copy(src, dest, info):
             os.fsync(out.fileno())
             out.seek(0)
             info.update(state="Verifying")
-            if _digest(out) != digest or _stamp(src.stat()) != stamp:
+            if _digest(out) != digest or _stamp(os.fstat(inp.fileno())) != stamp or _zone(src) != zone:
                 raise ValueError("The source changed or verification failed.")
-    _check()
-    _safe(part)
-    if _id(part.stat()) != identity or part.stat().st_nlink != 1:
-        raise ValueError("The partial file was replaced.")
-    if zone is not None and _zone(part) != zone:
-        with open("\\\\?\\" + str(part) + ":Zone.Identifier", "xb") as stream:
-            stream.write(zone)
-    os.utime(part, ns=(stamp[3], stamp[3]))
-    # Windows rename fails if another program won the race for this name.
-    os.rename(part, dest)
+            _check()
+            existing = _zone(part)
+            if existing != zone:
+                if existing is not None:
+                    raise ValueError("The partial copy's Windows security marker changed.")
+                with _file_stream(str(part) + ":Zone.Identifier", _WRITE, 7, _CREATE_NEW, "wb") as marker:
+                    marker.write(zone)
+                    marker.flush()
+                    os.fsync(marker.fileno())
+            handle = msvcrt.get_osfhandle(out.fileno())
+            ticks = stamp[3] // 100 + 116444736000000000
+            mtime = wt.FILETIME(ticks & 0xffffffff, ticks >> 32)
+            if not _kernel.SetFileTime(handle, None, None, ct.byref(mtime)):
+                raise ct.WinError(ct.get_last_error())
+            _check()
+            if not _publish_recovery(handle, dest):
+                raise FileExistsError("Another file already uses the destination name.")
     info.update(copied=info["copied"] + 1, partial="", latest=str(dest))
-    store.put(PART, None)
+    journal.forget(row)
 
 
 def _sync(plan, info):
-    if _pair(plan["source"], plan["folder"]) != plan:
-        raise ValueError("A drive or folder has been replaced. Choose the pair again.")
-    src, folder = Path(plan["source"]), Path(plan["folder"])
-    if src.is_file():
-        return _copy(src, folder / src.name, info)
-    pending = [(src, folder / src.name)]
-    while pending:
-        _check()
-        source, output = pending.pop()
-        _safe(source)
-        _safe(output.parent)
-        output.mkdir(exist_ok=True)
+    with ExitStack() as roots:
+        src = _checked_path(plan["source"], roots)
+        folder = _checked_path(plan["folder"], roots)
+        roots.enter_context(_pin_folder(folder, _UNSUPPORTED_ATTRIBUTES))
+        if src.is_dir():
+            roots.enter_context(_pin_folder(src, _UNSUPPORTED_ATTRIBUTES))
+        if _pair(src, folder) != plan:
+            raise ValueError("A drive or folder has been replaced. Choose the pair again.")
+        legacy = {}
+        published = {}
+        parents = journal.check_pair(plan, legacy=legacy, published=published)
+        info.update(folder=plan["folder"], folder_id=plan["folder_id"])
+        # A nested destination can also be selected directly. Honor its
+        # previous binding before checking any existing files or versions.
+        if folder in parents and plan["folder_id"] != parents[folder]:
+            raise ValueError("The partial copy folder was replaced. Restore the original folder first.")
+        _verify_legacy_parent(folder, legacy.get(folder))
+        if src.is_file():
+            return _copy(src, folder / src.name, info, plan["source_id"], published=published)
+        pending = [(src, folder / src.name)]
+        while pending:
+            _check()
+            source, output = pending.pop()
+            _sync_folder(source, output, pending, info, parents.get(output), legacy.get(output), published)
+
+
+def _verify_legacy_parent(folder, partials):
+    # Only inspect validated partial names under a pinned, selected directory.
+    for name, identity in partials or ():
+        part = folder / name
+        if not os.path.lexists(part):
+            raise ValueError("Cannot verify this folder without the original partial file. "
+                             "Restore it or choose another destination.")
+        _safe(part)
+        with _file_stream(part, _READ, 1, _OPEN_EXISTING, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (_attributes(msvcrt.get_osfhandle(stream.fileno())) & _UNSUPPORTED_ATTRIBUTES
+                    or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or _id(info) != identity):
+                raise ValueError("The original partial file changed. Restore it or choose another destination.")
+
+
+def _sync_folder(source, output, pending, info, expected_parent=None, legacy=None, published=None):
+    with ExitStack() as pins:
+        _checked_path(source, pins)
+        pins.enter_context(_pin_folder(source, _UNSUPPORTED_ATTRIBUTES))
+        _checked_path(output.parent, pins)
+        pins.enter_context(_pin_folder(output.parent, _UNSUPPORTED_ATTRIBUTES))
+        # Do not recreate a missing partial directory or publish anything
+        # inside a replacement nested under the same selected backup root.
+        if expected_parent is None and not legacy:
+            output.mkdir(exist_ok=True)
+        elif not os.path.lexists(output):
+            raise ValueError("The partial copy folder was removed or replaced. Restore the original folder first.")
+        pins.enter_context(_pin_folder(output, _UNSUPPORTED_ATTRIBUTES))
+        if expected_parent is not None and _id(output.stat()) != expected_parent:
+            raise ValueError("The partial copy folder was replaced. Restore the original folder first.")
         _safe(output)
+        _verify_legacy_parent(output, legacy)
         if why := filer._into(output):
             raise ValueError(why)
         with os.scandir(source) as it:
@@ -260,7 +352,7 @@ def _sync(plan, info):
                 if entry.is_dir(follow_symlinks=False):
                     pending.append(pair)
                 else:
-                    _copy(*pair, info)
+                    _copy(*pair, info, published=published)
 
 
 def _execute(plan):
@@ -284,14 +376,17 @@ def busy():
 
 def state():
     with _lock:
-        return dict(_job or store.get(LAST) or {}, busy=_worker is not None, hourly=bool(store.get(PLAN)))
+        summary = dict(_job or store.get(LAST) or {}, busy=_worker is not None, hourly=bool(store.get(PLAN)))
+        summary.pop("folder_id", None)
+        summary.pop("source_volume", None)
+        return summary
 
 
 def _start(plan, source_is_file=False):
     global _worker, _job
     _stop.clear()
-    _job = dict(source=plan["source"], source_is_file=source_is_file,
-                folder=plan["folder"], state="Starting",
+    _job = dict(source=plan["source"], source_volume=plan["source_id"][0], source_is_file=source_is_file,
+                folder=plan["folder"], folder_id=plan["folder_id"], state="Starting",
                 copied=0, unchanged=0, skipped=0, resumed=0)
     store.put(LAST, dict(_job, state="Interrupted"))
     folders = store.get(FOLDERS) or []
@@ -326,6 +421,17 @@ def start(source, folder, hourly=False):
             return {"error": "Wait for the current copy to finish."}
         try:
             plan, source_is_file = _pair(source, folder, include_kind=True)
+            # A paused manual copy has no hourly plan. Check its original
+            # folder before replacing LAST, even when no partial exists yet.
+            last = store.get(LAST)
+            if isinstance(last, dict) and last.get("state") in ("Paused", "Interrupted", "Stopped"):
+                if (isinstance(last.get("folder"), str) and Path(last["folder"]) == Path(plan["folder"])
+                        and "folder_id" in last and last["folder_id"] != plan["folder_id"]):
+                    raise ValueError("The backup drive or folder was replaced. Reconnect it or choose another destination.")
+                if (isinstance(last.get("source"), str) and Path(last["source"]) == Path(plan["source"])
+                        and "source_volume" in last and last["source_volume"] != plan["source_id"][0]):
+                    raise ValueError("The source drive was replaced. Reconnect it or choose another source.")
+            journal.check_pair(plan)
             saved = store.get(PLAN)
             if saved and saved != plan:
                 raise ValueError("Backup pair changed. Stop hourly backup and choose the folders again.")
@@ -417,16 +523,29 @@ def _discard(handle):
     return _kernel.SetFileInformationByHandle(handle, _FILE_DISPOSITION_INFO, ct.byref(yes), ct.sizeof(yes))
 
 
+@contextmanager
 def _file_stream(path, access, share, disposition, mode):
     handle = _open_handle(path, access, share, disposition)
     try:
         fd = msvcrt.open_osfhandle(handle, os.O_BINARY | (os.O_RDWR if "+" in mode else 0))
     except OSError:
-        if access & _DELETE:
+        if disposition == _CREATE_NEW and access & _DELETE:
             _discard(handle)  # a file this call just made
         _kernel.CloseHandle(handle)
         raise
-    return os.fdopen(fd, mode)
+    # Keep sole ownership of the descriptor until even a failed buffer
+    # construction is cleaned up. Never try to reclaim a recycled handle.
+    try:
+        try:
+            stream = os.fdopen(fd, mode, closefd=False)
+        except BaseException:
+            if disposition == _CREATE_NEW and access & _DELETE:
+                _discard(handle)
+            raise
+        with stream:
+            yield stream
+    finally:
+        os.close(fd)
 
 
 def _recovery_path(raw):

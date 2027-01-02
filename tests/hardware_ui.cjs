@@ -15,7 +15,7 @@ const state = {
   fan: { supported:true, custom:true, model:"demo", minimum:Array(10).fill(1), levels:Array(10).fill(5),
     temps:[50,55,60,65,70,75,80,85,90,95] },
   gpu_switch:{ supported:true, igpu:1, gsync:null },
-  gpu_fan:{ supported:true, auto:true, targets:[50,45], temp:55, limit:85 }
+  gpu_fan:{ supported:true, auto:true, targets:[50,45], temp:55, limit:85, minimum:45, maximum:90 }
 };
 const api = { hardware_summary: () => state };
 for (const key of ["gpu_switch","apply_fan_curve","desktop_gpu_fan"])
@@ -39,20 +39,29 @@ const ui = vm.runInNewContext(fs.readFileSync("web/controls_v2.js","utf8") + "\n
   assert.equal(inputs()[9].value,8);
   assert.equal(writes.length,0);
   await nodes["hw-fan-apply"].onclick();
-  assert.equal(writes.pop()[1][9],8);
+  const curve = writes.pop();
+  assert.equal(curve[1][9],8);
+  assert.deepEqual(curve[3].levels, state.fan.levels);
+  assert.deepEqual(curve[3].temps, state.fan.temps);
   state.fan.temps[9]++;
   mode.value = "h2";
   await nodes["hw-gpu-apply"].onclick();
   assert.deepEqual(writes.pop(),["gpu_switch",2,null,false]);
   assert.equal(nodes["hw-fan-load"].disabled,true);
+  state.fan.temps = [];
   state.gpu_switch = { supported:true, igpu:null, gsync:1 };
   await ui.loadHardware();
+  assert.equal(nodes["hw-fan-apply"].disabled,true);
+  assert.equal(nodes["hw-fan-save"].disabled,true);
+  assert.ok(inputs().every(input => input.disabled));
   assert.equal(mode.options[1].disabled,true);
   mode.value = "h0";
   await nodes["hw-gpu-apply"].onclick();
   assert.deepEqual(writes.pop(),["gpu_switch",null,0,false]);
   assert.match(nodes["hw-gpufan-status"].label,/50% .*45%.*85/);
   const ack = nodes["hw-gpufan-ack"], apply = nodes["hw-gpufan-apply"];
+  assert.equal(nodes["hw-gpufan-pct"].min,45);
+  assert.equal(nodes["hw-gpufan-pct"].max,90);
   assert.equal(apply.disabled,true);
   ack.checked = true;
   ack.onchange();

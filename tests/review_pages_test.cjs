@@ -1256,6 +1256,164 @@ async function runAll() {
     assert.equal(docH.activeElement, tiles[0]);
     tiles[0].dispatchEvent({ type: "keydown", key: "ArrowRight" });
     assert.equal(docH.activeElement, tiles[1], "pressing ArrowRight on a Home row tile must move keyboard focus to the newly selected tile");
+    let now=100000, redraws=0;
+    ctxH.Date={now:()=>now};
+    ctxH.Workspace={mode(){redraws++;}};
+    Object.assign(ctxH.S,{armed:"Code",live:true,since:95});
+    ctxH.Home.render();
+    const altLine=docH.querySelector("#h-alt p"), activeLine=docH.querySelectorAll("#h-stage p")[1];
+    assert.match(altLine.textContent,/On for 0:05/);
+    for(let n=0;n<10;n++){now+=1000;ctxH.Home.render();}
+    assert.match(altLine.textContent,/On for 0:15/);
+    assert.equal(activeLine.textContent,altLine.textContent);
+    assert.equal(redraws,1,"elapsed seconds alone must not redraw all cards");
+    ctxH.Home.selectMode("Gaming");now+=1000;ctxH.Home.render();
+    assert.match(activeLine.textContent,/On for 0:16/);
+    assert.match(altLine.textContent,/Turns on when a game starts/);
+    assert.equal(redraws,2,"selection updates the active tile");
+    docH.querySelector("#h-done").focus();now+=1000;ctxH.Home.render();
+    assert.equal(redraws,3,"leaving the row refreshes the keyboard pin");
+    ctxH.S.live=false;ctxH.Home.render();
+    assert.match(activeLine.textContent,/Turning on/);
+    assert.equal(redraws,4,"live transitions still redraw");
+  });
+
+  await test("R17", "Startup layouts, delay review and switch protections use independent bridge calls", async () => {
+    const doc = new FakeDoc();
+    doc.body.innerHTML = indexHtml.match(/<fieldset[^>]+id="startup-choices"[\s\S]*?<\/fieldset>/)[0]
+      + indexHtml.match(/<div class="card su-card">[\s\S]*?<\/table>/)[0];
+    const find = s => doc.querySelector(s), rows = () => doc.querySelectorAll("#su tr[data-id]").map(r => r.dataset.id);
+    const app = (id, extra) => ({ id, name:id, command:id+".exe", on:false, delay:0,
+      delay_reason:"", delay_token:"token-"+id, ...extra });
+    let response = { admin:false, delay_boot:false, apps:[
+      app("slow", {delay:120, delay_status:"Entry changed. Review again."}),
+      app("fast", {delay:30}),
+      app("now", {on:true}),
+      app("empty", {name:'<img src=x onerror=oops>'}),
+      app("locked", {locked:true}),
+      app("admin", {admin:true}),
+      app("blocked", {delay_reason:"Unavailable <img>"}),
+      app("old", {delay_token:""}),
+      app("gone", {locked:true, missing:true, delay:60, delay_reason:"Missing"})
+    ]};
+    let approved = false, failing = false, storage = "bad";
+    let token = "review-token";
+    const calls = [], dialogs = [];
+    const ctx = {
+      document:doc, suRev:0, toast() {},
+      localStorage:{getItem:()=>storage, setItem(k,v){ assert.equal(k, "lanes-startup-layout"); storage=v; }},
+      modal:async options=>{ dialogs.push(options); return approved; },
+      call:async (fn,...args)=>{
+        if (fn === "startup_apps") return response;
+        calls.push([fn,...args]);
+        if (fn === "startup_delay_prepare") return token;
+        if (failing) throw Error("stale");
+        if (fn === "startup_delay_set") response.apps.find(a=>a.id===args[0]).delay = args[1];
+        return true;
+      }
+    };
+    ctx.window = ctx;
+    vm.runInNewContext([
+      appJs.slice(appJs.indexOf("const $ ="), appJs.indexOf("let api =")),
+      appJs.slice(appJs.indexOf("async function loadStartup"), appJs.indexOf("async function loadDriver")),
+      readWeb("startup.js"),
+      appJs.slice(appJs.indexOf("// startup apps"), appJs.indexOf('$("#dr-check")'))
+    ].join("\n"), ctx);
+    await ctx.loadStartup();
+    ctx.StartupPage.syncBoot(true);
+    assert.equal(find("#su-boot").hidden, false, "shortcut disabled even with the Lanes setting on");
+    delete response.delay_boot;
+    await ctx.loadStartup();
+    assert.equal(find("#su-boot").hidden, true, "old bridge uses the Lanes setting");
+    assert.equal(find("#su-panel").dataset.layout, "timeline");
+    assert.deepEqual(rows().slice(0,3), ["now","fast","slow"]);
+    assert.equal(find("#su img"), null);
+    assert.equal(find('#su [data-id="admin"] [data-su]').disabled, true);
+    for (const id of ["locked", "gone"]) assert.equal(find(`[data-id="${id}"] [data-su]`), null);
+    const delay = id => find(`[data-id="${id}"] [data-su-delay]`);
+    for (const id of ["now","locked","admin","blocked","old"]) assert.equal(delay(id), null);
+    assert.equal(delay("gone").querySelectorAll("option").length, 2);
+    assert.ok(delay("fast").querySelector('[value="review"]'), "can review a saved delay even without a status");
+    assert.equal(find("#su tbody").innerHTML.includes("token-"), false);
+    find('[data-startup-layout="list"]').click();
+    assert.equal(storage, "list");
+    assert.deepEqual(rows(), response.apps.map(a => a.id));
+    find('[data-startup-layout="inspector"]').click();
+    find('[data-su-pick="empty"]').click();
+    assert.deepEqual(rows(), ["empty"]);
+    assert.equal(doc.activeElement.dataset.suPick, "empty");
+    find('[data-startup-layout="timeline"]').click();
+    async function change(id, value) {
+      const control = delay(id);
+      control.value = String(value);
+      control.focus();
+      control.dispatchEvent({type:"change"});
+      await flush();
+    }
+    await change("empty", 60);
+    assert.equal(delay("empty").value, "0", "cancel restores the saved value");
+    assert.match(dialogs.at(-1).body, /empty\.exe/);
+    assert.equal(dialogs.at(-1).danger, true, "Cancel gets initial focus");
+    approved = true;
+    await change("empty", 61);
+    await change("gone", 120);
+    assert.deepEqual(calls.splice(0), [["startup_delay_prepare","empty",60,"token-empty"]]);
+    await change("empty", 60);
+    assert.deepEqual(rows().slice(0,4), ["now","fast","empty","slow"]);
+    assert.equal(doc.activeElement, delay("empty"));
+    await change("gone", 0);
+    await change("slow", "review");
+    assert.deepEqual(calls.splice(0), [
+      ["startup_delay_prepare","empty",60,"token-empty"],
+      ["startup_delay_set","empty",60,"review-token"],
+      ["startup_delay_set","gone",0,"token-gone"],
+      ["startup_delay_prepare","slow",120,"token-slow"],
+      ["startup_delay_set","slow",120,"review-token"]
+    ]);
+    const initialDialogs = dialogs.length;
+    for (token of ["", "  ", false, null]) await change("fast", 120);
+    assert.equal(dialogs.length, initialDialogs, "invalid review tokens do not open a dialog");
+    assert.ok(calls.splice(0).every(([fn]) => fn === "startup_delay_prepare"));
+    const pending = deferred();
+    token = pending.promise;
+    await change("fast", 120);
+    await change("fast", 120);
+    assert.equal(find("#su").inert, true);
+    await ctx.loadStartup();
+    pending.resolve("stale");
+    await flush();
+    assert.equal(dialogs.length, initialDialogs, "detached control cannot open a delayed dialog");
+    assert.deepEqual(calls.splice(0), [["startup_delay_prepare","fast",120,"token-fast"]]);
+    assert.equal(find("#su").inert, false);
+    const confirmation = deferred();
+    token = "fresh";
+    approved = confirmation.promise;
+    await change("fast", 120);
+    await change("fast", 120);
+    assert.equal(dialogs.length, initialDialogs + 1);
+    await ctx.loadStartup();
+    confirmation.resolve(true);
+    await flush();
+    assert.deepEqual(calls.splice(0), [["startup_delay_prepare","fast",120,"token-fast"]], "stale dialog cannot save");
+    approved = true;
+    failing = true;
+    await change("fast", 120);
+    assert.equal(find("#su").inert, false);
+    assert.equal(delay("fast").querySelector("[selected]").value, "30");
+    response = {apps:[{name:"Legacy",id:"legacy",on:true}]};
+    await ctx.loadStartup();
+    assert.equal(find("#su-guide").hidden, true);
+    assert.equal(delay("legacy"), null);
+    const toggle = find("[data-su]");
+    failing = false;
+    toggle.checked = false;
+    toggle.dispatchEvent({type:"change"});
+    await flush();
+    assert.deepEqual(calls.at(-1), ["startup_set","legacy",false]);
+    response = undefined;
+    await ctx.loadStartup();
+    assert.deepEqual(rows(), []);
+    assert.match(find("#su-facts").textContent, /Refresh/);
   });
 
   const passed = results.filter(r => r.ok).length;

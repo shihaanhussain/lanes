@@ -312,6 +312,102 @@ class Slow(unittest.TestCase):
             papers._close(note, "writer", 99, True)
             p.kill.assert_called_once()
 
+    def test_watcher_slow_start(self):
+        # The detached launcher returns before the watcher imports Lanes and writes its PID.
+        clock = [0]
+        with patch.multiple(lanes, _WATCH_T=[None], WATCH_EVERY=1.5, log=Mock()), \
+             patch.object(lanes, "_WATCH_PENDING", [0]), \
+             patch.object(lanes.time, "monotonic", lambda: clock[0]), \
+             patch.object(lanes, "_watched", side_effect=[False, True, False, False]), \
+             patch.object(lanes.subprocess, "Popen") as launch:
+            lanes.spawn_watcher()
+            clock[0] = 1.6
+            lanes.keep_watched()
+            self.assertEqual(launch.call_count, 1)
+            clock[0] = 3.2
+            lanes.keep_watched()
+            self.assertEqual(launch.call_count, 1)
+            clock[0] = 4.8
+            lanes.keep_watched()
+            self.assertEqual(launch.call_count, 2)
+            clock[0] = 25  # never announced itself: retry after the bounded startup grace
+            lanes.keep_watched()
+            self.assertEqual(launch.call_count, 3)
+
+    def test_watcher_duplicate_cannot_replace_owner(self):
+        k = Mock()
+        k.CreateMutexW.return_value = 123
+        k.WaitForSingleObject.side_effect = [258, 128, 0, 0]  # other owner, abandoned, then acquired
+        with patch.object(lanes.ctypes, "WinDLL", return_value=k), \
+             patch.object(lanes.psutil, "Process", return_value=Mock(create_time=lambda: 100)), \
+             patch.object(lanes, "save") as save, patch.object(lanes, "load", side_effect=[
+                 {"daemon_pid": 7, "daemon_born": 101}, {"daemon_pid": 8}, {"daemon_pid": 8}]):
+            lanes.watch(7)
+            save.assert_not_called()
+            k.ReleaseMutex.assert_not_called()
+            lanes.watch(7)
+            save.assert_called_once()
+            self.assertEqual(k.ReleaseMutex.call_count, 2)
+            lanes.watch(7)  # a retired daemon must not overwrite the new daemon's note
+            save.assert_called_once()
+            self.assertEqual(k.CloseHandle.call_count, 4)
+
+    def test_watcher_mutex_error(self):
+        k = Mock()
+        k.CreateMutexW.side_effect = [None, 123]
+        k.WaitForSingleObject.return_value = -1
+        with patch.object(lanes.ctypes, "WinDLL", return_value=k), \
+             patch.object(lanes, "_watch_parent") as watch_parent, patch.object(lanes, "log") as log:
+            lanes.watch(7)
+            lanes.watch(7)
+            watch_parent.assert_not_called()
+            self.assertEqual(log.call_count, 2)
+            k.CloseHandle.assert_called_once()
+            k.ReleaseMutex.assert_not_called()
+
+    def test_startup_and_retiring_watcher_require_ownership(self):
+        import tempfile
+        from contextlib import nullcontext
+        with tempfile.TemporaryDirectory() as temp, patch.multiple(
+                lanes, HOME=Path(temp), QUEUE=Path(temp)/"queue",
+                _recovery_guard=Mock(side_effect=lambda: nullcontext(False)),
+                load=Mock(return_value={"daemon_pid":7}), save=Mock(),
+                recover=Mock(), _recover_after_exit=Mock()), patch.object(lanes.psutil, "Process") as proc:
+            lanes._watch_parent(7)
+            proc.return_value.wait.assert_called_once()
+            lanes._recover_after_exit.assert_not_called()
+            startup = Mock()
+            with self.assertRaisesRegex(RuntimeError, "ownership"):
+                lanes.daemon(startup=startup)
+            startup.assert_not_called()
+            lanes.recover.assert_not_called()
+            self.assertEqual(lanes._recovery_guard.call_count, 2)
+
+    def test_replacement_recovers_before_services(self):
+        import tempfile
+        from contextlib import nullcontext
+        events = []
+        with tempfile.TemporaryDirectory() as temp, patch.multiple(
+                lanes, HOME=Path(temp), QUEUE=Path(temp)/"queue", _MODE_IDS=set(), _DAEMON_BORN=[None],
+                _recovery_guard=Mock(return_value=nullcontext(True)),
+                _lanes_alive=Mock(return_value=False), recover=Mock(),
+                load=Mock(side_effect=[{"daemon_pid":7,"daemon_born":10},{"daemon_pid":None}]),
+                save=Mock(side_effect=lambda *_: events.append("claimed")),
+                spawn_watcher=Mock(), _startup_curve=Mock(), _TOUCHED={}, profiles=Mock(return_value={}),
+                mode_changed=Mock(), _recover_after_exit=Mock(side_effect=lambda *a: events.append(a) or
+                    {"paused":[17],"boosted":{"18":32},"calmed":{"19":64}})), \
+                patch.object(lanes.store,"one",return_value=nullcontext()), patch.object(lanes.store,"get",return_value=None), \
+                patch.object(lanes.threading, "Thread", side_effect=StopIteration):
+            with self.assertRaises(StopIteration):
+                lanes.daemon(startup=lambda:events.append("services"))
+            lanes.recover.assert_not_called()
+            self.assertEqual(events, [(7,10), "services", "claimed"])
+            self.assertEqual(set(lanes._TOUCHED), {17,18,19})
+            lanes.load.side_effect = [{"daemon_pid":os.getpid(),"daemon_born":1},{"daemon_pid":None}]
+            with self.assertRaises(StopIteration):
+                lanes.daemon()
+            lanes._recover_after_exit.assert_called_with(os.getpid(),1)
+
     def test_watcher_reuse(self):
         p = Mock()
         p.create_time.return_value = 101

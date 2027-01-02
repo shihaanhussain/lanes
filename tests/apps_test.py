@@ -1,9 +1,9 @@
 """The safe app killer (All apps): what is listed, what is hidden, polite close, force close.
 Usage: py apps_test.py <lanes dir> <work dir>
 
-Every program closed here is a stand-in this test starts itself: a copy of Python renamed standin_apptest.exe,
-started through `cmd /c start` so it stands alone like a real app. No real app on the PC is closed."""
-import os, shutil, subprocess, sys, time
+Every close request targets a private copy of Python started by a short-lived helper.
+The helper exits so that the stand-in isn't part of Lanes' own process tree."""
+import os, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 
 os.environ.setdefault("LANES_HOME", str(Path(sys.argv[2]) / ("home-" + Path(__file__).stem)))
@@ -12,8 +12,10 @@ import psutil
 import lanes
 psutil.Process().nice(psutil.NORMAL_PRIORITY_CLASS)  # stand-ins start at normal priority, whatever this shell runs at
 
-WORK = Path(sys.argv[2]) / "apptest"
-NAME = "standin_apptest.exe"
+RUN = uuid.uuid4().hex[:12]
+WORK = Path(sys.argv[2]) / ("apptest-" + RUN)
+NAME = f"apptest_{RUN}.exe"
+children = []
 results = []
 
 WINDOW = """
@@ -29,18 +31,7 @@ def check(name, ok, info=""):
     print(("PASS " if ok else "FAIL ") + name + (f"  ({info})" if info and not ok else ""))
 
 
-def ours():
-    out = []
-    for p in psutil.process_iter():
-        try:
-            if p.name().lower() == NAME:
-                out.append(p)
-        except psutil.Error:
-            pass
-    return out
-
-
-def start(code):
+def start(code, *, background=False):
     WORK.mkdir(parents=True, exist_ok=True)
     base = Path(sys.base_prefix)
     if not (WORK / NAME).exists():
@@ -50,20 +41,35 @@ def start(code):
             shutil.copy(dll, WORK / dll.name)
     script = WORK / f"s{time.time_ns()}.py"
     script.write_text(code)
-    seen = {p.pid for p in ours()}
-    subprocess.run(["cmd", "/c", "start", "", str(WORK / NAME), str(script)],
-                   env={**os.environ, "PYTHONHOME": str(base)}, creationflags=subprocess.CREATE_NO_WINDOW)
-    end = time.time() + 10
-    while time.time() < end:
-        new = [p for p in ours() if p.pid not in seen]
-        if new and (code == "import time\nwhile True: time.sleep(1)" or lanes._windows_by_pid().get(new[0].pid)):
-            return new[0]
-        time.sleep(0.3)
-    return next((p for p in ours() if p.pid not in seen), None)
+    helper = ("import subprocess as s, sys; "
+              "print(s.Popen(sys.argv[1:], stdin=s.DEVNULL, stdout=s.DEVNULL, stderr=s.DEVNULL, "
+              "creationflags=s.CREATE_NO_WINDOW).pid)")
+    child = subprocess.run([sys.executable, "-B", "-c", helper, str(WORK / NAME), "-B", str(script)],
+                           env={**os.environ, "PYTHONHOME": str(base)}, creationflags=subprocess.CREATE_NO_WINDOW,
+                           stdout=subprocess.PIPE, check=True, timeout=15)
+    process = psutil.Process(int(child.stdout))
+    if Path(process.exe()) != WORK / NAME:
+        raise RuntimeError("Unexpected stand-in executable")
+    children.append(process)
+    if background:
+        return process
+    # A busy desktop can take more than ten seconds to map Tk's window.
+    # Never return a windowless PID to a visibility or close assertion.
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if not process.is_running():
+            raise RuntimeError("Stand-in exited before its window was ready")
+        if lanes._windows_by_pid().get(process.pid):
+            return process
+        time.sleep(0.1)
+    raise TimeoutError("Stand-in window did not appear in 30 seconds")
 
 
 def row(pid):
-    return next((a for a in lanes.apps()["apps"] if pid in a["pids"]), None)
+    entry = next((a for a in lanes.apps()["apps"] if pid in a["pids"]), None)
+    if entry and (entry["key"] != NAME or not set(entry["pids"]) <= {p.pid for p in children if p.is_running()}):
+        raise RuntimeError("Unexpected process in stand-in group")
+    return entry
 
 
 try:
@@ -114,17 +120,15 @@ try:
     check("Force close ends it", res.get("ended") == 1 and not s.is_running(), res)
 
     # a background helper has no window: End ends it
-    b = start("import time\nwhile True: time.sleep(1)")
+    b = start("import time\nwhile True: time.sleep(1)", background=True)
     r = row(b.pid) if b else None
     check("a windowless stand-in is listed as background", r and r["kind"] == "background", r)
+    # Simulate a stale executable name against our own helper, never Explorer.
+    res = lanes.close_app("stale_" + NAME, [b.pid], force=True)
+    check("a pid that changed hands is never closed", not res["asked"] and not res["ended"] and b.is_running(), res)
     res = lanes.close_app(r["key"], r["pids"]) if r else {}
     time.sleep(1)
     check("End ends a background helper", res.get("ended") == 1 and not b.is_running(), res)
-
-    # a stale list: the pid now belongs to another program, which must not be closed
-    other = next(p for p in psutil.process_iter() if p.name().lower() == "explorer.exe")
-    res = lanes.close_app(NAME, [other.pid], force=True)
-    check("a pid that changed hands is never closed", not res["asked"] and not res["ended"] and other.is_running(), res)
 
     # polite-only apps (Valorant, Riot Client, Claude): listed by their windows, closed only like the X button
     check("Valorant, Riot Client and Claude are polite-only",
@@ -134,7 +138,7 @@ try:
     saved = lanes.POLITE_ONLY
     lanes.POLITE_ONLY = saved + (NAME,)  # the stand-in plays Valorant here
     try:
-        bg = start("import time\nwhile True: time.sleep(1)")
+        bg = start("import time\nwhile True: time.sleep(1)", background=True)
         check("a polite-only app's windowless parts are not listed", bg and row(bg.pid) is None)
         st = start(WINDOW.format(refuse=True))
         r = row(st.pid) if st else None
@@ -153,9 +157,11 @@ try:
     finally:
         lanes.POLITE_ONLY = saved
 finally:
-    for p in ours():
+    for p in children:
         try:
-            p.kill()
+            if p.is_running() and Path(p.exe()) == WORK / NAME:
+                p.kill()
+                p.wait(5)
         except psutil.Error:
             pass
     time.sleep(0.5)

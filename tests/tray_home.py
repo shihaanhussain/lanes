@@ -5,9 +5,9 @@ from unittest.mock import patch
 import psutil,webview
 root=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(root),str(root/'audio_vendor')]
-from tray_page import TrayPage
+from tray_page import CLOSE_AFTER, TrayPage
 errors=[]
-seconds=600 if "--full" in sys.argv else 8
+seconds=CLOSE_AFTER if "--full" in sys.argv else 8
 def log(*args):
     print(*args,flush=True)
     errors.append(str(args))
@@ -56,7 +56,7 @@ def drive():
             time.sleep(.2)
         else:raise AssertionError("Home failed to initialize")
         print("Home ready seconds",round(time.monotonic()-start,2), flush=True)
-        assert page.send("!window.__errs")
+        assert page.send("window.lanesPageFault === false")
     except Exception:
         log(traceback.format_exc())
     finally:

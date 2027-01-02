@@ -33,6 +33,7 @@ def search_binding(user, enabled, *, persist=True):
 REFRESH=0x8055
 REQUESTS=queue.SimpleQueue()
 THREAD=0
+_THREAD_LOCK=threading.Lock()
 BOUND=set()
 SLOTS=tuple(range(1,9))
 EXTRA=tuple(range(13,25))
@@ -112,7 +113,8 @@ def initialize(user,dispatch=None):
         EXPLORER=explorer_buttons.ExplorerButtons(dispatch)
     msg=wintypes.MSG()
     user.PeekMessageW(ctypes.byref(msg),None,0,0,0)
-    THREAD=ctypes.windll.kernel32.GetCurrentThreadId()
+    with _THREAD_LOCK:
+        THREAD=ctypes.windll.kernel32.GetCurrentThreadId()
     existing=load()
     for slot in SLOTS+EXTRA+SIDE+explorer_buttons.SLOTS:
         steps=existing.get(str(slot))
@@ -123,23 +125,50 @@ def initialize(user,dispatch=None):
             except ValueError:
                 continue
 
+def request_stop():
+    # Wake GetMessage on the owner thread after quit_all takes the exit lock.
+    # A thread still initializing will observe the lock before it waits.
+    with _THREAD_LOCK:
+        if THREAD and not ctypes.windll.user32.PostThreadMessageW(THREAD,REFRESH,0,0):
+            raise RuntimeError("Could not wake the shortcut thread.")
+
+def release_all(user):
+    global THREAD, EXPLORER
+    with _THREAD_LOCK:
+        THREAD=0
+        while not REQUESTS.empty():
+            _,_,future=REQUESTS.get()
+            if future.set_running_or_notify_cancel():
+                future.set_exception(RuntimeError("The shortcut thread stopped."))
+    for slot in tuple(BOUND):
+        try:
+            unbind(user,slot)
+        except Exception as exc:
+            lanes.log(f"Shortcut {slot} release failed: {exc!r}")
+    # Keep the callback alive if Windows refused to detach it.
+    if not BOUND.intersection(explorer_buttons.SLOTS):
+        EXPLORER=None
+    if SEARCH_BOUND:
+        search_binding(user,False,persist=False)
+
 def save(slot,steps):
     from concurrent.futures import Future,TimeoutError
-    if not THREAD:
-        raise RuntimeError("Shortcuts are still starting. Try again.")
-    f=Future()
-    REQUESTS.put((slot,steps,f))
-    if not ctypes.windll.user32.PostThreadMessageW(THREAD,REFRESH,0,0):
-        f.cancel()
-        raise RuntimeError("Windows shortcut registration unavailable.")
+    with _THREAD_LOCK:
+        if not THREAD:
+            raise RuntimeError("Shortcuts are still starting. Try again.")
+        f=Future()
+        REQUESTS.put((slot,steps,f))
+        if not ctypes.windll.user32.PostThreadMessageW(THREAD,REFRESH,0,0):
+            f.cancel()
+            raise RuntimeError("Windows shortcut registration unavailable.")
     try:
         return f.result(timeout=5)
     except TimeoutError:
         f.cancel()
         raise RuntimeError("Refresh Settings to verify the shortcut.")
 
-def process(user):
-    while not REQUESTS.empty():
+def process(user, *, stopping=lambda:False):
+    while not stopping() and not REQUESTS.empty():
         slot,steps,f=REQUESTS.get()
         if f.set_running_or_notify_cancel():
             try:
@@ -147,10 +176,12 @@ def process(user):
             except Exception as exc:
                 f.set_exception(exc)
 
-def execute(slot,api,show):
+def execute(slot,api,show,*,stopping=lambda:False):
     steps=load().get(str(slot),[])
     validate(slot,steps,catalog())
     for step in steps:
+        if stopping():
+            return
         if step.startswith("mode:") or step=="off":
             api.activate(None if step=="off" else step[5:])
         elif step in ("privacy","silence","both"):
@@ -166,10 +197,12 @@ def execute(slot,api,show):
             api.performance_window()
         elif step in ("quick","show"):
             show()
-            if step=="quick":
+            if step=="quick" and not stopping():
                 api._page.send("window.openQuick()")
         else:
             player=api.playback()
+            if stopping():
+                return
             if not player.get("available"):
                 raise ValueError("No active media player.")
             action=("pause" if player["playing"] else "play") if step=="media" else step

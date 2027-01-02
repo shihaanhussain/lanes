@@ -120,6 +120,93 @@
     surface().drawImage(image,0,0);
     return encode();
   });
+
+  // TIFF offsets are relative to this EXIF block only. Follow one GPS pointer
+  // from IFD0, never the entry values, thumbnail links or nested directories.
+  function gpsIndicator(tiff) {
+    const invalid="Invalid EXIF directory in this JPEG.";
+    const order=ascii(tiff,0,2), little=order==="II", v=view(tiff);
+    const word=i=>v.getUint16(i,little), long=i=>v.getUint32(i,little);
+    check(tiff.length>=8 && (little || order==="MM") && word(2)===42,invalid);
+    function directoryEnd(offset) {
+      check(offset>=8 && offset+2<=tiff.length,invalid);
+      const end=offset+2+12*word(offset)+4;
+      check(end<=tiff.length,invalid);
+      return end;
+    }
+    const first=long(4), end=directoryEnd(first);
+    let found=false;
+    for(let i=first+2;i<end-4;i+=12) {
+      if(word(i)!==0x8825) continue;
+      check(!found && word(i+2)===4 && long(i+4)===1,invalid);
+      const gps=long(i+8), gpsEnd=directoryEnd(gps);
+      check((gps>=end || gpsEnd<=first) && word(gps)>0,invalid);
+      found=true;
+    }
+    return found;
+  }
+  register("Security","JPEG photo metadata review",async(_,file)=>{
+    limit(file);
+    const a=new Uint8Array(await file.arrayBuffer()), v=view(a);
+    const invalid="Choose a complete baseline or progressive JPEG with valid segment lengths.";
+    check(a[0]===0xff && a[1]===0xd8,invalid);
+    const found=new Set();
+    const labels=["EXIF","EXIF GPS directory","XMP","JPEG comments","Photoshop resources","Other application segments"];
+    let i=2, segments=0, components=0, scanned=false;
+    while(i<a.length) {
+      check(++segments<=4096,"Too many JPEG segments to review.");
+      check(a[i]===0xff,invalid);
+      while(a[i]===0xff) i++;
+      const marker=a[i++];
+      if(marker===0xd9) {
+        check(scanned && i===a.length,invalid);
+        return labels.map(label=>label+" · "+(found.has(label)?"detected":"not detected")).join("\n")+
+          "\n\nOnly selected markers were checked. Other private information may remain. The file is unchanged.";
+      }
+      check(i+2<=a.length,invalid);
+      const length=v.getUint16(i), end=i+length;
+      check(length>=2 && end<=a.length,invalid);
+      const block=a.subarray(i+2,end);
+      i=end;
+      if(marker>=0xe0 && marker<=0xef) {
+        const starts=s=>ascii(block,0,s.length)===s;
+        if(marker===0xe1 && starts("Exif")) {
+          check(starts("Exif\0\0"),invalid);
+          found.add("EXIF");
+          if(gpsIndicator(block.subarray(6))) found.add("EXIF GPS directory");
+        } else if(marker===0xe1 && (starts("http://ns.adobe.com/xap/1.0/\0") || starts("http://ns.adobe.com/xmp/extension/\0"))) {
+          found.add("XMP");
+        } else if(marker===0xed && starts("Photoshop 3.0\0")) found.add("Photoshop resources");
+        else found.add("Other application segments");
+      } else if(marker===0xfe) found.add("JPEG comments");
+      else if([0xc0,0xc1,0xc2].includes(marker)) {
+        check(!components && block[5] && length===8+3*block[5] &&
+          (block[1] || block[2]) && (block[3] || block[4]),invalid);
+        components=block[5];
+      } else if(marker===0xda) {
+        check(block[0]>0 && block[0]<=components && length===6+2*block[0],invalid);
+        scanned=true;
+        // Skip encoded pixels, treating stuffed FF bytes and restart markers
+        // as scan data. Progressive JPEGs can carry metadata between scans.
+        const start=i;
+        for(;;) {
+          const next=a.indexOf(0xff,i);
+          check(next>=0,invalid);
+          i=next+1;
+          while(a[i]===0xff) i++;
+          if(a[i]!==0 && !(a[i]>=0xd0 && a[i]<=0xd7)) {
+            check(next>start,invalid);
+            i=next;
+            break;
+          }
+          i++;
+        }
+      } else check((marker===0xdb && length>=67) || (marker===0xc4 && length>=20) ||
+        (marker===0xdd && length===4),invalid);
+    }
+    throw Error(invalid);
+  },"Check EXIF, GPS, XMP and comments locally without showing their values. JPEG up to 24 MiB. This cannot rule out private information.",".jpg,.jpeg");
+
   picture("Design", "Image palette", "Enter 1 to 12 swatches, or leave blank for 6.", ({input,image,w,h,surface}) => {
     const [count] = ints(input || "6",1);
     check(count >= 1 && count <= 12, "Choose 1 to 12 colors.");
@@ -175,6 +262,50 @@
     }
     return encode();
   });
+  register("Design","Code 128 barcode", async input => {
+    // Code set B uses symbol 0 for space. Keep intentional leading/trailing spaces.
+    check(input.length >= 1 && input.length <= 64 && !/[^\x20-\x7e]/.test(input),
+      "Enter 1 to 64 printable ASCII characters on one line. Spaces count.");
+    // ISO/IEC 15417 module masks, high bit first. Values 95–102 can occur
+    // in the check digit even though the data here is printable ASCII only.
+    const symbols = [
+      0x6cc,0x66c,0x666,0x498,0x48c,0x44c,0x4c8,0x4c4,0x464,0x648,
+      0x644,0x624,0x59c,0x4dc,0x4ce,0x5cc,0x4ec,0x4e6,0x672,0x65c,
+      0x64e,0x6e4,0x674,0x76e,0x74c,0x72c,0x726,0x764,0x734,0x732,
+      0x6d8,0x6c6,0x636,0x518,0x458,0x446,0x588,0x468,0x462,0x688,
+      0x628,0x622,0x5b8,0x58e,0x46e,0x5d8,0x5c6,0x476,0x776,0x68e,
+      0x62e,0x6e8,0x6e2,0x6ee,0x758,0x746,0x716,0x768,0x762,0x71a,
+      0x77a,0x642,0x78a,0x530,0x50c,0x4b0,0x486,0x42c,0x426,0x590,
+      0x584,0x4d0,0x4c2,0x434,0x432,0x612,0x650,0x7ba,0x614,0x47a,
+      0x53c,0x4bc,0x49e,0x5e4,0x4f4,0x4f2,0x7a4,0x794,0x792,0x6de,
+      0x6f6,0x7b6,0x578,0x51e,0x45e,0x5e8,0x5e2,0x7a8,0x7a2,0x5de,
+      0x5ee,0x75e,0x7ae
+    ];
+    const data = Array.from(input, c => c.charCodeAt(0)-32);
+    const checkValue = data.reduce((sum,n,i) => sum + n*(i+1),104) % 103;
+    const unit = 4, margin = 10*unit;
+    const bars = ((data.length+2)*11 + 13)*unit;
+    const width = bars+2*margin, height = Math.max(192, Math.ceil(bars*.15));
+    const canvas = new OffscreenCanvas(width, height+32);
+    try {
+      const c = canvas.getContext("2d");
+      check(c,"The barcode canvas is unavailable.");
+      c.fillStyle = "#fff";
+      c.fillRect(0,0,width,canvas.height);
+      c.fillStyle = "#000";
+      let x = margin;
+      function draw(mask, bits = 11) {
+        for (let bit = bits-1; bit >= 0; bit--, x += unit)
+          if (mask & (1 << bit)) c.fillRect(x,16,unit,height);
+      }
+      draw(0x690); // Start B
+      for (const n of data) draw(symbols[n]);
+      draw(symbols[checkValue]);
+      draw(0x18eb,13); // Stop and final two-module bar
+      return {blob:await canvas.convertToBlob({type:"image/png"}),name:"barcode.png"};
+    } finally { canvas.width=canvas.height=1; }
+  },"Make a Code 128-B PNG from 1 to 64 printable ASCII characters, e.g. BOX-1042. Spaces count. Keep the white margins when printing.");
+
   register("Design","Gradient wallpaper", async input=>{
     const parts=input.trim().split(/\s+/);
     check(parts.length===4,"Enter two hex colors followed by width and height.");
@@ -237,6 +368,84 @@
     add("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n");
     return {blob:new Blob(parts,{type:"application/pdf"}),name:sheet?"sheet.pdf":"photo.pdf"};
   }
+
+  // Text-only subtitles. Fail the whole job on unsupported features so no
+  // cue disappears and moving earlier never silently trims the first line.
+  const srtTime=/^(\d{2}):([0-5]\d):([0-5]\d),(\d{3})$/;
+  const vttTime=/^(?:(\d{2}):)?([0-5]\d):([0-5]\d)\.(\d{3})$/;
+  function cueTime(token,vtt,n) {
+    const fields=(vtt?vttTime:srtTime).exec(token);
+    check(fields,"Check the timestamp in cue "+n+". Use "+(vtt?"HH:MM:SS.mmm.":"HH:MM:SS,mmm."));
+    return Number(fields[1]||0)*3600000 + Number(fields[2])*60000 + Number(fields[3])*1000 + Number(fields[4]);
+  }
+  function cueStamp(ms,vtt) {
+    const pad=n=>String(Math.floor(n)).padStart(2,"0");
+    return pad(ms/3600000)+":"+pad(ms/60000%60)+":"+pad(ms/1000%60)+(vtt?".":",")+String(ms%1000).padStart(3,"0");
+  }
+  async function subtitles(input,file,shift,toVtt) {
+    limit(file,2);
+    const offset=input.trim();
+    if (shift) {
+      check(/^[+-]?\d{1,8}$/.test(offset) && Math.abs(Number(offset))<=86400000,
+        "Enter a whole number of milliseconds within one day, e.g. +500 or -250.");
+    } else check(!offset,"Leave the input empty to convert. Use Shift subtitle timing to adjust times.");
+    const delta=Number(offset);
+    let text;
+    try {text=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());}
+    catch {throw Error("Choose a readable UTF-8 subtitle file.");}
+    check(!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text),"Use plain UTF-8 captions without control codes.");
+    const rows=text.replace(/\r\n?/g,"\n").split("\n",100001);
+    check(rows.length<=100000,"Choose a subtitle file with at most 100,000 lines.");
+    const vtt=/^WEBVTT[ \t]*$/.test(rows[0]);
+    if (shift) toVtt=vtt;
+    else check(toVtt!==vtt,toVtt?"Choose an SRT file.":"Choose WebVTT with a plain WEBVTT header.");
+    let i=0;
+    const blank=line=>/^[ \t]*$/.test(line);
+    if (vtt) {
+      check(rows.length>1 && blank(rows[1]),"Add a blank line after WEBVTT. Header metadata is unsupported.");
+      i=2;
+    }
+    const output=toVtt?["WEBVTT\n\n"]:[];
+    let n=0, previous=-1, lines=toVtt?3:1;
+    while(i<rows.length) {
+      if (blank(rows[i])) {i++; continue;}
+      check(++n<=20000,"Choose a file with at most 20,000 cues.");
+      let id="";
+      if (/^\d{1,9}$/.test(rows[i])) id=rows[i++];
+      const times=(rows[i++]||"").trim().split(/[ \t]+/,4);
+      check(times.length===3 && times[1]==="-->","Check cue "+n+". Use plain timestamps without settings or named cues.");
+      const start=cueTime(times[0],vtt,n)+delta, end=cueTime(times[2],vtt,n)+delta;
+      check(start>=0 && end<360000000,"Cue "+n+" falls outside 00:00:00 to 99:59:59.999. Reduce the shift.");
+      check(end>start && start>=previous,"Check cue "+n+". Starts must be in order and ends must follow starts.");
+      previous=start;
+      const first=i;
+      while(i<rows.length && !blank(rows[i])) i++;
+      check(i>first,"Add text to cue "+n+".");
+      let body=rows.slice(first,i).join("\n");
+      check(!/[<>]|\{\\/.test(body),"Use plain captions without tags, arrows or style codes. Check cue "+n+".");
+      if (vtt) {
+        check(!/&(?!amp;)/.test(body),"Only &amp; escapes are supported. Check cue "+n+".");
+        body=body.replaceAll("&amp;","&");
+      }
+      if (toVtt) body=body.replaceAll("&","&amp;");
+      const label=shift?id:toVtt?"":String(n);
+      lines+=i-first+2+(label?1:0);
+      check(lines<=100000,"The output exceeds 100,000 lines. Split the captions first.");
+      output.push((label?label+"\n":"")+cueStamp(start,toVtt)+" --> "+cueStamp(end,toVtt)+"\n"+body+"\n\n");
+    }
+    check(n,"Choose a file with at least one caption.");
+    const blob=new Blob([output.join("")],{type:toVtt?"text/vtt;charset=utf-8":"application/x-subrip"});
+    check(blob.size<=2*1024*1024,"The output exceeds 2 MiB. Split the captions first.");
+    return {blob,
+      name:(shift?"shifted":"captions")+(toVtt?".vtt":".srt")};
+  }
+  const captionLimit=" Plain UTF-8 captions only, up to 2 MiB. No styling or named cues.";
+  register("Media","SRT to WebVTT",(input,file)=>subtitles(input,file,false,true),
+    "Choose an SRT file. Cue numbers are omitted."+captionLimit,".srt");
+  register("Media","WebVTT to SRT",(input,file)=>subtitles(input,file,false,false),
+    "Choose a VTT file. Cues are numbered from 1."+captionLimit,".vtt");
+  register("Media","Shift subtitle timing",(input,file)=>subtitles(input,file,true),
+    "Enter milliseconds, e.g. +500 for later or -250 for earlier. Keeps SRT or VTT format."+captionLimit,".srt,.vtt");
 
   function wav(label, hint, effect) {
     register("Media",label, async (input,file)=>{
@@ -318,6 +527,33 @@
       for(let c=0;c<ch;c++)data[at*ch+c]=Math.round(data[at*ch+c]*gain);
     }
     return [data,ch];
+  });
+  wav("WAV waveform","See peak levels over time for each channel. Optional width from 8 to 64 columns, default 32.",(input,data,ch,hz)=>{
+    const [width]=ints(input||"32",1);
+    check(width>=8 && width<=64,"Choose 8 to 64 columns.");
+    const frames=data.length/ch, columns=Math.min(width,frames);
+    const lines=[frames+" frames · "+hz+" Hz · "+(frames/hz).toFixed(6)+" s",
+      "Time runs left to right. Each bar shows the loudest sample in that interval.",
+      "· silence   ▁ below −42 dBFS   █ above −6 dBFS"];
+    for(let c=0;c<ch;c++){
+      let trace="", peak=0, at=0, frame=0;
+      // Partition whole frames, including any remainder. Never mix the two channels.
+      for(let col=1;col<=columns;col++){
+        const end=Math.floor(col*frames/columns);
+        let level=0;
+        for(;frame<end;frame++){
+          const sample=Math.abs(data[frame*ch+c]);
+          if(sample>peak){peak=sample;at=frame;}
+          level=Math.max(level,sample);
+        }
+        const db=20*Math.log10(level/32768);
+        trace+=level ? "▁▂▃▄▅▆▇█"[Math.max(0,7+Math.ceil(db/6))] : "·";
+      }
+      const label=ch===1?"Mono":c===0?"Left":"Right";
+      const reading=peak ? "peak "+Number((20*Math.log10(peak/32768)).toFixed(2))+" dBFS at "+(at/hz).toFixed(6)+" s" : "silent";
+      lines.push("",label+" · "+reading,trace);
+    }
+    return lines.join("\n");
   });
   wav("WAV details","Check duration, sample rate, channels and peak.",(_,data,ch,hz)=>{
     let max=0;

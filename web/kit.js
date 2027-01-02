@@ -1,6 +1,43 @@
 "use strict";
 (() => {
   const el = id => document.getElementById("kit-"+id);
+  const panels = [
+    ["open-write","lw-root","write","#lw-text"],
+    ["open-compare","lc-root","compare_images","#lc-before"],
+    ["open-pdf-compare","pc-root","pdf_compare","#pc-before"],
+    ["open-forms","lf-root","pdf_forms","#lf-file"]
+  ];
+  for(const [id,panel,fileName,first] of panels){
+    const launch=document.getElementById(id), pane=document.getElementById(panel);
+    if(!launch || !pane)continue;
+    launch.disabled=false;
+    launch.onclick=()=>{
+      const show=pane.hidden;
+      for(const [other,area] of panels){
+        const button=document.getElementById(other), section=document.getElementById(area);
+        if(!section || !button)continue;
+        section.hidden=!(show && other===id);
+        button.setAttribute("aria-expanded",String(!section.hidden));
+      }
+      if(!show || id!=="open-write")window.cancelLanesWrite?.();
+      if(!show)return;
+      const focus=()=>{if(!pane.hidden)(pane.querySelector(first+":enabled") || pane.querySelector("#lf-layout"))?.focus({preventScroll:true});};
+      if(document.getElementById(panel+"-loader")){focus();return;}
+      const link=document.createElement("link");
+      link.rel="stylesheet"; link.href=fileName+".css";
+      const script=document.createElement("script");
+      script.src=fileName+".js";script.id=panel+"-loader";
+      script.onload=focus;
+      script.onerror=()=>{link.remove();script.remove();pane.textContent="Close this tool and reopen it to try again.";};
+      document.head.append(link,script);
+    };
+  }
+  window.savePDFCopy=async base64=>{
+    const reply=await window.pywebview.api.pdf_save_copy(base64);
+    if(reply?.error)throw Object.assign(Error(reply.error),{expired:reply.expired===true});
+    if(typeof reply?.saved!=="boolean")throw Error("Could not confirm that the PDF was saved.");
+    return reply.saved;
+  };
   const browser=el("browser"), search=el("search"), file=el("file");
   const input=el("input"), output=el("output"), status=el("status");
   let tools=[], worker=null, timer, result=null, saving=false;
@@ -57,13 +94,14 @@
   function choose(t){
     if(!t||worker||saving)return;
     if(t!==selected){
-      if(result||output.value||file.files.length){
+      if(result||output.value||file.files.length||(input.value && selected?.category==="Security")){
         editor.open=true;
-        status.textContent="Save or copy your work, then clear it before switching tools.";
+        status.textContent=selected?.category==="Security"?"Clear sensitive input and results before switching tools.":"Save or copy your work, then clear it before switching tools.";
         el("clear").focus();
         return;
       }
       selected=t;
+      output.wrap=t.category==="Media" && t.name==="WAV waveform" ? "off" : "soft";
       el("name").textContent=t.name;
       el("hint").textContent=t.hint||"";
       file.hidden=!t.accept;
@@ -197,7 +235,22 @@
   };
   el("cancel").onclick=()=>{stop();status.textContent="Cancelled.";};
   el("clear").onclick=()=>{input.value=file.value="";invalidate();input.focus();};
+  const passwordResult=()=>selected && identity(selected)==="Security/Random password" && !output.hidden;
+  async function copyGenerated(value){
+    if(!value)return;
+    const request=revision, original=output.value;
+    let ok=false;
+    try{ok=(await api.toolbox_copy_generated(value))===true;}catch{}
+    if(request===revision && passwordResult() && output.value===original)
+      status.textContent=ok?"Copied with Windows history and cloud sync disabled for this item.":"Private copy failed. Try again.";
+  }
+  output.oncopy=output.oncut=event=>{
+    if(!passwordResult())return;
+    event.preventDefault();
+    void copyGenerated(output.value.slice(output.selectionStart,output.selectionEnd));
+  };
   el("copy").onclick=async()=>{
+    if(passwordResult())return copyGenerated(output.value);
     try{await navigator.clipboard.writeText(output.value);status.textContent="Copied.";}
     catch{output.select();status.textContent="Press Ctrl+C to copy.";}
   };

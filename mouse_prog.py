@@ -5,7 +5,7 @@ Safety guarantees:
 - Primary Left/Right mouse clicks (CID 0x0050 / 0x0051) can never be unmapped.
 - Macro execution never injects into protected / anti-cheat games.
 """
-import hashlib, json, struct, threading, time, uuid
+import hashlib, json, os, struct, threading, time, uuid
 import mouse_guard
 from pathlib import Path
 import input_panel as panel, mousedpi as hid, lanes, store, device_sessions
@@ -14,7 +14,6 @@ _LOCK = threading.RLock()
 
 F_ONBOARD = 0x8100
 F_REMAP = 0x1B04
-F_DEVICE_INFO = 0x0003
 PROTECTED_CIDS = frozenset({0x0050, 0x0051})  # Left Click, Right Click
 # Onboard profile format 8, read from a real PRO X3 SUPERSTRIKE: byte 0 and byte 1 are polling-rate indexes (one per
 # connection), byte 2 the default DPI stage, byte 3 the DPI-shift stage, then five stages of X, Y (little-endian
@@ -59,7 +58,9 @@ def read_slot_sector(mouse, idx, slot):
         buf.extend(panel.packet(mouse, idx, 5, struct.pack(">HH", slot, offset)))
     # The mouse refuses a read that runs past the sector, so the tail is an overlapping read of its last 16 bytes.
     tail = panel.packet(mouse, idx, 5, struct.pack(">HH", slot, SECTOR - 16))
-    buf.extend(tail[len(buf) - (SECTOR - 16):])
+    if buf[-1] != tail[0]:
+        raise RuntimeError("Onboard slot changed during the overlapping read.")
+    buf.extend(tail[1:])
     return bytes(buf)
 
 
@@ -97,7 +98,7 @@ def patch_onboard_profile(sector_bytes, *, dpi_steps=None, active_dpi=None, hz=N
     if not _known_layout(buf):
         raise ValueError("This mouse stores its profile in a layout Lanes does not know; refusing to modify.")
     if hz is not None:
-        if hz not in REPORT_RATES:
+        if type(hz) is not int or hz not in REPORT_RATES:
             raise ValueError("Choose a supported onboard polling rate: 125, 250, 500, or 1000 Hz.")
         buf[0] = buf[1] = REPORT_RATES[hz]
     if active_dpi is not None:
@@ -111,40 +112,140 @@ def patch_onboard_profile(sector_bytes, *, dpi_steps=None, active_dpi=None, hz=N
             if type(val) is not int or not hid.DPI_MIN <= val <= hid.DPI_MAX:
                 raise ValueError(f"DPI step {i + 1} must be between {hid.DPI_MIN} and {hid.DPI_MAX}.")
             struct.pack_into("<HH", buf, STAGE_AT + STAGE_LEN * i, val, val)  # lift-off distance is kept
+    if not _known_layout(buf) or not struct.unpack_from("<H", buf, STAGE_AT + STAGE_LEN * buf[2])[0]:
+        raise ValueError("Choose an enabled default DPI stage with a valid lift-off distance.")
     crc = crc16_ccitt(buf[:253])
     buf[253:255] = crc.to_bytes(2, "big")
     return bytes(buf)
 
 
-def _keep_live(mouse, live):
-    """Writing a sector makes the mouse reload its stored DPI (seen on a PRO X3). Under desktop control the live
-    DPI and polling rate belong to the user, so put them back and confirm."""
+def _restore_live(mouse, profile, live):
+    """Only an immediate, verified post-flash reading can establish ownership."""
     if not live:
         return
-    import polling
-    if list(mouse.get_dpi() or ()) != live["dpi"]:
-        mouse_guard.check()
-        mouse.set_dpi(*live["dpi"])
-    q = polling.query(mouse)
-    if live["hz"] and q and q["current"] != live["hz"] and live["hz"] in q["choices"]:
-        mouse_guard.check()
-        panel.packet(mouse, q["idx"], q["fn"], bytes([q["choices"][live["hz"]]]))
-    if panel.runtime_values(mouse) != live:
-        raise RuntimeError("Saved to the mouse, but its live DPI could not be put back. Set DPI again in Lanes.")
-
-
-def _restore_live(mouse, profile, live):
     try:
-        _keep_live(mouse, live)
-    except mouse_guard.Blocked:
-        # Flash completion may have reloaded the first slot DPI. Retry only
-        # for this device and only if the user has not since changed it.
+        if panel.inspect(mouse) != profile:
+            raise ValueError("Mouse changed during programming.")
         inherited = panel.runtime_values(mouse)
-        store.put("desktop_mouse_restore", dict(device=profile["device"], before=live,
-                                                inherited=inherited, activity=True))
+        if panel.inspect(mouse) != profile or (not profile.get("unit") and inherited != live):
+            raise ValueError("Could not verify the original mouse unit.")
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise RuntimeError(f"{exc} {panel.manual_recovery_note(live)}") from exc
+    if inherited == live:
+        store.delete("desktop_mouse_restore")
+        return
+    # Flash completion may reload the first slot DPI. Save the actual
+    # inherited values before trying to put either axis or polling back.
+    store.put("desktop_mouse_restore", dict(**panel.identity(profile), before=live,
+                                            inherited=inherited, activity=True))
+    try:
+        panel.restore_desktop(mouse, profile)
+    except (OSError, RuntimeError, ValueError):
         import mode_devices
         mode_devices.waiting.set()
         raise
+
+
+def _check_slot(mouse, current, slot, expected, *, backup=None):
+    # Never start a flash transaction on a different unit, stale directory
+    # or profile edited by another utility while the backup was being made.
+    try:
+        if panel.read_sector(mouse, current, slot) != expected or panel.inspect(mouse) != current:
+            raise ValueError("Mouse or onboard slot changed. Read profiles again before programming.")
+    except (OSError, RuntimeError, ValueError) as exc:
+        if backup is None:
+            raise
+        raise ValueError(f"{exc} Recovery is unverified. Keep the backup at {backup}") from exc
+
+
+def _restore_backup_pointer(previous):
+    if previous:
+        store.put("onboard_last_backup", previous)
+    else:
+        store.delete("onboard_last_backup")
+
+
+def _program_slot(mouse, profile, rec, payload, live, *, before, new_backup):
+    """Keep the recovery file discoverable even if the app stops mid-write."""
+    slot = rec["slot"]
+    if live:
+        store.put("desktop_mouse_restore", dict(**panel.identity(profile), before=live, unconfirmed=True))
+    if new_backup:
+        try:
+            previous = store.get("onboard_last_backup")
+            store.put("onboard_last_backup", dict(rec, previous=previous))
+        except Exception:
+            if live:
+                store.delete("desktop_mouse_restore")
+            raise
+
+    def cancel_before_flash():
+        if new_backup:
+            _restore_backup_pointer(previous)
+        if live:
+            store.delete("desktop_mouse_restore")
+
+    # Journal writes can block. The paired unit, source slot and runtime
+    # settings can all change after the initial inspection while we wait.
+    try:
+        with Path(rec["path"]).open("rb") as backup:
+            if backup.read(SECTOR + 1) != (before if new_backup else payload):
+                raise ValueError("The onboard backup changed.")
+        if live and panel.runtime_values(mouse) != live:
+            raise ValueError("Desktop DPI or polling changed.")
+        _check_slot(mouse, profile, slot, before)
+        # Reading a sector takes 16 messages. Recheck the desktop settings
+        # and unit before committing so a late adjustment is not rolled back.
+        if live:
+            if panel.runtime_values(mouse) != live:
+                raise ValueError("Desktop DPI or polling changed during slot verification.")
+            if panel.inspect(mouse) != profile:
+                raise ValueError("Mouse or active slot changed during desktop verification.")
+    except (OSError, RuntimeError, ValueError, struct.error) as exc:
+        cancel_before_flash()
+        raise ValueError(f"No flash started. {exc} Refresh mouse profiles.") from exc
+    try:
+        _write_slot_sector(mouse, profile["index"], slot, payload)
+        # Desktop mode verifies the unit again in _restore_live. Onboard
+        # mode has no live state and must check identity here instead.
+        if not live and panel.inspect(mouse) != profile:
+            raise ValueError("Mouse or active slot changed during readback.")
+    except mouse_guard.Blocked:
+        # The last guard runs before fn6. No sector or live setting changed.
+        cancel_before_flash()
+        raise
+    except Exception as exc:
+        # A lost reply alone cannot tell a rejected request from a torn
+        # sector. Compare with the pre-write bytes even when restoring a backup.
+        try:
+            _check_slot(mouse, profile, slot, before)
+        except (OSError, RuntimeError, ValueError):
+            pass
+        else:
+            if new_backup:
+                _restore_backup_pointer(previous)
+            if live:
+                # Firmware can reload its DPI even if the sector was not
+                # changed. A rejected write cannot establish ownership.
+                try:
+                    verified = panel.runtime_values(mouse) == live and panel.inspect(mouse) == profile
+                except (OSError, RuntimeError, ValueError, struct.error):
+                    verified = False
+                if not verified:
+                    raise RuntimeError(f"Slot {slot} was unchanged. {panel.manual_recovery_note(live)}") from exc
+                store.delete("desktop_mouse_restore")
+            raise RuntimeError(f"Slot {slot} was unchanged. {exc}") from exc
+        message = f"Slot {slot} write is unverified. {exc} Keep the backup at {rec['path']}"
+        try:
+            _restore_live(mouse, profile, live)
+        except Exception as live_exc:
+            message += f". Check live DPI and polling. {live_exc}"
+        raise RuntimeError(message) from exc
+    try:
+        if new_backup:
+            store.put("onboard_last_backup", rec)
+    finally:
+        _restore_live(mouse, profile, live)
 
 
 def write_onboard_slot(slot, expected_profile, *, dpi_steps=None, active_dpi=None, hz=None):
@@ -152,7 +253,7 @@ def write_onboard_slot(slot, expected_profile, *, dpi_steps=None, active_dpi=Non
     with _LOCK, hid._LOCK:
         mouse = hid._mouse(fresh=True)
         current = panel.inspect(mouse)
-        if not current or current != expected_profile or slot not in current["enabled"]:
+        if not current or current != expected_profile or type(slot) is not int or slot not in current["enabled"]:
             raise ValueError("Read onboard profiles again before writing.")
         if current["format"] != WRITE_FORMAT:
             raise ValueError("Lanes cannot write this mouse's onboard profile format yet.")
@@ -166,17 +267,20 @@ def write_onboard_slot(slot, expected_profile, *, dpi_steps=None, active_dpi=Non
         backup_dir = lanes.HOME / "mouse_backups"
         backup_dir.mkdir(parents=True, exist_ok=True)
         updated = patch_onboard_profile(before, dpi_steps=dpi_steps, active_dpi=active_dpi, hz=hz)
+        if updated == before:
+            raise ValueError("This slot already has those settings. Its last backup was kept.")
         live = panel.runtime_values(mouse) if current["mode"] == 2 else None
         backup = backup_dir / f"slot-{slot}-{uuid.uuid4().hex}.bin"
         with backup.open("xb") as f:
             f.write(before)
+            f.flush()
+            os.fsync(f.fileno())
         if backup.read_bytes() != before:
             raise RuntimeError("Could not verify the mouse backup.")
-        store.put("onboard_last_backup", dict(slot=slot, device=current["device"], path=str(backup)))
-        try:
-            _write_slot_sector(mouse, idx, slot, updated)
-        finally:
-            _restore_live(mouse, current, live)
+        _check_slot(mouse, current, slot, before)
+        rec = dict(slot=slot, **panel.identity(current), path=str(backup),
+                   before=hashlib.sha256(before).hexdigest(), after=hashlib.sha256(updated).hexdigest())
+        _program_slot(mouse, current, rec, updated, live, before=before, new_backup=True)
         return dict(slot=slot, backup=str(backup), verified=True)
 
 
@@ -188,17 +292,45 @@ def restore_onboard_backup(expected_profile):
             raise ValueError("No saved onboard backup found.")
         mouse = hid._mouse(fresh=True)
         current = panel.inspect(mouse)
-        if not current or current != expected_profile or current["device"] != rec["device"]:
+        if panel.missing_saved_unit(current, rec) or not rec.get("before") or not rec.get("after"):
+            raise ValueError("Cannot verify this older backup against the original mouse and slot. "
+                             f"No write was made. Keep the backup at {rec['path']}")
+        if not current or current != expected_profile or not panel.same_device(current, rec):
             raise ValueError("Reconnect the original mouse and refresh profiles before restoring.")
+        slot = rec["slot"]
+        if current["format"] != WRITE_FORMAT or type(slot) is not int or slot not in current["enabled"]:
+            raise ValueError("The backup needs its original enabled format 8 slot.")
         mouse_guard.check()
         if store.get("desktop_mouse_restore"):
             raise ValueError("Restore desktop settings before programming the mouse.")
-        raw = Path(rec["path"]).read_bytes()
-        live = panel.runtime_values(mouse) if current["mode"] == 2 else None
+        path = Path(rec["path"])
+        raw = path.read_bytes()
+        if (not verify_profile_crc(raw) or not _known_layout(raw)
+                or rec["before"] != hashlib.sha256(raw).hexdigest()):
+            raise ValueError(f"The onboard backup changed or failed validation. Check the file at {path}")
         try:
-            _write_slot_sector(mouse, current["index"], rec["slot"], raw)
-        finally:
-            _restore_live(mouse, current, live)
+            contents = read_slot_sector(mouse, current["index"], slot)
+        except (OSError, RuntimeError) as exc:
+            raise RuntimeError(f"Slot {slot} is unverified. Reconnect the original mouse. Backup file at {path}") from exc
+        if not verify_profile_crc(contents):
+            raise ValueError(f"Slot {slot} failed its checksum. Recovery is unverified. Keep the backup at {path}")
+        if contents == raw:
+            if "previous" in rec:
+                _check_slot(mouse, current, slot, raw, backup=path)
+                _restore_backup_pointer(rec["previous"])
+                note = "Retry Restore for the previous backup." if rec["previous"] else "There is no earlier backup."
+                raise ValueError(f"The interrupted write left slot {slot} unchanged. {note}")
+            return dict(slot=slot, restored=True)
+        if rec["after"] != hashlib.sha256(contents).hexdigest():
+            raise ValueError(f"This slot changed after the backup. Recovery is unverified. Keep the backup at {path}")
+        live = panel.runtime_values(mouse) if current["mode"] == 2 else None
+        _check_slot(mouse, current, slot, contents, backup=path)
+        if "previous" in rec:
+            # The earlier write did complete. A failed Restore must still
+            # point at this backup even if it lost the final reply.
+            del rec["previous"]
+            store.put("onboard_last_backup", rec)
+        _program_slot(mouse, current, rec, raw, live, before=contents, new_backup=False)
         return dict(slot=rec["slot"], restored=True)
 
 
@@ -217,15 +349,10 @@ def _controls(mouse, idx):
 
 
 def _binding(mouse):
-    # A receiver slot can be paired again with another mouse of the same model.
-    # HID++ DeviceInformation, getDeviceInfo, bytes 1 through 4 identify the unit.
-    # Keep both the unit ID and the path out of the UI and settings.
-    idx = mouse.index(F_DEVICE_INFO)
-    unit = panel.packet(mouse, idx, 0)[1:5] if idx else None
-    if not unit or unit in (bytes(4), b"\xff" * 4):
+    binding = panel.unit_binding(mouse)
+    if not binding:
         raise ValueError("Mouse identity unavailable. Remapping and Undo are disabled.")
-    identity = [mouse.pid, mouse.dev, getattr(mouse.ch, "path", ""), unit.hex()]
-    return hashlib.sha256(repr(identity).encode()).hexdigest()
+    return binding
 
 
 def _mapping(mouse, idx, cid):

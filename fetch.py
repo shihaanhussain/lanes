@@ -116,13 +116,22 @@ def version():
 
 
 # ---------- a download's own process ----------
-def plain_error(msg):
+def plain_error(msg, *, instagram=False):
     """yt-dlp's message in plain words."""
     m = re.sub(r"\x1b\[[0-9;]*m", "", str(msg)).strip()
     m = re.sub(r"^(ERROR:\s*)?(\[[^\]]+\]\s*)?([\w-]{6,20}:\s+)?", "", m)
     if re.search(r"(?i)https?://[^/\s]+@|proxy-authorization", m) or os.environ.get("LANES_PROXY") and "proxy" in m.lower():
         return "Check the download proxy."
     low = m.lower()
+    # Keep providers' normal login guidance, except where an Instagram denial
+    # must not offer the interactive window as a remedy.
+    if instagram:
+        if "private video" in low or "video is private" in low:
+            return "That video is private."
+        if "has been removed" in low or "http error 404" in low or "http error 410" in low:
+            return "That isn't there any more."
+        if "not available in your country" in low or "geo restrict" in low or "geo-restrict" in low:
+            return "The site blocks that video in your country."
     for words, say in (
             (("certificate",), "The site's security certificate isn't valid, so Lanes didn't download from it."),
             (("cannot find the path", "device is not ready", "no such file"), "The folder it saves to isn't there. Reconnect the drive or pick another folder."),
@@ -262,7 +271,13 @@ def _download(job, pace):
     with yt_dlp.YoutubeDL(options(job, tell)) as y:
         vid = reddit.video_id(job["url"]) or job.get("ref") and hashlib.sha1(job["url"].encode()).hexdigest()[:8]
         if vid:  # the file server knows the video's address only, not its name
-            i = y.process_ie_result({**y.extract_info(job["url"], download=False, process=False), "id": vid, "title": job.get("title") or vid}, download=True)
+            media = {**y.extract_info(job["url"], download=False, process=False),
+                     "id": vid, "title": job.get("title") or vid}
+            if (post := siteview.instagram_post(job.get("ref"))) and siteview.instagram_video(job["url"]):
+                # FFmpegMetadata writes webpage_url to purl and comment. Keep
+                # signed transport addresses out of the user's exported file.
+                media.update(webpage_url=post, original_url=post, title=_post_label(job.get("title")))
+            i = y.process_ie_result(media, download=True)
         else:
             i = y.extract_info(job["url"], download=True)
     if i.get("_type") == "playlist":
@@ -354,7 +369,7 @@ def worker_main():
         if isinstance(e, urllib.error.HTTPError):
             e.close()
             e = f"HTTP Error {e.code}"
-        _say(ok=False, error=plain_error(e))
+        _say(ok=False, error=plain_error(e, instagram=bool(siteview.instagram_post(job.get("url")))))
     sys.stdout.flush()
     os._exit(0)
 
@@ -471,6 +486,29 @@ def _post(url):
     return reddit.find(url)
 
 
+def _instagram_problem(message):
+    """Explain the anonymous lookup boundary. Never open a sign-in window automatically."""
+    error = str(message or "")
+    low = error.casefold()
+    if any(tag in low for tag in ("copy-protected", "drm", "private video", "video is private",
+                                   "removed", "there any more", "in your country", "certificate", "public websites")):
+        return {"error": error, "instagram": True, "canWatch": False}
+    if not any(tag in low for tag in ("certain audiences", "available to everyone", "sign-in",
+                                      "sign in", "login", "log in", "empty media response",
+                                      "no video", "no formats", "registered users")):
+        return {"error":error or "Instagram did not respond. Try again later.", "instagram":True, "canWatch":False}
+    if proxied():
+        return {"error":"Instagram did not offer this post to the downloader. " + DIRECT_ONLY,
+                "instagram":True, "canWatch":False}
+    if not opener_ready():
+        return {"error":"Instagram did not provide a video for this link. Open the Lanes window to check the post.",
+                "instagram":True, "canWatch":False}
+    return {"error":"Instagram didn't offer this video to Lanes. "
+                    "If you can view this post, play its video in Instagram here and close the window to list it. "
+                    "Instagram may require sign-in. Lanes won't use your login for downloads.",
+            "instagram":True, "canWatch":True}
+
+
 def probe(url):
     """What is behind a link: a file {file, title, size}, a video {title, by, secs, heights} or a list {title, items}.
     {"error"} if nothing."""
@@ -478,6 +516,8 @@ def probe(url):
         u = check_url(url)
     except ValueError as e:
         return {"error": str(e)}
+    post = siteview.instagram_post(u)
+    u = post or u
     title = ""
     if reddit.ours(u):
         try:
@@ -488,7 +528,29 @@ def probe(url):
             return {"ok": True, "list": True, "title": found[0][1][:-2], "items": [{"url": a, "title": t, "secs": None} for a, t in found], "total": len(found), "url": u}
         u, title = found[0]
     out = _ask({"do": "probe", "url": u, "tools": tools(), "kind": "best", "lib": dltools.newer()[1]}, 90)
+    if post and out.get("ok") and out.get("list"):
+        # A public carousel can mix post links and signed media addresses.
+        # Only direct media entries need the post as a Referer and redaction key.
+        entries = []
+        for item in out.get("items") or ():
+            if not isinstance(item, dict):
+                continue
+            address = item.get("url")
+            direct = siteview.instagram_video(address)
+            url = address if direct else siteview.instagram_post(address)
+            if not url:
+                continue
+            entry = {"url": url, "title": f"Instagram video {len(entries) + 1}", "secs": item.get("secs")}
+            if direct:
+                entry["ref"] = post
+            entries.append(entry)
+        if entries:
+            return {"ok": True, "list": True, "instagram": True, "title": "Instagram post",
+                    "url": post, "items": entries, "total": len(entries)}
+        out = {"error":"No video in this Instagram post."}
     if not out.get("ok"):
+        if post and (problem := _instagram_problem(out.get("error"))):
+            return problem
         return {"error": out.get("error") or "The site took too long to answer. Try again."}
     if title:
         out.update(title=title, site="Reddit")
@@ -506,12 +568,28 @@ def watch(url):
         return {"error": DIRECT_ONLY}
     if not opener_ready():
         return {"error": "Open Lanes' window first."}
-    seen, items = siteview.opener[0](u), []
+    post = siteview.instagram_post(u)
+    seen, items = siteview.opener[0](post or u), []
+    if post:
+        final = siteview.instagram_post(seen.get("url", ""))
+        if not final or final.split("/")[-2] != post.split("/")[-2]:
+            return {"error":"Instagram did not leave the requested post open. Return to that post before closing the window.",
+                    "instagram":True, "canWatch":True}
     for x in siteview.pick(seen):
+        if post and not siteview.instagram_video(x.get("url", "")):
+            continue
         try:
             items.append({**x, "url": check_url(x["url"]), "secs": None})
         except ValueError:
             pass
+    if post:
+        if not items:
+            return {"error":"No complete video was available for this post. Photo-only posts, protected videos and "
+                            "streams split into parts can't be saved here.",
+                    "instagram":True, "canWatch":True}
+        return {"ok":True, "list":True, "watched":True, "instagram":True,
+                "title":str(seen.get("title") or "Instagram video")[:200], "url":post, "ref":post,
+                "items":items, "total":len(items)}
     if not items:
         return {"error": "Lanes saw no video on that page. Open it again, play the video for a few seconds, then close the window. Copy-protected video can't be saved."}
     return {"ok": True, "list": True, "watched": True, "title": str(seen["title"] or "Video")[:200], "url": u, "ref": seen["url"], "items": items, "total": len(items)}
@@ -536,10 +614,60 @@ def page(url):
 KEPT = ("id", "url", "title", "kind", "fmt", "subs", "tags", "auto", "at", "folder", "state", "pct", "size", "resume", "file", "error", "t", "ref")
 
 
+def _post_label(title):
+    # Only the generated carousel ordinal may survive in titles or metadata.
+    if isinstance(title, str) and re.fullmatch(r"Instagram video [1-9][0-9]?", title):
+        return title
+    return "Instagram video"
+
+
+def _redact_post(row):
+    """Sanitize a copy, leaving the worker's transport address untouched."""
+    post = siteview.instagram_post(row.get("ref", ""))
+    if not post or not siteview.instagram_video(row["url"]):
+        return
+    direct = row["url"]
+    row.update(url=post, ref=post, title=_post_label(row.get("title")))
+    if row.get("error") and ("http" in row["error"].lower() or "?" in row["error"]):
+        row["error"] = "This Instagram video could not be saved. Look up the post again."
+    return direct
+
+
+def _post_history(row):
+    """Keep expiring Instagram media addresses out of plaintext download history."""
+    direct = _redact_post(row)
+    if direct and row["state"] not in ("done","cancelled"):
+        try:
+            from phone import _seal
+            row["post_source"] = _seal(direct.encode("utf8")).hex()
+        except (ImportError, OSError, ValueError):
+            pass  # The post link remains useful even without a resumable address.
+
+
+def _post_restore(row):
+    post = siteview.instagram_post(row.get("ref", ""))
+    if not post or row["url"] != post or row["state"] == "done":
+        return
+    try:
+        from phone import _seal
+        blob = row.get("post_source")
+        if isinstance(blob,str) and 0 < len(blob) <= 32768:
+            direct = _seal(bytes.fromhex(blob), True).decode("utf8")
+            if siteview.instagram_video(direct):
+                row["url"] = check_url(direct)
+                return
+    except (ImportError, OSError, ValueError):
+        pass
+    if row["state"] != "cancelled":
+        row.update(state="failed", resume=False, error="Look up the Instagram post again to get a new video link.")
+
+
 def _save():
     with _SAVE:  # one at a time, so an older list never lands on top of a newer one
         with _LOCK:
             rows = [{**{k: j[k] for k in KEPT}, **({"renewed": j["renewed"]} if j.get("renewed") else {})} for j in JOBS]
+        for row in rows:
+            _post_history(row)
         store.put("dl_jobs", rows)
 
 
@@ -553,6 +681,8 @@ def _load():
             try:
                 assert re.fullmatch(r"[0-9a-f]{12}", r["id"]) and r["state"] in STATES and r["kind"] in KINDS and os.path.isabs(r["folder"])
                 assert r["fmt"] in (*VIDEO, *SOUND, AS_IS) and (not r["subs"] or SUBS.fullmatch(r["subs"])) and check_url(r["url"])
+                r = dict(r)
+                _post_restore(r)
                 JOBS.append({**{k: r[k] for k in KEPT if k != "ref"}, "ref": check_url(r["ref"]) if r.get("ref") else "", "renewed": check_url(r["renewed"]) if r.get("renewed") else "", "at": float(r["at"]), "state": "waiting" if r["state"] == "running" else r["state"], "speed": None, "eta": None})
             except (AssertionError, KeyError, TypeError, ValueError, AttributeError):
                 pass
@@ -596,6 +726,9 @@ def add(url, kind="best", title="", fmt="", subs="", tags=True, at=0, auto=False
         u, ref = check_url(url), check_url(ref) if ref else ""  # ref: the page it was played on, which some sites ask for
     except ValueError as e:
         return str(e)
+    if (post := siteview.instagram_post(ref)) and siteview.instagram_video(u):
+        ref = post
+        title = _post_label(title)
     if kind not in KINDS:
         return "Pick a quality."
     offered = formats(kind, tools()["ffmpeg"])
@@ -971,6 +1104,9 @@ def resume(job_id, *, approved=None):
             return False
         if approved and not approved():
             return False
+        if j.get("ref")==j["url"] and siteview.instagram_post(j["url"]):
+            j.update(error="Look up the Instagram post again to get a new video link.")
+            return False
         j.update(state="waiting", at=0.0, error=None)
         _manage()
     _save()
@@ -1017,6 +1153,12 @@ def state():
     with _LOCK:
         jobs, p = [dict(j) for j in reversed(JOBS)], _RUN["power"]
     for j in jobs:
+        if (j["state"] in ("failed", "cancelled") and j.get("ref") == j["url"]
+                and siteview.instagram_post(j["url"])):
+            j["lookup_post"] = True
+        if _redact_post(j) and j["state"] in ("failed", "cancelled"):
+            # An address can expire even when Windows can still decrypt it.
+            j["refresh_post"] = True
         j["fresh_copy"] = _fresh_copy_available(j)
         j["gone"] = j["state"] == "done" and not os.path.exists(j["file"] or "")
     game = any(j["state"] in ("waiting", "running") for j in jobs) and want["game"] != "off" and bool(busy[0]())

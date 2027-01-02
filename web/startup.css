@@ -1,0 +1,38 @@
+.su-card { container-type:inline-size; }
+.su-card .card-head { flex-wrap:wrap; }
+#su-guide { max-width:86ch; color:var(--ink-2); font-size:14px; line-height:1.55; }
+#su-guide p { margin:6px 0; }
+#su-boot { color:var(--warn); }
+#su-title { margin:22px 0 14px; font-size:17px; }
+#su-panel[data-layout=inspector] { display:grid; grid-template-columns:minmax(180px,1fr) minmax(0,2fr); align-items:start; gap:24px; }
+#su-picker { display:grid; gap:6px; padding:3px; max-height:55vh; overflow:auto; }
+#su-picker button { height:auto; min-height:42px; white-space:normal; text-align:left; justify-content:space-between; }
+#su-picker button span { min-width:0; overflow-wrap:anywhere; }
+#su-picker button small { flex:none; font:13px var(--mono,monospace); }
+#su-picker [aria-pressed=true] { background:var(--ink); color:var(--card); }
+#su { table-layout:fixed; }
+#su[inert] { opacity:.72; }
+#su th:nth-child(2) { width:92px; }
+#su th:nth-child(3) { width:172px; }
+#su td { padding-block:13px; }
+#su td:first-child, #su th:first-child { padding-left:0; }
+#su .su-app { display:flex; align-items:center; gap:14px; }
+#su .su-info { min-width:0; overflow-wrap:anywhere; line-height:1.55; }
+#su .su-info strong { font-weight:600; }
+#su .su-info .cmd { max-width:100%; }
+#su .su-glyph { flex:none; display:grid; place-items:center; width:36px; height:36px; border:1px solid var(--line-strong); border-radius:9px; font:22px "Lanes Dots",var(--mono,monospace); text-transform:uppercase; }
+#su .su-time { flex:0 0 84px; color:var(--accent); font:14px var(--mono,monospace); }
+#su-panel[data-layout=inspector] #su .cmd { white-space:pre-wrap; user-select:text; }
+@container (max-width:850px) {
+  #su-panel[data-layout=inspector] { grid-template-columns:minmax(0,1fr); gap:16px; }
+  #su-picker { max-height:170px; }
+}
+@container (max-width:650px) {
+  #su .su-glyph { display:none; }
+  #su .su-app { display:block; }
+  #su .su-time { display:block; margin-bottom:4px; }
+  #su th:nth-child(2) { width:78px; }
+  #su th:nth-child(3) { width:148px; }
+  #su :is(th,td) { padding-inline:4px; }
+  #su select { font-size:13px; }
+}

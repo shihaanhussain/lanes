@@ -1,5 +1,7 @@
 """Opt-in daily snapshots of the local Lanes database."""
+import math
 import os
+import re
 import sqlite3
 import stat
 import tempfile
@@ -14,6 +16,10 @@ DAY = 24 * 60 * 60
 RETRY = 60 * 60
 # A relative timer alone can miss sleep or a wall-clock adjustment.
 RECHECK = 300
+
+
+class _InvalidSchedule(OSError):
+    """A malformed marker must not be treated as temporary file contention."""
 
 
 class BackupSchedule:
@@ -33,14 +39,56 @@ class BackupSchedule:
             return None
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                 or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-            raise OSError("Invalid schedule file.")
-        return info.st_mtime
+            raise _InvalidSchedule("Invalid schedule file.")
+        if not info.st_size:
+            return info.st_mtime  # Original schedule or completed publication.
 
-    def _save_time(self, when):
-        with tempfile.NamedTemporaryFile(prefix="daily-backup-", dir=self.marker.parent,
-                                         delete=False) as tmp:
-            part = Path(tmp.name)
+        # A nonempty marker is the write-ahead reservation. Never infer success
+        # from a timestamp alone after an interruption. Only the same verified
+        # file at its final name proves the rename completed.
+        import file_power as fp
         try:
+            with ExitStack() as pins:
+                for parent in reversed(self.marker.parents):
+                    pins.enter_context(fp._pin_folder(parent))
+                with fp._file_stream(self.marker, fp._READ, 7, fp._OPEN_EXISTING, "rb") as stream:
+                    current = os.fstat(stream.fileno())
+                    if (not stat.S_ISREG(current.st_mode) or current.st_nlink != 1
+                            or current.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                        raise ValueError
+                    if not current.st_size:  # Another owner finalized it.
+                        return current.st_mtime
+                    if current.st_size > 256:
+                        raise ValueError
+                    previous, name, device, inode = stream.read(257).decode("ascii").split("|")
+                previous = float(previous)
+                identity = (int(device), int(inode))
+                if (not math.isfinite(previous)
+                        or not re.fullmatch(r"lanes-\d{8}-\d{6}-[a-z0-9_]+\.db", name)):
+                    raise ValueError
+                folder = self.db.parent / "backups"
+                try:
+                    pins.enter_context(fp._pin_folder(folder))
+                    saved = (folder / name).lstat()
+                except FileNotFoundError:
+                    return previous
+                if (stat.S_ISREG(saved.st_mode) and not saved.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                        and (saved.st_dev, saved.st_ino) == identity):
+                    return current.st_mtime
+                return previous
+        except ValueError:
+            raise _InvalidSchedule("Invalid daily backup reservation.") from None
+
+    def _save_time(self, when, reservation=b""):
+        tmp = tempfile.NamedTemporaryFile(prefix="daily-backup-", dir=self.marker.parent,
+                                          delete=False)
+        part = Path(tmp.name)
+        try:
+            with tmp:
+                if reservation:
+                    tmp.write(reservation)
+                    tmp.flush()
+                    os.fsync(tmp.fileno())
             os.utime(part, (when, when))
             os.replace(part, self.marker)
         finally:
@@ -89,12 +137,31 @@ class BackupSchedule:
         if self._timer is None or deadline != self._next or deadline <= now:
             self._arm(deadline)
 
+    def _retry_marker(self):
+        # A sharing violation at startup or after sleep must not permanently
+        # disarm an enabled schedule. Only re-read the marker on this wake.
+        # Never shorten a failed snapshot's one-hour backoff.
+        now = time.time()
+        deadline = now + RECHECK
+        if self._failed and self._next is not None and now < self._next <= now + RETRY:
+            deadline = self._next
+        try:
+            self._arm(deadline)
+        except RuntimeError:
+            self._failed = True
+
     def start(self):
         with self._lock:
+            if self._closed:
+                return
             try:
                 self._sync(self._saved_time())
-            except (OSError, RuntimeError):
+            except (_InvalidSchedule, RuntimeError):
                 self._failed = True
+            except OSError:
+                # Only start a background recheck if opt-in is present.
+                if self._cancel is None and self.marker.is_file(follow_symlinks=False):
+                    self._retry_marker()
 
     def stop(self):
         with self._lock:
@@ -160,20 +227,38 @@ class BackupSchedule:
             return self._status(enabled)
 
     def _snapshot(self, cancel, expected):
+        import file_power as fp
+        import msvcrt
         from file_power import _pin_folder
 
-        def publish(part, dest):
-            with self._lock, self._exclusive():
-                if cancel.is_set() or self._saved_time() != expected:
-                    raise InterruptedError("Schedule changed.")
-                # Reserve this due time before publishing. A marker write error
-                # must never leave another full backup behind on every retry.
-                self._save_time(time.time())
-                try:
-                    part.rename(dest)
-                except OSError:
-                    self._save_time(expected)
-                    raise
+        def publish(part, dest, proof):
+            identity, fingerprint, check = proof
+            with fp._file_stream(
+                    part, fp._READ | fp._DELETE, 0, fp._OPEN_EXISTING, "rb") as snapshot:
+                handle = msvcrt.get_osfhandle(snapshot.fileno())
+                info = os.fstat(snapshot.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or fp._attributes(handle) & fp._UNSUPPORTED_ATTRIBUTES
+                        or (info.st_dev, info.st_ino) != identity):
+                    raise OSError("The verified snapshot changed before publication.")
+                if db_safety.snapshot_digest(snapshot, check) != fingerprint:
+                    raise OSError("The snapshot contents changed before publication.")
+                with self._lock, self._exclusive():
+                    if cancel.is_set() or self._saved_time() != expected:
+                        raise InterruptedError("Schedule changed.")
+                    # Reserve this due time before publishing. A marker write error
+                    # must never leave another full backup behind on every retry.
+                    now = time.time()
+                    reservation = f"{expected}|{dest.name}|{info.st_dev}|{info.st_ino}".encode("ascii")
+                    self._save_time(now, reservation)
+                    if not fp._publish_recovery(handle, dest):
+                        raise FileExistsError("A backup already uses this filename.")
+                    try:
+                        self._save_time(now)
+                    except OSError:
+                        # The durable reservation also represents a successful
+                        # publish. Leave it intact if compaction fails.
+                        pass
 
         directory = self.db.parent / "backups"
         with ExitStack() as pins:
@@ -203,24 +288,28 @@ class BackupSchedule:
                 if self._failed and now < self._next <= now + RETRY:
                     self._arm(self._next)
                     return
-            except (OSError, RuntimeError):
+            except (_InvalidSchedule, RuntimeError):
                 self._stop()
                 self._failed = True
                 return
+            except OSError:
+                self._retry_marker()
+                return
             self._next = None
             self._workers.add(worker)
+        saved = None
         try:
             saved = self._snapshot(cancel, expected)
-        except (OSError, ValueError, sqlite3.Error, InterruptedError):
-            saved = None
+        except (OSError, ValueError, sqlite3.Error, RuntimeError):
+            pass
         finally:
+            # Unexpected errors still reach the thread's exception handler.
+            # Leave a retry only if this worker still owns the schedule.
             with self._lock:
                 self._workers.discard(worker)
-        with self._lock:
-            if cancel is not self._cancel:
-                return
-            self._failed = saved is None
-            try:
-                self._arm(time.time() + (RETRY if self._failed else DAY))
-            except RuntimeError:
-                self._failed = True
+                if cancel is self._cancel:
+                    self._failed = saved is None
+                    try:
+                        self._arm(time.time() + (RETRY if self._failed else DAY))
+                    except RuntimeError:
+                        self._failed = True

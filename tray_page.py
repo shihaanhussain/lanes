@@ -4,7 +4,9 @@ import threading
 import time
 
 
-SLEEP_AFTER, CLOSE_AFTER = 3, 600
+# Start disposal five seconds before the ten-minute process-tree memory check.
+# The same draft, pending-call and busy guards apply throughout.
+SLEEP_AFTER, CLOSE_AFTER = 3, 595
 EARLY_RELEASE_AFTER = 30
 QUIT_DRAIN = 15
 BRIDGE_WAITING = """(() => {
@@ -28,6 +30,68 @@ ASK = """(() => {
 })()""" % BRIDGE_WAITING
 STOP_MEDIA = "window.dispatchEvent(new Event('lanes-media-hide'))"
 READY = "typeof api !== 'undefined' && !!api"
+
+
+def _same_document(home, target):
+    # A fragment only changes the location within the same app document.
+    document = home.partition("#")[0]
+    return all(uri and uri.partition("#")[0] == document for uri in (target.PageUri, target.FrameUri))
+
+
+def _filter_edit_menu(home, args, *, top_click=False):
+    # Fail closed for other pages and targets. Keep Chromium's own commands so
+    # selection, clipboard formats, input events and password protection stay native.
+    args.Handled = True
+    target = args.ContextMenuTarget
+    if not (target.IsEditable and (target.IsRequestedForMainFrame or top_click)
+            and _same_document(home, target)):
+        return
+    items = args.MenuItems
+    for index in range(items.Count - 1, -1, -1):
+        item = items[index]
+        if item.Name not in ("copy", "paste") or not item.IsEnabled:
+            items.RemoveAt(index)
+    args.Handled = items.Count == 0
+
+
+def _edit_menu_requested(home, core, args):
+    args.Handled = True
+    target = args.ContextMenuTarget
+    if not target.IsEditable or target.IsRequestedForMainFrame or not _same_document(home, target):
+        _filter_edit_menu(home, args)
+        return
+
+    # Some WebView2 versions report false even for the main frame. Ask the
+    # top document to confirm a trusted contextmenu event at the native point.
+    from System.Windows.Forms import Timer
+    point = args.Location
+    document = json.dumps(home.partition("#")[0])
+    script = f"window.lanesConfirmEditMenu?.({document}, {point.X}, {point.Y}) === true"
+    timer = Timer()
+    timer.Interval = 15
+    deferral = args.GetDeferral()
+    deadline = time.monotonic() + .5
+
+    def finish(_sender, _event):
+        if not task.IsCompleted and time.monotonic() < deadline:
+            return
+        timer.Stop()
+        timer.Dispose()
+        try:
+            confirmed = (task.IsCompleted and not task.IsFaulted and not task.IsCanceled
+                         and task.Result == "true")
+            _filter_edit_menu(home, args, top_click=confirmed)
+        finally:
+            deferral.Complete()
+
+    try:
+        task = core.ExecuteScriptAsync(script)
+        timer.Tick += finish
+        timer.Start()
+    except Exception:
+        timer.Dispose()
+        deferral.Complete()
+        raise
 
 
 def next_step(phase, away, waiting, keep, can_sleep=True, delay=SLEEP_AFTER, seconds=CLOSE_AFTER):
@@ -54,17 +118,46 @@ def _controller(control):
 
 class TrayPage:
     def __init__(self, window, busy, log, seconds=CLOSE_AFTER, delay=SLEEP_AFTER, auto=True,
-                 release_early=False):
+                 release_early=False, on_hide=None, edit_menu=False):
         self.w, self.busy, self.log = window, busy, log
+        self.on_hide = on_hide
         self.seconds, self.delay, self.auto = seconds, delay, auto
         self.lock = threading.RLock()
         self.timer = self.asleep = self.since = None
         self.phase, self.stopped = "shown", False
+        self._wake_failed = False
         self.allow_close = False
         self._told = set()
         self.keep = False
         self.release_early = release_early
         self.early = False
+        self._edit_menu_url = None
+        if edit_menu:
+            window.events.before_show += self._initial_edit_menu
+
+    def _initial_edit_menu(self):
+        # before_show runs on the WinForms thread with pywebview's resolved URL.
+        self._edit_menu_url = self.w.real_url
+        self._install_edit_menu(self.w.native.webview)
+
+    def _install_edit_menu(self, control):
+        home = self._edit_menu_url
+        if not home or not hasattr(control, "CoreWebView2InitializationCompleted"):
+            return
+
+        def enable(core):
+            # The handler must be in place before WebView2 can show a native menu.
+            core.ContextMenuRequested += lambda sender, event: _edit_menu_requested(home, sender, event)
+            core.Settings.AreDefaultContextMenusEnabled = True
+
+        def ready(sender, args):
+            if args.IsSuccess:
+                self._try("edit menu", lambda: enable(sender.CoreWebView2))
+
+        if control.CoreWebView2 is None:
+            control.CoreWebView2InitializationCompleted += ready
+        else:
+            self._try("edit menu", lambda: enable(control.CoreWebView2))
 
     @property
     def closed(self):
@@ -109,13 +202,16 @@ class TrayPage:
 
     def hide(self):
         with self.lock:
-            if self.stopped or self.phase != "shown":
+            if self.stopped or (self.phase != "shown" and not self._wake_failed):
                 return
             self.early = self.release_early is True
             # Hiding only the form can leave document.hidden false.
             self._try("hide browser", lambda: self._visible(False))
             self.w.hide()
+            self._wake_failed = False
             self.phase, self.since, self.keep = "hidden", time.monotonic(), False
+            if self.on_hide:
+                self.on_hide()
             self._later(self.delay)
 
     def _rest(self, since):
@@ -195,8 +291,11 @@ class TrayPage:
                 if not self._try("reopen", self._open):
                     raise RuntimeError("Could not reopen Lanes. Try opening it again.")
             elif self.phase != "shown":
-                self._try("wake", self._wake)
-            self.phase, self.asleep = "shown", None
+                self._wake_failed = not self._try("wake", self._wake)
+            # Keep the form usable even if only control visibility worked.
+            # Preserve the browser phase so the next Show retries the wake.
+            if not self._wake_failed:
+                self.phase, self.asleep = "shown", None
             self.w.show()
             self.w.restore()
 
@@ -303,4 +402,5 @@ class TrayPage:
             old = form.browser
             browser = type(old)(form, self.w, old.user_data_folder)
             form.browser, form.webview = browser, browser.webview
+            self._install_edit_menu(form.webview)
         self._ui(create)

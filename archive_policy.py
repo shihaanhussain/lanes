@@ -12,7 +12,7 @@ from pathlib import Path
 MAX_ENTRIES = 100_000
 MAX_BYTES = 100 * 1024 ** 3
 MAX_DEPTH = 32
-MAX_PARTS = 10_000
+MAX_PARTS = 4096
 
 _PART_RAR = re.compile(r"(.+)\.part([0-9]+)\.rar", re.I | re.ASCII)
 _PART_7Z = re.compile(r"(.+)\.7z\.([0-9]{3,})", re.I | re.ASCII)
@@ -74,7 +74,9 @@ def resolve_parts(path):
                     n = 1 if digits == "rar" else 2 + (ord(digits[0]) - ord("r")) * 100 + int(digits[1:])
                 else:
                     n = int(digits)
-                if n < 1 or n > MAX_PARTS or n in parts:
+                if n > MAX_PARTS:
+                    raise ValueError(f"Archive volume numbers cannot exceed {MAX_PARTS}.")
+                if n < 1 or n in parts:
                     raise ValueError(f"Invalid or duplicate volume number in {entry.name}.")
                 parts[n] = Path(entry.path)
     except OSError as exc:

@@ -103,10 +103,47 @@ check("a shortcut to Riot gets a plain logo", asked == [("x.lnk", 0x80)], asked)
 lanes._icon_png = real_png
 (folder / "Play.lnk").unlink()
 
+# Simulate ownership changes without activating any windows.
+def restored(pid, final=202):
+    seen = iter([202, final])
+    calls = []
+
+    def owner(hwnd, result):
+        boxes.ctypes.cast(result, boxes.ctypes.POINTER(boxes.w.DWORD))[0] = pid
+        return 1
+
+    u = types.SimpleNamespace(GetForegroundWindow=lambda: next(seen),
+                              GetWindowThreadProcessId=owner,
+                              SetForegroundWindow=lambda hwnd: calls.append(hwnd.value))
+    boxes._restore_focus(u, 101)
+    return calls
+
+
+check("restore after Tk takes focus", restored(os.getpid()) == [101])
+check("leave another app in front", restored(os.getpid() + 1) == [])
+check("leave a late switch alone", restored(os.getpid(), 303) == [])
+
 # the drawing: real windows, behind every other one
 import tkinter as tk
-front = boxes.ctypes.windll.user32.GetForegroundWindow()
+# Other applications can legitimately change focus during icon loading.
+# Sample the owner throughout startup, checking for retained focus after Tk setup.
+ctypes = boxes.ctypes
+user32 = ctypes.WinDLL("user32")
+user32.GetForegroundWindow.restype = ctypes.c_void_p
+user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+owners = set()
+
+
+def sample_focus():
+    hwnd = user32.GetForegroundWindow()
+    pid = ctypes.c_ulong()
+    if hwnd and user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)):
+        owners.add(pid.value)
+
+
+sample_focus()
 root = boxes.hidden_root(tk)
+sample_focus()
 desk = boxes.Desk(root, tk)
 said = []
 desk.say = lambda **m: said.append(m)
@@ -117,18 +154,19 @@ opened = []
 def run(secs, until=lambda: False):
     end = time.monotonic() + secs
     while time.monotonic() < end and not until():
-        root.update(); time.sleep(0.01)
+        root.update(); sample_focus(); time.sleep(0.01)
 
 
 LIST = [{"id": "f", "kind": "folder", "title": "Stuff", "path": str(folder)}, {"id": "n", "kind": "note", "title": "Note", "text": "Hi"},
         {"id": "t", "kind": "todo", "title": "To-do", "items": [{"t": "Milk", "done": False}]}, {"id": "c", "kind": "clock", "title": "Clock"}]
 desk.sync(LIST)
+sample_focus()
 desk.root.after(100, desk.tick)
 f, n, t, c = (desk.boxes[i] for i in "fntc")
 run(6, lambda: ".txt" in desk.pics)
 run(0.5)
 check("all four are drawn", len(desk.boxes) == 4 and all(b.win.winfo_viewable() for b in desk.boxes.values()))
-check("without taking the keyboard from anyone", boxes.ctypes.windll.user32.GetForegroundWindow() == front or os.environ.get("CI"))
+check("without taking the keyboard from anyone", os.getpid() not in owners and (bool(owners) or os.environ.get("CI")), f"own foreground={os.getpid() in owners}, owners={len(owners)}")
 check("the folder shows its files and logos", [i[0] for i in f.items] == ["inner", "A", "b.txt"] and desk.pic(".txt") is not None)
 run(3, lambda: c.time["text"] == boxes.clock()[0])  # the minute may have just changed
 check("the clock shows the time", c.time["text"] == boxes.clock()[0] and c.date["text"] != "")

@@ -63,6 +63,9 @@ def start(what):
     if not tool:
         return "Recording needs ffmpeg. Get it on this page first."
     with _LOCK:
+        import replay
+        if replay.busy():
+            return "Stop instant replay before starting a recording."
         if _S["state"]:
             return "Lanes is recording already."
         _S.update(state="picking", error="", last="", stop=False)

@@ -62,6 +62,17 @@ def _safe_formats(formats, flag):
     return True
 
 
+def copy_generated(text):
+    """Apply OS exclusion flags without enabling or reading clipboard history."""
+    if type(text) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", text):
+        return False
+    try:
+        _Windows().write(text)
+        return True
+    except OSError:
+        return False
+
+
 class _Windows:
     """Win32 calls are configured lazily and run only for an opted-in session."""
     def __init__(self):

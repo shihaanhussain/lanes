@@ -250,7 +250,7 @@ def _install(action, stage, setup_files):
             payload = {}
             for i, link in enumerate(links):
                 target = Path(tmp) / f"{i}.lnk"
-                make_shortcut(target, pyw, args + (" --min" if link == STARTUP_LNK else ""), APP_DIR, icon, f"Lanes {version}")
+                make_shortcut(target, pyw, args + (" --min --sign-in" if link == STARTUP_LNK else ""), APP_DIR, icon, f"Lanes {version}")
                 if not target.is_file() or not target.stat().st_size:
                     raise OSError("Windows could not create the shortcut. Check folder permissions and retry.")
                 payload[link] = target
@@ -303,8 +303,29 @@ def uninstall(settings=False):
 def _uninstall(settings):
     if running():
         raise RuntimeError("Lanes is open. Quit it from the icon near the clock and retry uninstall.")
-    # A locked entry point would also prevent the delayed cleanup from ever running.
-    (APP_DIR / "lanes_app.pyw").unlink(missing_ok=True)
+    # Test the entry point first without destroying it. A locked main file
+    # must leave automatic startup unchanged. Successful removal of APP_DIR
+    # below also removes the staged file, including during delayed cleanup.
+    main = APP_DIR / "lanes_app.pyw"
+    staged = APP_DIR / f".lanes-remove-{uuid.uuid4().hex}"
+    if main.is_dir():
+        raise OSError("The Lanes entry point is a folder. Check the installation before retrying.")
+    try:
+        main.rename(staged)
+    except FileNotFoundError:
+        staged = None  # Legacy installations and partially removed apps.
+    try:
+        STARTUP_LNK.unlink(missing_ok=True)
+    except OSError as exc:
+        if staged is not None:
+            try:
+                # On Windows rename fails if another writer has recreated main.
+                staged.rename(main)
+            except OSError as rollback:
+                raise OSError(f"Could not restore the Lanes entry point. The original is at {staged}.") from rollback
+        raise OSError("Could not remove the Lanes Startup shortcut. Close anything using it and retry.") from exc
+    if main.exists():
+        raise OSError("The Lanes entry point changed during removal. Check the installation and retry.")
     left = not remove_helper()
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -314,7 +335,7 @@ def _uninstall(settings):
         browserlink.unhook()
     except (ImportError, OSError):
         pass
-    for lnk in (desktop_dir() / "Lanes.lnk", START_MENU_LNK, STARTUP_LNK):
+    for lnk in (desktop_dir() / "Lanes.lnk", START_MENU_LNK):
         try:
             lnk.unlink(missing_ok=True)
         except OSError:

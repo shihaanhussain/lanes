@@ -36,6 +36,9 @@ with tempfile.TemporaryDirectory(prefix="lanes-upgrade-", ignore_cleanup_errors=
     desk = rt.desktop_dir() / "Lanes.lnk"
     desk.parent.mkdir()
     desk.write_bytes(b"old shortcut")
+    if (src / "startup_launch.py").is_file():
+        rt.STARTUP_LNK.parent.mkdir(parents=True, exist_ok=True)
+        rt.STARTUP_LNK.write_bytes(b"old sign-in link")
     old = rt.APP_DIR / "py/python.exe"
     subprocess.run([str(old) if old.exists() else sys.executable, "-B", "-s", "-c",
                     "import store; store.put('upgrade_test', 73)"], cwd=rt.APP_DIR, check=True)
@@ -57,6 +60,8 @@ with tempfile.TemporaryDirectory(prefix="lanes-upgrade-", ignore_cleanup_errors=
             else:
                 raise AssertionError("final probe rollback skipped")
         assert rt.installed()["version"] == before and desk.read_bytes() == b"old shortcut"
+        if (src / "startup_launch.py").is_file():
+            assert rt.STARTUP_LNK.read_bytes() == b"old sign-in link"
         register.assert_not_called()
         print("Failed installed-location probe restored previous version.", flush=True)
         register.side_effect = OSError("simulated registration error")
@@ -67,6 +72,8 @@ with tempfile.TemporaryDirectory(prefix="lanes-upgrade-", ignore_cleanup_errors=
         else:
             raise AssertionError("rollback skipped")
         assert rt.installed()["version"] == before and desk.read_bytes() == b"old shortcut"
+        if (src / "startup_launch.py").is_file():
+            assert rt.STARTUP_LNK.read_bytes() == b"old sign-in link"
         print("Rollback restored previous installation and shortcut.", flush=True)
         register.side_effect = None
         result = rt.install("update")
@@ -76,6 +83,12 @@ with tempfile.TemporaryDirectory(prefix="lanes-upgrade-", ignore_cleanup_errors=
     assert not list(rt.INSTALL_ROOT.glob(".app-*-????????"))
     subprocess.run([str(old), "-B", "-s", "-c",
                     "import store; assert store.get('upgrade_test') == 73"], cwd=rt.APP_DIR, check=True)
+    if (src / "startup_launch.py").is_file():
+        check = ("import startup_launch as sl, sys; from pathlib import Path; "
+                 "sl._state=lambda *_: 'Enabled'; assert sl.shortcut_ready(Path(sys.argv[1]))")
+        subprocess.run([str(old), "-B", "-s", "-c", check, str(rt.STARTUP_LNK)],
+                       cwd=rt.APP_DIR, check=True)
+        print("PASS installed startup link accepted after rollback and update", flush=True)
     backups = list((profile/"backups").glob("*.db"))
     assert len(backups) == 3
     for path in [db, *backups]:

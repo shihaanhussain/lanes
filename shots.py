@@ -556,13 +556,17 @@ class Picker:
             return self.end({})
         self.root.after(60, self.watch)
 
-    def at(self):
-        x, y = pointer()
+    def at(self, event=None):
+        # Tk reports desktop coordinates at input time, including monitors
+        # left of the primary one. A later pointer sample may be elsewhere.
+        x, y = getattr(event, "x_root", None), getattr(event, "y_root", None)
+        if type(x) is not int or type(y) is not int:
+            x, y = pointer()
         return min(max(x - self.x0, 0), self.shot.width - 1), min(max(y - self.y0, 0), self.shot.height - 1)
 
-    def box(self):
+    def box(self, position=None):
         """What would be taken now: (left, top, right, bottom, the window's handle or 0) inside the picture."""
-        x, y = self.at()
+        x, y = position or self.at()
         if self.from_ and self.moved:
             a, b = self.from_
             return min(a, x), min(b, y), max(a, x) + 1, max(b, y) + 1, 0
@@ -574,12 +578,15 @@ class Picker:
         return l - self.x0, t - self.y0, r - self.x0, b - self.y0, 0
 
     def down(self, e):
-        self.from_, self.moved = self.at(), False
+        self.from_, self.moved = self.at(e), False
 
-    def move(self, e=None):
-        x, y = self.at()
+    def _track_drag(self, x, y):
         if self.from_ and not self.moved and abs(x - self.from_[0]) + abs(y - self.from_[1]) > 4 * self.k:
             self.moved = self.mode != "long"
+
+    def move(self, e=None):
+        x, y = self.at(e)
+        self._track_drag(x, y)
         if self.mode == "color":
             hexa = "#%02X%02X%02X" % self.shot.getpixel((x, y))
             self.words.config(text=hexa)
@@ -591,7 +598,7 @@ class Picker:
                 dx, dy = abs(x - a), abs(y - b)
                 self.words.config(text=f"{round((dx * dx + dy * dy) ** .5)} px   ·   {dx} across, {dy} down")
         else:
-            l, t, r, b, _ = self.box()
+            l, t, r, b, _ = self.box((x, y))
             self.cv.coords(self.edge, l, t, r, b)
             self.hole_cv.coords(self.hole, l, t, r, b)
             if self.moved:
@@ -621,13 +628,18 @@ class Picker:
     def up(self, e):
         if not self.from_:
             return
-        x, y = self.at()
+        x, y = self.at(e)
         if self.mode == "color":
             return self.end({"color": "#%02X%02X%02X" % self.shot.getpixel((x, y))})
         if self.mode == "ruler":
             self.from_ = None
             return
-        l, t, r, b, h = self.box()
+        # Windows can coalesce motion between a fast press and release.
+        # Never expand a drag into a capture of the entire window.
+        self._track_drag(x, y)
+        # Sub-threshold movement at a window edge is still a click on the
+        # original target. Do not select a different window or the monitor.
+        l, t, r, b, h = self.box((x, y) if self.moved else self.from_)
         self.from_ = None
         if r - l < 3 or b - t < 3:
             return

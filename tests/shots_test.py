@@ -2,6 +2,8 @@
 Usage: py shots_test.py <lanes dir> <work dir>"""
 import base64, ctypes, io, os, random, shutil, sys, types
 from pathlib import Path
+import tkinter as tk
+from unittest.mock import patch
 
 WORK = Path(sys.argv[2]) / "shotstest"
 shutil.rmtree(WORK, ignore_errors=True)
@@ -68,10 +70,17 @@ def picker(mode, *steps):
     if os.path.exists(out):
         os.remove(out)
     spot[:] = [X + 10, Y + 10]
-    p = shots.Picker(mode, out, (screen.copy(), X, Y, wins))
+    # A real click while Tk processes root.update() can become a synthetic
+    # selection. Keep every fixture withdrawn. Drive handlers explicitly.
+    with patch.object(tk.Toplevel, "deiconify"), patch.object(tk.Toplevel, "lift"):
+        p = shots.Picker(mode, out, (screen.copy(), X, Y, wins))
+    assert all(not win.winfo_ismapped() for win in p.root.winfo_children())
+    assert p.base.bind("<ButtonPress-1>") and p.base.bind("<ButtonRelease-1>")
+    assert p.from_ is None
     e, seen = types.SimpleNamespace(), []
-    for what, x, y in steps:
-        spot[:] = [X + x, Y + y]
+    for what, x, y, *later in steps:
+        e.x_root, e.y_root = X + x, Y + y
+        spot[:] = [X + later[0], Y + later[1]] if later else [X + x, Y + y]
         seen.append(p.words.cget("text"))
         getattr(p, what)(*([] if what == "whole" else [e]))
         if what == "move":
@@ -95,7 +104,20 @@ check("and the one behind it where it shows", im and im.size == (200, 170))
 a, _, im = picker("area", ("whole", 5, 5))
 check("Enter takes the whole screen", im and im.size == (480, 300) and a["w"] == 480)
 a, _, im = picker("area", ("down", 100, 100), ("up", 420, 20))
-check("dragging up and right works too", True)
+check("dragging up and right works too", im and im.size == (321, 81)
+      and im.tobytes() == screen.crop((100, 20, 421, 101)).tobytes())
+# The cursor may have moved again while Windows delivered a queued event.
+a, _, im = picker("area", ("down",100,100,120,120), ("up",320,250,120,120))
+check("delayed drag uses event coordinates", im and im.tobytes() == screen.crop((100,100,321,251)).tobytes())
+a, _, im = picker("area", ("down",100,100), ("up",100,100,320,250))
+check("delayed click remains a click", im and im.size == (240,160))
+a, _, im = picker("area", ("down",60,60), ("up",59,60))
+check("one pixel drift cannot turn a window click into a monitor capture", im and im.size == (240,160))
+old_x, old_y = X, Y
+X, Y = -1920, -200
+a, _, im = picker("record", ("down",10,20,50,50), ("up",100,110,50,50))
+check("negative desktop origin uses event coordinates", a == {"box":(X+10,Y+20,X+101,Y+111)}, a)
+X, Y = old_x, old_y
 a, _, im = picker("area")
 check("cancelled: nothing saved", a == {} and im is None)
 a, _, im = picker("record", ("down", 100, 60), ("move", 180, 130), ("up", 220, 160))

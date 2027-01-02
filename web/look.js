@@ -264,6 +264,10 @@ const Look = (() => {
   function clock() {
     if (!L.clock || document.hidden) return;
     const d = new Date(), f = /^en-US/i.test(navigator.language), t = weather && `${Math.round(f ? weather.temp * 1.8 + 32 : weather.temp)}°`;
+    // Keep checking time and weather every tick. Format only a changed display.
+    const key = [Math.floor(d.getTime() / 60000), d.getTimezoneOffset(), navigator.language, t].join("|");
+    if (clock.key === key) return;
+    clock.key = key;
     setVal($("#h-clock"), `${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}<small>${t ? t + " · " : ""}${d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</small>`);
   }
   let clkT = 0, wthT = 0, wthAt = 0, wthRev = 0, askingPlace = false;

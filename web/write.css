@@ -1,0 +1,28 @@
+.lw-popup{margin:0;width:620px;background:Canvas;color:CanvasText;color-scheme:light dark;font:14px/1.5 "Segoe UI",sans-serif}
+#lw-root{--lw-line:color-mix(in srgb,currentColor 21%,transparent);--lw-tint:color-mix(in srgb,currentColor 5%,transparent);padding:16px;line-height:1.5;overflow-wrap:anywhere;text-align:left}
+#lw-root *{box-sizing:border-box}
+#lw-root :is(button,select,textarea){font:inherit;color:inherit;background:transparent;border:1px solid var(--lw-line);border-radius:7px;padding:6px 10px;min-height:34px}
+#lw-root :is(button,select){cursor:pointer}
+#lw-root button:hover{background:var(--lw-tint)}
+#lw-root button:disabled{opacity:.5;cursor:default}
+#lw-root :is(button,select,textarea):focus-visible{outline:2px solid #638def;outline-offset:1px}
+#lw-root option{background:Canvas;color:CanvasText}
+#lw-root h2{margin:0 auto 0 0;font-size:21px}
+#lw-root .lw-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:12px}
+#lw-root .lw-top label{display:flex;align-items:center;gap:5px}
+#lw-root input{width:16px;height:16px;appearance:auto}
+#lw-root .lw-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(240px,1fr);gap:14px;margin:15px 0}
+#lw-root[data-layout=inline] .lw-grid{display:block}
+#lw-root[data-layout=compare] .lw-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#lw-root #lw-text{display:block;width:100%;resize:vertical;min-height:180px;line-height:1.65;background:var(--lw-tint);padding:14px;margin-bottom:9px;font-size:16px}
+#lw-root #lw-count{margin-left:auto}
+#lw-root #lw-list{max-height:365px;overflow:auto}
+#lw-root .lw-card{padding:12px 0;border-top:1px solid var(--lw-line)}
+#lw-root small{font-size:12px;opacity:.83}
+#lw-root .lw-original{padding:0;min-height:0;border:0;border-radius:0;white-space:pre-wrap;text-decoration:underline wavy #d36938;text-underline-offset:4px}
+#lw-root :is(.lw-accept,#lw-check){background:#174ed6;color:white;margin-right:6px}
+#lw-root :is(.lw-accept,#lw-check):hover{background:#123db1}
+#lw-root :is(#lw-inline,#lw-preview){white-space:pre-wrap;line-height:1.85;max-height:300px;overflow:auto}
+#lw-root :is(p,#lw-status){margin:6px 0 10px}
+#lw-root #lw-inline:not(:empty){padding:12px;background:var(--lw-tint);border-radius:8px}
+@media(max-width:530px){#lw-root .lw-grid,#lw-root[data-layout=compare] .lw-grid{display:block}.lw-popup{width:100%}}

@@ -1,0 +1,21 @@
+#rp-root [hidden],#rp-live[hidden]{display:none!important}
+#rp-root .rp-row,#rp-root label,#rp-live{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+#rp-root .rp-row{justify-content:space-between;margin-bottom:12px}
+#rp-root h2,#rp-root p{margin:0}
+#rp-root :is(select,input){font:inherit;color:inherit;background:transparent;border:1px solid currentColor;padding:6px;border-radius:5px}
+#rp-root option{color:CanvasText;background:Canvas}
+#rp-root #rp-trim{width:100%;padding:0;border:none;margin:8px 0}
+#rp-root #rp-number{font-size:1.45em;font-variant-numeric:tabular-nums}
+#rp-root #rp-strip{height:36px;margin:10px 0;display:flex;align-items:center;gap:2px}
+#rp-root #rp-strip:has(i:nth-child(120):not([hidden])){gap:1px}
+#rp-strip i{flex:1;background:currentColor;opacity:.14;height:24px}
+#rp-strip i.rp-filled{opacity:.45}
+#rp-strip i.rp-kept{background:#3676e8;opacity:1}
+#rp-root #rp-budget{border-block:1px solid color-mix(in srgb,currentColor 22%,transparent);padding:10px 0;margin:10px 0}
+#rp-root #rp-status{margin:8px 0;overflow-wrap:anywhere}
+#rp-live{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:2147483647;
+  max-width:95vw;padding:5px 9px;border-radius:7px;background:#801927;color:white;
+  box-shadow:0 1px 5px #0004;font:bold 14px/1.4 system-ui}
+#rp-live button{background:white;color:#501019;border:none;border-radius:4px;padding:6px 12px;font:inherit;cursor:pointer}
+#rp-live button:focus-visible{outline:2px solid white;outline-offset:2px}
+#rp-live button:disabled{opacity:.7}

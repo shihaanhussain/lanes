@@ -31,16 +31,36 @@
     const body=get(".ar-body"), feedback=get(".ar-feedback");
     let scan=null, destination="", free=null, selected=new Set(), files=[], visible=[], page=0;
     let busy=false, timer, viewingQueue=false, pollId=0, jobs=[];
+    let verification=null;
+    const stopVerification=document.createElement("button");
+    stopVerification.type="button";
+    stopVerification.className="btn";
+    stopVerification.dataset.ar="stop-verification";
+    stopVerification.textContent="Cancel verification";
+    stopVerification.hidden=true;
+    get('[data-ar="close"]').before(stopVerification);
     function discard(){
       if(scan?.id)api.archive_discard(scan.id).catch(()=>{});
       scan=null;
     }
-    window.addEventListener("pagehide",discard,{once:true});
+    function cancelVerification(){
+      if (!verification || verification.cancelled) return;
+      verification.cancelled=true;
+      stopVerification.disabled=true;
+      message("Cancelling verification…");
+      if (verification.id) api.archive_cancel({verification:verification.id}).catch(()=>{});
+    }
+    function pagehide(){
+      cancelVerification();
+      discard();
+    }
+    window.addEventListener("pagehide",pagehide,{once:true});
     const close = () => {
-      if (busy) return;
+      if (busy && !verification) return;
+      cancelVerification();
       stopPolling();
       discard();
-      window.removeEventListener("pagehide",discard);
+      window.removeEventListener("pagehide",pagehide);
       document.removeEventListener("visibilitychange", visibility);
       unmount();
     };
@@ -77,7 +97,7 @@
         return `<div class="ar-job" data-id="${esc(j.id)}">
           <div class="ar-line">${title(j.name,j.destination)}
             <b class="${j.status==="failed"?"ar-error":j.status==="done"?"ar-good":""}">${esc(statusNames[j.status]||"Unknown")}</b>
-            ${running(j)?btn("cancel-"+i,"Cancel"):""}</div>
+            ${running(j)?btn("cancel-"+i,"Cancel"):j.restartable===true?btn("restart-"+i,"Restart"):""}</div>
           ${j.status==="running"?`<progress aria-label="Extraction" max="100" ${progress===null?"":'value="'+progress+'"'}></progress>
             <small>${bytes(done)} of ${bytes(total)}${progress===null?"":" · "+progress+"%"}</small>`:""}
           ${j.message?`<p>${esc(j.message)}</p>`:""}</div>`;
@@ -167,6 +187,7 @@
             <h4>Extract to</h4><div class="ar-dest">${icon("folder")}<b></b>${btn("folder","Change")}</div>
             <div class="ar-line"><small class="ar-space"></small><small class="ar-required"></small></div>
             <p class="ar-issue ar-error" role="status"></p>
+            ${scan.offer_restart?'<label><input type="checkbox" class="ar-verify"> Enable restart after interruption (reads the entire archive first)</label>':""}
             <p class="ar-note">${icon("shield")} Unsafe paths are blocked. Existing files stay untouched.</p>
             ${quick?btn("review","Review files"):""}${btn("extract","Extract",true)}
           </aside>
@@ -175,8 +196,9 @@
       if (quick) update();else drawRows();
     }
     async function action(name){
-      if (busy || !bg.isConnected) return;
+      if (name==="stop-verification") return cancelVerification();
       if (name==="close") return close();
+      if (busy || !bg.isConnected) return;
       if (name==="next"||name==="prev") {page+=name==="next"?1:-1;drawRows();return;}
       if (name==="review") {review(false);return;}
       stopPolling();
@@ -184,20 +206,48 @@
       bg.setAttribute("aria-busy","true");
       body.inert=true;
       message("");
+      let restartReview=false;
       try {
         if (name==="queue") showQueue();
-        if (name==="pick" || name==="open"){
-          const chosen=name==="open"?path:await call("archive_pick");
-          if (!chosen) return;
-          message("Checking archive and available space…");
-          const data=await call("archive_scan",chosen);
+        if (name==="pick" || name==="open" || name.startsWith("restart-")){
+          const restarting=name.startsWith("restart-");
+          const job=restarting?jobs[Number(name.slice(8))]:null;
+          if (restarting && job?.restartable!==true) return;
+          let data;
+          if (restarting){
+            verification={id:null,cancelled:false};
+            bg.removeAttribute("aria-busy");
+            body.setAttribute("aria-busy","true");
+            get('[data-ar="pick"]').disabled=true;
+            stopVerification.hidden=false;
+            stopVerification.disabled=false;
+            stopVerification.focus();
+            message("Verifying the original archive…");
+            verification.id=await api.archive_scan({prepare_restart:job.id});
+            if (verification.cancelled){
+              api.archive_cancel({verification:verification.id}).catch(()=>{});
+            } else {
+              data=await api.archive_scan({restart:job.id,verification:verification.id});
+            }
+            if (verification.cancelled || !data){
+              if (data?.id) api.archive_discard(data.id).catch(()=>{});
+              message("Verification cancelled.");
+              return;
+            }
+          } else {
+            const chosen=name==="open"?path:await call("archive_pick");
+            if (!chosen) return;
+            message("Checking archive and available space…");
+            data=await call("archive_scan",chosen);
+          }
           if (!data?.id || !Array.isArray(data.rows)) throw Error(data?.error||"Could not inspect the archive.");
           scan=data;destination=data.destination;free=data.free;
           files=[];
           data.rows.forEach((r,i)=>{if (r.kind==="file") files.push(i);});
-          selected=new Set(files);
+          selected=new Set(restarting?[]:files);
           message("");
-          review(layout==="quick");
+          review(!restarting && layout==="quick");
+          restartReview=restarting;
         }
         if (name==="folder"){
           const folder=await call("archive_folder");
@@ -209,7 +259,9 @@
         }
         if (name==="extract"){
           if (get('[data-ar="extract"]').disabled) return;
-          const job=await call("archive_add",scan.id,destination,[...selected].sort((a,b)=>a-b));
+          const indices=[...selected].sort((a,b)=>a-b);
+          const choice=scan.offer_restart && get(".ar-verify")?.checked ? {indices,verify:true} : indices;
+          const job=await call("archive_add",scan.id,destination,choice);
           if (!job) throw Error("Could not add this job. Check the destination and try again.");
           showQueue();
         }
@@ -219,11 +271,19 @@
           message(ok?"Cancellation requested.":"This job can no longer be cancelled.",!ok);
         }
       } catch (err) {
-        message(err.message||"Could not complete this operation.",true);
+        if (verification?.cancelled) message("Verification cancelled.");
+        else message(err.message||"Could not complete this operation.",true);
       } finally {
+        const wasVerifying=!!verification;
+        verification=null;
+        stopVerification.hidden=true;
+        get('[data-ar="pick"]').disabled=false;
         busy=false;
         body.inert=false;
+        body.removeAttribute("aria-busy");
         bg.removeAttribute("aria-busy");
+        if (bg.isConnected && restartReview) get(".ar-query")?.focus();
+        else if (bg.isConnected && wasVerifying) get('[data-ar="refresh"]')?.focus();
         if (viewingQueue) refresh();
       }
     }

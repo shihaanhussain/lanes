@@ -48,5 +48,30 @@ bad("List JSON pointers",'{"'+"a".repeat(40000)+'":['+"1,".repeat(40)+'2]}');
 bad("Compare lines","none");
 bad("Compare lines","a\n".repeat(1500)+"---\n"+"b\n".repeat(1500));
 bad("CSV profile","a".repeat(262145));
-assert.equal(tools.size,62);
-console.log("PASS 16 additional table, inspection and diff tools.");
+for(const v of ["-1e-999","1e-999"])bad("CSV bar chart","key,value\nA,"+v);
+for(const v of ["9007199254740990.5","0.1234567890123456789"])
+  assert.ok(tools.get("CSV bar chart")("key,value\nA,"+v).endsWith(" "+v));
+const yaml = "JSON to YAML", xml = "JSON to XML";
+const sample = '{"yes":["null",true,null,{},[],{"👋":-0}],"1":9007199254740993}';
+eq(yaml,sample,'"yes":\n  - "null"\n  - true\n  - null\n  - {}\n  - []\n  -\n    "👋": -0\n"1": 9007199254740993');
+eq(yaml,'["a\\nb","\\u0085","\\u0000","---","!!str","!foo","\\u2028"]',
+  '- "a\\nb"\n- "\\u0085"\n- "\\u0000"\n- "---"\n- "!!str"\n- "!foo"\n- "\\u2028"');
+const longKey = "a".repeat(1025);
+eq(yaml,'{"'+longKey+'":1}','? "'+longKey+'"\n: 1');
+eq(yaml,"1.234567890123456789e-300","1.234567890123456789e-300");
+eq(xml,sample,'<object>\n  <array key="yes">\n    <string>null</string>\n    <boolean>true</boolean>\n    <null></null>\n    <object></object>\n    <array></array>\n    <object>\n      <number key="👋">-0</number>\n    </object>\n  </array>\n  <number key="1">9007199254740993</number>\n</object>');
+eq(xml,'{"<\\"&\\t\\n":"<!DOCTYPE X>]]>\\r&","":""}',
+  '<object>\n  <string key="&lt;&quot;&amp;&#9;&#10;">&lt;!DOCTYPE X&gt;]]&gt;&#13;&amp;</string>\n  <string key=""></string>\n</object>');
+eq(xml,"false","<boolean>false</boolean>");
+bad(xml,'"\\u0000"');
+bad(xml,'{"\\uffff":1}');
+for (const name of [yaml,xml]) {
+  bad(name,"[1,]");
+  bad(name,'{"a":1,"\\u0061":2}');
+  bad(name,'"\\ud800"');
+  bad(name,"[".repeat(129)+"]".repeat(129));
+  bad(name," ".repeat(262144)+"1");
+  bad(name,"[".repeat(100)+"0,".repeat(6000)+"0"+"]".repeat(100));
+}
+assert.equal(tools.size,66);
+console.log("PASS 20 additional table, inspection and diff tools.");

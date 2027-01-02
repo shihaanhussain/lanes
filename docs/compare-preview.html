@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Lanes · Compare images preview</title>
+<style>
+@font-face{font-family:Dots;src:url(../web/fonts/LanesDots.ttf)}
+@font-face{font-family:Inter;src:url(../web/fonts/Inter-400-900.woff2)}
+*{box-sizing:border-box}
+body{--bg:#f5f5f4;--card:#fff;--ink:#171719;--line:#dededd;--soft:#64656a;--blue:#1450d0;background:var(--bg);color:var(--ink);margin:0;font:15px Inter,Segoe UI,sans-serif}
+body.dark{--bg:#131416;--ink:#f9fafb;--card:#1f2023;--soft:#b4b6be;--line:#3a3d43;--blue:#9cbaff;color-scheme:dark}
+header,nav,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:16px 4%;background:var(--card);border-bottom:1px solid var(--line)}
+header b,h1{font:26px Dots,monospace;letter-spacing:1px}
+main{width:min(1010px,93%);margin:32px auto}
+h1{font-size:34px;margin:10px 0 15px}h2{font-size:19px;font-weight:600;margin:0}
+p{line-height:1.6;color:var(--soft);margin:8px 0 18px}
+nav{margin:20px 0}button{border-radius:6px;border:1px solid var(--line);font:inherit;color:inherit;background:var(--card);padding:10px 16px;cursor:pointer}
+button[aria-pressed=true],button:hover{color:var(--card);background:var(--ink)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+small,header span,output{font:13px Consolas,monospace;color:var(--soft)}.push{margin-left:auto}
+section{background:var(--card);border-radius:12px;padding:22px 26px}
+footer{margin-top:18px;color:var(--soft);font-size:13px}
+.scene{position:relative;aspect-ratio:960/390;overflow:hidden;border-radius:8px;isolation:isolate}
+.scene svg{position:absolute;inset:0;width:100%;height:100%}
+.before{--sky:url(#dawn);--sun:#fffcec;--ridge:#9aadb8;--rock:#54768b;--shadow:#213d53;--sea:url(#blue);--light:#ebf9ee;--paint:#a94e37}
+.after{--sky:url(#dusk);--sun:#fff1b3;--ridge:#cd7570;--rock:#864d6c;--shadow:#302544;--sea:url(#purple);--light:#ffd282;--paint:#e25030}
+.tag{position:absolute;top:12px;left:12px;padding:5px 9px;border-radius:4px;background:#101326ce;color:white;font:13px Consolas,monospace}
+.right{left:auto;right:12px}
+#split{position:absolute;top:0;bottom:0;left:var(--cut);width:2px;transform:translateX(-50%);background:#fff;box-shadow:0 0 6px #12254566}
+#split:after{content:"↔";background:#fff;color:#191923;border-radius:50%;width:36px;height:36px;position:absolute;left:1px;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;box-shadow:0 1px 10px #10203855;font-size:22px}
+#handle{opacity:0;position:absolute;inset:0;margin:0;width:100%;height:100%;cursor:ew-resize;touch-action:pan-y}
+.scene:has(#handle:focus-visible){outline:3px solid var(--blue);outline-offset:3px}
+#pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#pair .scene{aspect-ratio:4/3}
+#pair .scene svg{position:static;display:block}
+[hidden]{display:none!important}
+.row{margin-top:16px}.row button{padding:7px 12px;font-size:14px}
+#mix{flex:1;min-width:80px;accent-color:var(--blue)}
+output{color:var(--blue);font-variant-numeric:tabular-nums}
+@media(max-width:650px){
+header,nav,.row{gap:7px}main{margin-top:20px}section{padding:14px}h1{font-size:28px}
+button,.row button{font-size:13px;padding:8px}header span:first-of-type{display:none}
+.scene{aspect-ratio:1.78}.tag{font-size:11px;top:7px;left:7px}.right{left:auto;right:7px}
+#pair{grid-template-columns:1fr;gap:8px}#pair .scene{aspect-ratio:2}
+.row output{width:100%}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="dawn" x2="0" y2="1"><stop stop-color="#739bba"/><stop offset=".66" stop-color="#cadee3"/><stop offset="1" stop-color="#fff0cf"/></linearGradient>
+<linearGradient id="dusk" x2="0" y2="1"><stop stop-color="#654566"/><stop offset=".46" stop-color="#e47c68"/><stop offset="1" stop-color="#ffcc7b"/></linearGradient>
+<linearGradient id="blue" x2="0" y2="1"><stop stop-color="#8bbed0"/><stop offset="1" stop-color="#255470"/></linearGradient>
+<linearGradient id="purple" x2="0" y2="1"><stop stop-color="#e6987b"/><stop offset=".5" stop-color="#945571"/><stop offset="1" stop-color="#432e57"/></linearGradient>
+<path id="pine" d="M0 0l-11 25 5-2-10 21 8-3-13 23h18v12h6V64h18L8 41l8 3L6 23l5 2Z"/>
+<path id="gull" d="M0 1Q7-2 12 5Q17-3 25 0Q16 1 12 9Q7 2 0 1"/>
+<g id="coast">
+<path fill="var(--sky)" d="M0 0h960v244H0z"/>
+<circle cx="672" cy="133" r="76" fill="var(--sun)" opacity=".11"/>
+<circle cx="672" cy="133" r="53" fill="var(--sun)"/>
+<g fill="#fff" opacity=".29"><path d="M0 40l143 8 77 12H0zM382 76l150-7 76 9zM939 80l-212 26h233zM529 145l103-8 114 8z"/><path d="M65 101l109-9 132 12zM516 42l149-7-52 8z"/></g>
+<path fill="var(--ridge)" d="M0 153l64-20 74 29 50-14 83 29 114-42 68 26 70-14 83 36 115-28 35 12 76-43 48 13 80-51v163H0Z"/>
+<path fill="var(--rock)" d="M0 194l99-25 135 3 75 32 64-23 89 28 65-12 58 26 55-8 49 6 121-51 68 12 82-44v110H0Z"/>
+<path fill="var(--sea)" d="M0 233h960v157H0z"/>
+<path fill="var(--light)" opacity=".7" d="M573 236h196l-49 4h-86l-23 2h90l47 4-167 1 31 3h121l-26 4h-73l-44 5 112 2-16 4h-64l-38 4 155 3-61 4h-38l-21 4h98l-15 4h-79l-27 4 136 2-63 5h-48l-37 6 173 1-26 3h-71l-16 6h-65l13 3 127 2-37 3h-70l-52 6h157l-30 4h-67l-25 6h-33l29 4h108l-40 3h-61l-31 5h81l42 5-106 3 8 4h70l-22 4h-90l-54 6 157 2-93 5 9 4h69l-47 5h-60z"/>
+<g fill="none" stroke="var(--light)" opacity=".5" stroke-linecap="round" stroke-width="2">
+<path d="M82 273h195m55 0h44m45-26h107m224 7h126m-71 17h44M297 309h132m36 0h70m181 15h108m-610 24h224m40 0h37m-179 26h142m199-8h110"/>
+<path stroke-width="4" d="M460 283h88m-281 45h75m51 0h89m302-34h86M153 361h160m204 3h34"/></g>
+<g fill="var(--shadow)">
+<use href="#gull" transform="translate(396 102) rotate(11)"/>
+<use href="#gull" transform="translate(438 86) scale(.7) rotate(-12)"/>
+<use href="#gull" transform="translate(455 116) scale(.52)"/>
+<path d="M0 144l81 28 44 28 87-10 87 15 46 11 8 14 55 7 28 22H298l-28 12H76L0 297Z"/>
+<use href="#pine" transform="translate(44 91) scale(1.3)"/><use href="#pine" x="80" y="106"/><use href="#pine" x="108" y="133"/><use href="#pine" x="153" y="145"/>
+<use href="#pine" transform="translate(315 170) scale(.6)"/>
+<path d="M960 270l-60 19-41 38-38 1-12 15-40 1-67 46h258z"/>
+<use href="#pine" transform="translate(891 197) scale(1.6)"/><use href="#pine" transform="translate(941 118) scale(2.4)"/>
+<use href="#pine" x="843" y="267"/>
+<path d="M0 299l40 26 89 19 58 46H0z"/>
+</g>
+<g transform="translate(231 72)">
+<path fill="#fff5d9" d="M-12 43h24l9 87h-42z"/>
+<path fill="var(--paint)" d="M-15 65h30l2 20h-34zM-19 102h38l2 22h-42z"/>
+<path fill="var(--shadow)" opacity=".28" d="M-12 43H0l-3 87h-18z"/>
+<path fill="var(--shadow)" d="M-19 42h38v5h-38zM-12 22h24v20h-24zM-17 22L0 9l17 13zM-1 1h2v11h-2zM-3 91h6v8h-6zM-3 52h6v8h-6z"/>
+<path fill="#ffe282" d="M-9 25H9v14H-9z"/><path fill="#fff8d5" d="M6 25l104-22v39L6 39z" opacity=".28"/>
+<path fill="#f7dfb8" d="M18 111h37v21H18z"/><path fill="var(--paint)" d="M13 112l21-13 26 13z"/><path fill="var(--shadow)" d="M41 118h7v14h-7z"/>
+</g>
+<g transform="translate(555 279)">
+<path fill="var(--shadow)" d="M-29 0h54l-8 7h-38zM-1-51h2V0h-2z"/>
+<path fill="#fff5d9" d="M-4-46v42h-23zM4-35L21-4H4z"/>
+<path fill="var(--paint)" d="M1-51l14 4-14 3z"/>
+<path fill="var(--shadow)" opacity=".42" d="M-25 10h51l-8 3h-31l9 4h-24z"/>
+</g>
+</g>
+</defs>
+</svg>
+<header><b>LANES</b><span>FILES / IMAGES</span><span class="push">DESIGN PREVIEW</span><button id="theme">Dark mode</button></header>
+<main>
+<small>ILLUSTRATIVE SAMPLE · LIGHTHOUSE BAY</small>
+<h1>COMPARE IMAGES</h1>
+<p>Explore a cool original and a warmer edit of the same coastline.</p>
+<nav aria-label="Compare designs">
+<button>A · Split view</button><button>B · Side by side</button><button>C · Overlay</button>
+</nav>
+<section aria-labelledby="heading">
+<h2 id="heading"></h2><p id="help"></p>
+<div id="stage" class="scene">
+<svg class="before" viewBox="0 0 960 390" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Original blue coast with a lighthouse, sailboat and sun"><use href="#coast"/></svg>
+<svg class="after" viewBox="0 0 960 390" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Edited coast at sunset"><use href="#coast"/></svg>
+<div id="labels"><span class="tag">Original</span><span class="tag right">Edited</span></div>
+<div id="split"></div>
+<input type="range" min="0" max="100" value="50" id="handle" aria-label="Split position" aria-describedby="help">
+</div>
+<div id="pair" hidden>
+<div class="scene"><svg class="before" viewBox="0 0 960 390" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Original in cool blue"><use href="#coast"/></svg><span class="tag">Original</span></div>
+<div class="scene"><svg class="after" viewBox="0 0 960 390" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Edit in warm orange"><use href="#coast"/></svg><span class="tag">Edited</span></div>
+</div>
+<div class="row" id="wipe"><button id="center">Center divider</button><output class="push" for="handle"></output></div>
+<div class="row" id="detail" hidden><button>Bay</button><button>Lighthouse</button><button>Boat</button><button>Sun</button><output class="push"></output></div>
+<div class="row" id="blend" hidden><button id="original">Original</button><input id="mix" type="range" min="0" max="100" value="65" aria-label="Edited image opacity"><button id="edited">Edited</button><output for="mix"></output></div>
+</section>
+<footer><span id="summary" role="status"></span><button id="reset" class="push">Reset preview</button></footer>
+<p><small>Illustrative concepts only. This preview uses built-in artwork and never opens or changes your files.</small></p>
+</main>
+<script>
+const $=s=>document.querySelector(s), all=s=>Array.from(document.querySelectorAll(s));
+const concepts=[
+  ["Slide across the scene","Drag across the picture or focus the divider and press the arrow keys.","A · Reveal changes along one edge."],
+  ["Inspect matching details","Choose a landmark to zoom both views to the same spot.","B · Compare aligned crops."],
+  ["Blend the two versions","Adjust how much of the edit shows through. Use the end buttons to switch instantly.","C · Check color changes across the whole image."]
+];
+const crops=["0 0 960 390","111 42 240 180","435 171 240 180","552 43 240 180"];
+let view=0;
+function update(){
+  const cut=+$("#handle").value, mix=+$("#mix").value;
+  $("#stage").style.setProperty("--cut",cut+"%");
+  $("#stage .after").style.clipPath=view===0?"inset(0 0 0 "+cut+"%)":"none";
+  $("#stage .after").style.opacity=view===2?mix/100:1;
+  $("#wipe output").textContent=cut+"% original · "+(100-cut)+"% edited";
+  $("#blend output").textContent=mix+"% edited";
+  $("#handle").setAttribute("aria-valuetext",$("#wipe output").textContent);
+  $("#mix").setAttribute("aria-valuetext",$("#blend output").textContent);
+  $("#labels .tag").hidden=cut<24;
+  $("#labels .right").hidden=cut>76;
+}
+function crop(index){
+  all("#detail button").forEach((button,i)=>button.setAttribute("aria-pressed",index===i));
+  all("#pair svg").forEach(svg=>svg.setAttribute("viewBox",crops[index]));
+  $("#detail output").textContent=index?"4× · Linked views":"1× · Linked views";
+}
+function choose(index){
+  view=index;
+  all("nav button").forEach((button,i)=>button.setAttribute("aria-pressed",view===i));
+  [$("#heading").textContent,$("#help").textContent,$("#summary").textContent]=concepts[view];
+  $("#stage").hidden=view===1;
+  $("#detail").hidden=$("#pair").hidden=view!==1;
+  $("#wipe").hidden=$("#labels").hidden=$("#split").hidden=$("#handle").hidden=view!==0;
+  $("#blend").hidden=view!==2;
+  update();
+}
+all("nav button").forEach((button,i)=>button.onclick=()=>choose(i));
+all("#detail button").forEach((button,i)=>button.onclick=()=>crop(i));
+$("#handle").oninput=$("#mix").oninput=update;
+$("#center").onclick=()=>{$("#handle").value=50;update()};
+$("#original").onclick=()=>{$("#mix").value=0;update()};
+$("#edited").onclick=()=>{$("#mix").value=100;update()};
+$("#theme").onclick=()=>{$("#theme").textContent=document.body.classList.toggle("dark")?"Light mode":"Dark mode"};
+function reset(){
+  $("#handle").value=50;$("#mix").value=65;crop(0);choose(0);
+}
+$("#reset").onclick=reset;
+reset();
+</script>
+</body>
+</html>

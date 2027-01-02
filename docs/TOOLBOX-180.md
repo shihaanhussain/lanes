@@ -1,5 +1,7 @@
 # Toolbox development audit for 1.80
 
+Historical snapshot. Later local development adds CSV bar charts, JSON Schema inference and PDF booklet printing. Run the catalogue test for the current count.
+
 The [public Jellykit directory](https://jellykit.site/tools/) lists 552 tools. The table counts the individual tool headings under each section, because the site's overlapping navigation badges add up to more than 552. Lanes counts unique category and name pairs from `node tests/kit_catalog.cjs --list`. Categories and feature boundaries differ. These are inventory counts, not a percentage of parity. For instance, Lanes already merges PDFs in Files and converts documents in Convert. Neither counts as a Toolbox entry.
 
 | Group | Directory | Lanes 1.78 | This branch | Examples still outside Toolbox |

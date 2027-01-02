@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lanes · Startup preview</title>
+<style>
+@font-face{font-family:Dots;src:url(../web/fonts/LanesDots.ttf)}
+@font-face{font-family:Inter;src:url(../web/fonts/Inter-400-900.woff2)}
+*{box-sizing:border-box}body{--bg:#f5f5f4;--card:#fff;--ink:#171719;--line:#dededd;--soft:#64656a;--blue:#1450d0;background:var(--bg);color:var(--ink);margin:0;font:15px Inter,Segoe UI,sans-serif}
+body.dark{--bg:#131416;--ink:#f9fafb;--card:#1f2023;--soft:#b4b6be;--line:#3a3d43;--blue:#9cbaff}
+header,nav,.row,.bar,footer{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{padding:16px 4%;background:var(--card);border-bottom:1px solid var(--line)}
+header b,h1{font:26px Dots,monospace;letter-spacing:1px}main{width:min(1010px,93%);margin:42px auto}
+nav{margin:22px 0}button,select{border-radius:6px;border:1px solid var(--line);font:inherit;color:inherit;background:var(--card);padding:10px 16px;cursor:pointer}
+button[aria-pressed=true],button:hover{color:var(--card);background:var(--ink)}
+button:focus-visible,select:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+small,header span,.time{font:13px Consolas,monospace;color:var(--soft)}.push{margin-left:auto}
+section{background:var(--card);border-radius:12px;padding:24px 28px}h1{font-size:34px;margin:10px 0 15px}
+h2{font-size:19px;font-weight:600;margin:0}p{line-height:1.6;color:var(--soft);margin:8px 0 20px}
+.row{min-height:83px;padding:12px 0;border-top:1px solid var(--line)}.row strong{display:block;margin-bottom:5px}
+.glyph{display:grid;place-items:center;width:36px;height:36px;border:1px solid var(--line);border-radius:9px;font:22px Dots,monospace}
+.time{width:100px;color:var(--blue)}.split{display:grid;grid-template-columns:minmax(200px,1fr) 1.5fr;gap:30px}
+.split button{display:block;width:100%;text-align:left;margin:6px 0}
+footer{margin-top:22px;color:var(--soft);font-size:13px}.accent{color:var(--blue)}
+@media(max-width:650px){main{margin-top:22px}.split{grid-template-columns:1fr}.time{width:100%}.row{gap:9px}.glyph{display:none}section{padding:16px}nav{gap:6px}button,select{font-size:14px;padding:9px}h1{font-size:28px}}
+</style>
+<header><b>LANES</b><span>APPS / STARTUP</span><span class="push">DESIGN PREVIEW</span><button id="theme">Dark mode</button></header>
+<main><small>WINDOWS SIGN-IN</small><h1>STARTUP APPS</h1>
+<p>Choose when apps open after you sign in. Already running apps are skipped.</p>
+<nav aria-label="Compare designs"><button>A · App list</button><button>B · Timeline</button><button>C · Inspector</button></nav>
+<section id="panel"></section><footer><span id="summary" role="status"></span><button class="push" id="reset">Reset preview</button></footer>
+<p><small>Sample apps only. Changes stay on this page. No Windows settings or files are changed.</small></p></main>
+<script>
+const $=s=>document.querySelector(s), apps=['Notes','Music','Photo library','Team chat'], initial=[0,60,120,30], labels=['At sign-in','After 30 s','After 1 min','After 2 min'], seconds=[0,30,60,120];
+let view=0, selected=1, values=initial.slice();
+function control(i){return '<select class="push" aria-label="Start '+apps[i]+'" data-i="'+i+'">'+seconds.map((v,k)=>'<option value="'+v+'" '+(values[i]===v?'selected':'')+'>'+labels[k]+'</option>').join('')+'</select>'}
+function render(){
+ document.querySelectorAll('nav button').forEach((b,i)=>{b.setAttribute('aria-pressed',view===i);b.onclick=()=>{view=i;render()}});
+ const order=apps.map((_,i)=>i);if(view===1)order.sort((a,b)=>values[a]-values[b]);
+ let head=['Launch timing','Your first two minutes','App details'][view],desc=['Choose a delay beside each app.','Apps are sorted by start time. Change a delay to reorder them.','Select an app to review its current timing and a proposed change.'][view];
+ let rows=order.map(i=>'<div class="row">'+(view===1?'<span class="time">+'+values[i]+' s</span>':'')+'<div class="glyph">'+apps[i][0]+'</div><div><strong>'+apps[i]+'</strong><small>Current user</small></div>'+control(i)+'</div>').join('');
+ if(view===2)rows='<div class="split"><div>'+apps.map((s,i)=>'<button data-select="'+i+'" aria-pressed="'+(i===selected)+'">'+s+'</button>').join('')+'</div><div><div class="row"><strong>'+apps[selected]+'</strong>'+control(selected)+'</div><p>Originally set to open '+labels[seconds.indexOf(initial[selected])].toLowerCase()+'.</p><small>Skip this launch if the app location changes.</small></div></div>';
+ $('#panel').innerHTML='<h2>'+head+'</h2><p>'+desc+'</p>'+rows;
+ $('#summary').textContent=values.filter(v=>v>0).length+' delayed · '+values.filter((v,i)=>v!==initial[i]).length+' changed';
+ document.querySelectorAll('select').forEach(s=>s.onchange=()=>{const i=s.dataset.i;values[i]=+s.value;render();$('[data-i="'+i+'"]').focus()});
+ document.querySelectorAll('[data-select]').forEach(b=>b.onclick=()=>{selected=+b.dataset.select;render();$('[data-select="'+selected+'"]').focus()});
+}
+$('#theme').onclick=()=>{$('#theme').textContent=document.body.classList.toggle('dark')?'Light mode':'Dark mode'};
+$('#reset').onclick=()=>{values=initial.slice();render()};render()
+</script></html>

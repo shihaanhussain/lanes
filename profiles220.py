@@ -136,7 +136,7 @@ def _catalog(fields):
                 current = input_panel.inspect(mousedpi._mouse(fresh=True))
             if current:
                 for slot in current["enabled"]:
-                    rule = dict(slot=slot, device=current["device"], format=current["format"])
+                    rule = dict(slot=slot, **input_panel.identity(current), format=current["format"])
                     mouse_rules[_mouse_value(rule)] = rule
                 choices["mouse"] = {key: f"Onboard slot {rule['slot']}" for key, rule in mouse_rules.items()}
             else:
@@ -149,7 +149,7 @@ def _catalog(fields):
 
 
 def _mouse_value(rule):
-    identity = json.dumps([rule.get(k) for k in ("slot", "device", "format")])
+    identity = json.dumps([rule.get(k) for k in ("slot", "device", "format", "unit") if k in rule])
     return sha256(identity.encode("ascii")).hexdigest()
 
 

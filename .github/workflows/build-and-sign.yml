@@ -14,29 +14,37 @@ on:
 permissions:
   contents: read
 
+env:
+  LANES_REQUESTED_VERSION: ${{ inputs.version }}
+
 jobs:
   test-and-build:
     runs-on: windows-latest
     timeout-minutes: 25
     outputs:
+      zip-sha256: ${{ steps.tested.outputs.zip-sha256 }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Set up Python 3.14
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.14"
           architecture: x64
 
+      - name: Check release version against the selected source
+        run: python -B build/ci_release.py version
+
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: "24"
 
       - name: Install build dependencies
         run: |
           python -m pip install --upgrade pip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (Test-Path build/requirements.txt) { pip install -r build/requirements.txt }
 
       - name: Syntax-check all frontend JS & run JS unit tests
@@ -44,7 +52,15 @@ jobs:
           python -B tests/run_frontend.py
 
       - name: Run full source test suites
-        run: python -B tests/run_checks.py
+        run: python -B tests/run_checks.py --strict --hosted --report=source-results.json
+
+      - name: Preserve source suite verdicts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: source-results
+          path: source-results.json
+          if-no-files-found: error
 
       - name: Build the setup .exe and the zip, then install, update, repair and remove from the .exe
         run: |
@@ -55,9 +71,13 @@ jobs:
       - name: Test ZIP independently
         run: python -B tests/bundle_trial.py (Get-ChildItem dist-out/Lanes-*-win64.zip).FullName
 
+      - name: Record tested ZIP digest
+        id: tested
+        run: python -B build/ci_release.py tested
+
       # The update key stays on the release machine. Sign the ZIP there before publication.
       - name: Keep the ZIP and its checksum alongside the installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lanes-update
           if-no-files-found: error
@@ -68,8 +88,9 @@ jobs:
 
       - name: Upload unsigned artifact for SignPath Foundation ($0 OSS code signing)
         id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
+          if-no-files-found: error
           name: lanes-unsigned
           path: dist-out/Lanes-Setup-*.exe
 
@@ -77,11 +98,21 @@ jobs:
   # Activate after enrolling at https://signpath.org and adding SIGNPATH_API_TOKEN + project variables.
   sign-release:
     needs: test-and-build
-    if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+    permissions:
+      contents: read
+      actions: read
+    if: ${{ vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
       - name: Submit artifact to SignPath Foundation
-        uses: signpath/github-action-submit-signing-request@v1
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb  # v3.3, Node 24
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -91,29 +122,19 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: signed-out
 
-      - name: Verify Authenticode signature & generate SHA-256 checksums
-        run: |
-          Get-ChildItem signed-out\*.exe | ForEach-Object {
-            $sig = Get-AuthenticodeSignature $_.FullName
-            if ($sig.Status -ne 'Valid') { throw "Invalid signature on $($_.Name): $($sig.Status)" }
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$hash  $($_.Name)" | Set-Content "$($_.FullName).sha256" -Encoding ascii
-          }
-
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: lanes-update
           path: update-files
 
-      - name: Include the tested ZIP and verify its checksum
-        run: |
-          $zip = Get-Item update-files/Lanes-*-win64.zip
-          $expected = (Get-Content "$($zip.FullName).sha256" -Raw).Split(" ")[0]
-          if ((Get-FileHash -LiteralPath $zip.FullName).Hash -ne $expected) { throw "ZIP checksum mismatch" }
-          Copy-Item update-files/*.zip* signed-out/
+      - name: Verify signed Setup and tested update ZIP before staging
+        env:
+          LANES_TESTED_ZIP: ${{ needs.test-and-build.outputs.zip-sha256 }}
+        run: python -B build/ci_release.py stage
 
       - name: Upload signed release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lanes-signed
-          path: signed-out/*
+          if-no-files-found: error
+          path: verified-release/*

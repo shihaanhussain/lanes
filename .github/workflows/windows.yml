@@ -7,12 +7,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
           architecture: x64
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "24"
       - run: python -m pip install -r build/requirements.txt
@@ -27,5 +27,7 @@ jobs:
       - name: Build the download that brings its own Python, then install, start and remove it
         run: |
           python -B build/make_bundle.py bundle
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/bundle_trial.py (Get-ChildItem bundle\*.zip).FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tests/bundle_trial.py (Get-ChildItem bundle\Lanes-Setup-*.exe).FullName

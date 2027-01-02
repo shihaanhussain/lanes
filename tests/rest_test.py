@@ -1,4 +1,4 @@
-"""The window in the tray: it is told it is hidden, sleeps, closes after ten minutes, and always comes back.
+"""The window in the tray: it is told it is hidden, sleeps, closes when eligible at 9:55, and always comes back.
 Run: py tests/rest_test.py <source> <scratch>    (--real also uses a real window of its own, off the screen)"""
 import itertools, os, random, re, sys, threading, time
 from pathlib import Path
@@ -13,15 +13,15 @@ def check(name, ok, got=""):
     if not ok: bad.append(name)
 
 # the decision, over every combination
-for phase, away, waiting, keep, can in itertools.product(("shown", "hidden", "asleep", "closed"), (0, 2, 3, 599, 600, 9e9), (0, 1), (0, 1), (0, 1)):
+for phase, away, waiting, keep, can in itertools.product(("shown", "hidden", "asleep", "closed"), (0, 2, 3, 594.99, 595, 599, 600, 9e9), (0, 1), (0, 1), (0, 1)):
     step = wr.next_step(phase, away, waiting, keep, can)
-    if (step == "close" and (keep or waiting or away < 600 or phase in ("shown", "closed"))
+    if (step == "close" and (keep or waiting or away < wr.CLOSE_AFTER or phase in ("shown", "closed"))
             or step == "sleep" and (waiting or phase != "hidden" or not can or away < 3)
             or phase in ("shown", "closed") and step or phase == "asleep" and step == "sleep"):
         check("the rules hold", False, (phase, away, waiting, keep, can, step)); break
 else:
     check("the rules hold", True)
-check("it closes in the end", wr.next_step("asleep", 600, 0, 0) == "close" and wr.next_step("hidden", 600, 0, 0, False) == "close")
+check("it closes in the end", wr.next_step("asleep", 595, 0, 0) == "close" and wr.next_step("hidden", 595, 0, 0, False) == "close")
 
 # the steps, with a stand-in window
 class Ev:

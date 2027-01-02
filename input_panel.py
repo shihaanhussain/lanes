@@ -1,5 +1,6 @@
 """Windows input settings and Logitech onboard profile selection. No flash writes."""
-import ctypes, struct, threading
+import ctypes, hashlib, struct, threading
+from contextlib import suppress
 import mousedpi as hid,store
 import mouse_guard
 
@@ -58,6 +59,30 @@ def packet(mouse,index,op,data=b""):
         raise RuntimeError("The mouse did not confirm this operation. Refresh or close other mouse utilities.")
     return r
 
+def unit_binding(mouse):
+    # A receiver can be paired again with a second mouse of the same model.
+    # Keep HID++ DeviceInformation bytes and Windows paths out of settings.
+    idx=mouse.index(0x0003)
+    unit=packet(mouse,idx,0)[1:5] if idx else None
+    if not unit or unit in (bytes(4), b"\xff"*4):
+        return None
+    identity=[mouse.pid,mouse.dev,getattr(mouse.ch,"path",""),unit.hex()]
+    return hashlib.sha256(repr(identity).encode()).hexdigest()
+
+def identity(profile):
+    return {k:profile[k] for k in ("device","unit") if k in profile}
+
+def same_device(profile,saved):
+    # Model and connection alone suffice only when neither side has a unit ID.
+    return bool(profile and profile.get("device")==saved["device"] and profile.get("unit")==saved.get("unit"))
+
+def missing_saved_unit(profile,saved):
+    return bool(profile and saved and profile.get("unit") and not saved.get("unit")
+                and profile.get("device")==saved.get("device"))
+
+def same_profile(profile,saved):
+    return bool(profile and profile==saved)
+
 def inspect(mouse):
     if not mouse or not (idx:=mouse.index(0x8100)):
         return {}
@@ -85,8 +110,11 @@ def inspect(mouse):
     current=int.from_bytes(packet(mouse,idx,4)[:2],"big") if mode==1 else None
     if mode==1 and current not in slots:
         return {}
-    return dict(mode=mode,slot=current,enabled=slots,count=count,format=descriptor[1],
-                device=[mouse.pid,mouse.dev,mouse.name()],index=idx)
+    profile=dict(mode=mode,slot=current,enabled=slots,count=count,format=descriptor[1],
+                 device=[mouse.pid,mouse.dev,mouse.name()],index=idx)
+    if binding:=unit_binding(mouse):
+        profile["unit"]=binding
+    return profile
 
 def runtime_values(mouse):
     import polling
@@ -99,18 +127,48 @@ def runtime_values(mouse):
     return dict(dpi=list(dpi),hz=q["current"] if q else None)
 
 
+def manual_recovery_note(before,legacy=False):
+    x,y=before["dpi"]
+    hz=f" and {before['hz']} Hz" if before.get("hz") else ""
+    reason="The saved desktop settings have no mouse unit ID." if legacy else "Desktop settings are unconfirmed."
+    return (f"{reason} On the original mouse in Desktop control, "
+            f"check or set X {x} DPI, Y {y} DPI{hz} manually. Choose Refresh rules, then Retry restore to verify.")
+
+
+def defer_legacy_desktop(record):
+    # Never bind an old restore to whichever unit happens to be connected.
+    manual=dict(device=record["device"],before=record["before"],unconfirmed=True,legacy=True)
+    store.put("desktop_mouse_restore",manual)
+    return manual
+
+
 def restore_desktop(mouse,profile):
     import polling
     record=store.get("desktop_mouse_restore")
-    if (not record or record["device"]!=profile.get("device") or profile.get("mode")!=2):
+    if not record:
         return
+    ambiguous=missing_saved_unit(profile,record)
+    if ambiguous and not record.get("unconfirmed"):
+        defer_legacy_desktop(record)
+        raise ValueError(manual_recovery_note(record["before"],legacy=True))
+    if not (same_device(profile,record) or ambiguous) or profile.get("mode")!=2:
+        raise ValueError("Return the original mouse to Desktop control and retry restore.")
     current=runtime_values(mouse)
     before=record["before"]
+    if record.get("unconfirmed") or not record.get("inherited"):
+        # A later reconnect may reflect manual changes. Never adopt those
+        # values as evidence that programming left them behind.
+        if current!=before:
+            raise ValueError(manual_recovery_note(before,record.get("legacy")))
+        store.delete("desktop_mouse_restore")
+        return
     # Only reverse values left behind by the last slot. Preserve unrelated manual edits.
-    inherited=record.get("inherited",current)
-    if current["dpi"]!=before["dpi"] and current["dpi"]==inherited["dpi"]:
+    inherited=record["inherited"]
+    desired=[original if now==set_by_lanes else now
+             for original,now,set_by_lanes in zip(before["dpi"],current["dpi"],inherited["dpi"],strict=True)]
+    if current["dpi"]!=desired:
         mouse_guard.check()
-        if not mouse.set_dpi(*before["dpi"]) or list(mouse.get_dpi() or ())!=before["dpi"]:
+        if not mouse.set_dpi(*desired) or list(mouse.get_dpi() or ())!=desired:
             raise RuntimeError("Desktop DPI restoration not confirmed. Retry restore.")
     if before["hz"] and current["hz"]!=before["hz"] and current["hz"]==inherited["hz"]:
         q=polling.query(mouse)
@@ -119,9 +177,8 @@ def restore_desktop(mouse,profile):
         mouse_guard.check()
         packet(mouse,q["idx"],q["fn"],bytes([q["choices"][before["hz"]]]))
     final=runtime_values(mouse)
-    for k in ("dpi","hz"):
-        if current[k]==inherited[k] and final[k]!=before[k]:
-            raise RuntimeError("Desktop mouse settings not confirmed. Retry restore.")
+    if final["dpi"]!=desired or (current["hz"]==inherited["hz"] and final["hz"]!=before["hz"]):
+        raise RuntimeError("Desktop mouse settings not confirmed. Retry restore.")
     store.delete("desktop_mouse_restore")
 
 
@@ -131,38 +188,53 @@ def select_profile(mouse,old,mode,slot):
         raise ValueError("Choose an enabled profile or desktop control.")
     mouse_guard.check()
     record=store.get("desktop_mouse_restore")
-    if record and record.get("activity"):
+    # Let an explicit profile selection return to Desktop without applying
+    # unverified live values. Only Retry restore can clear this manual journal.
+    if old["mode"]==1 and mode==2 and missing_saved_unit(old,record):
+        record=defer_legacy_desktop(record)
+    manual_return=bool(record and record.get("unconfirmed") and old["mode"]==1 and mode==2
+                       and (same_device(old,record) or missing_saved_unit(old,record)))
+    if manual_return:
+        record=None
+    if record and (record.get("activity") or record.get("unconfirmed") or not same_device(old,record) or old["mode"]==2):
         raise ValueError("End the activity and restore desktop settings before changing slots.")
     if old["mode"]==2 and mode==1 and hasattr(mouse,"get_dpi"):
-        record=dict(device=old["device"],before=runtime_values(mouse))
+        record=dict(**identity(old),before=runtime_values(mouse))
         record["inherited"]=dict(record["before"])
         store.put("desktop_mouse_restore",record)
-    if old["mode"]==1 and mode==2 and record and record["device"]==old["device"]:
+    if old["mode"]==1 and mode==2 and record:
         record["inherited"]=runtime_values(mouse)
         store.put("desktop_mouse_restore",record)
-    if old["mode"]!=mode:
-        mouse_guard.check()
-        packet(mouse,old["index"],1,bytes([mode]))
-    if mode==1 and (old["mode"]!=1 or old["slot"]!=slot):
-        try:
+    mode_sent=False
+    try:
+        if old["mode"]!=mode:
             mouse_guard.check()
-        except mouse_guard.Blocked:
-            # Switching to onboard control already selected the firmware's last
-            # slot. Preserve the actual transition so Undo can check ownership.
-            if old["mode"]!=mode:
+            mode_sent=True
+            packet(mouse,old["index"],1,bytes([mode]))
+        if mode==1 and (old["mode"]!=1 or old["slot"]!=slot):
+            mouse_guard.check()
+            packet(mouse,old["index"],3,struct.pack(">H",slot))
+    except Exception:
+        # Enabling onboard control selects the firmware's last slot immediately.
+        # A lost reply or blocked second write must still leave a usable Undo.
+        if old["mode"]==2 and mode==1 and not mode_sent and record:
+            store.delete("desktop_mouse_restore")
+        elif old["mode"]==2 and mode==1:
+            with suppress(Exception):
                 actual=inspect(mouse)
-                if actual and actual["mode"]==mode and actual["device"]==old["device"]:
+                if same_device(actual,old) and actual["mode"]==mode:
                     pending=store.get("slot_restore")
                     if pending and pending["before"]==old:
                         store.put("slot_restore",dict(before=old,after=actual))
                     elif not pending:
                         store.put("onboard_previous",dict(before=old,after=actual))
-            raise
-        packet(mouse,old["index"],3,struct.pack(">H",slot))
+                elif actual==old and record:
+                    store.delete("desktop_mouse_restore")
+        raise
     now=inspect(mouse)
-    if not now or now["mode"]!=mode or now["slot"]!=slot or now["device"]!=old["device"]:
+    if not same_device(now,old) or now["mode"]!=mode or now["slot"]!=slot:
         raise RuntimeError("Profile change not verified. Check your mouse utility before continuing.")
-    if mode==2:
+    if mode==2 and not manual_return:
         restore_desktop(mouse,now)
     return now
 
@@ -172,10 +244,10 @@ def onboard(expected=None,mode=None,slot=None,undo=False):
         now=inspect(mouse)
         saved=store.get("onboard_previous")
         if expected is not None:
-            if not now or {k:expected.get(k) for k in now}!=now:
+            if not now or expected!=now:
                 raise ValueError("Mouse or profile changed. Refresh first.")
             if undo:
-                if not saved or saved["after"]!=now:
+                if not saved or not same_profile(now,saved["after"]):
                     raise ValueError("Profile changed. Refresh before undo.")
                 mode,slot=saved["before"]["mode"],saved["before"]["slot"]
             if (now["mode"],now["slot"])!=(mode,slot):
@@ -183,7 +255,7 @@ def onboard(expected=None,mode=None,slot=None,undo=False):
                 now=select_profile(mouse,previous,mode,slot)
                 saved=None if undo else dict(before=previous,after=now)
                 store.put("onboard_previous",saved)
-        return dict(profile=now,undo=bool(now and saved and saved["after"]==now))
+        return dict(profile=now,undo=bool(now and saved and same_profile(now,saved["after"])))
 
 def read_sector(mouse,profile,slot):
     import binascii
@@ -213,7 +285,7 @@ def snapshot(expected,slot,compare=False):
         key="mouse_snapshot_"+str(slot)
         if compare:
             old=store.get(key,{})
-            if old.get("device")!=current["device"] or old.get("format")!=current["format"]:
+            if old.get("format")!=current["format"] or not same_device(current,old):
                 raise ValueError("No matching backup for this device and slot.")
             token=uuid.UUID(old["token"]).hex
         else:
@@ -229,5 +301,5 @@ def snapshot(expected,slot,compare=False):
         if not compare:
             if not same:
                 raise ValueError("Backup verification failed.")
-            store.put(key,dict(device=current["device"],format=current["format"],token=token))
+            store.put(key,dict(**identity(current),format=current["format"],token=token))
         return dict(path=str(path),same=same,slot=slot)

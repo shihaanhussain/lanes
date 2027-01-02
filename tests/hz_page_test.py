@@ -192,10 +192,23 @@ try:
     js("document.getElementById('q-hz-undo').click()"); check("Undo gives the old rate back", until("document.getElementById('q-hz-undo').hidden") and shows(60, 60), screen())
     pick(120); until(opened); check("no answer: it goes back by itself and says so", until("!" + opened, WAIT + 8) and shows(60, 60) and until("document.getElementById('q-hz-note').textContent.startsWith('Nobody kept it')", 5), (screen(), text("q-hz-note"))); shot("5-by-itself")
 
-    pick(144); until(opened); time.sleep(1.5)  # the watcher needs a moment to start
-    for _ in range(100):
-        if (Path(os.environ["LANES_HOME"]) / "watcher.json").exists(): break
-        time.sleep(0.1)
+    # The separate no-answer case has already exercised the timer. Require
+    # evidence of the live watcher before starting the short crash trial.
+    import psutil
+    def watching():
+        try:
+            note = json.loads((Path(os.environ["LANES_HOME"]) / "watcher.json").read_text())
+            return (note["of"] == lanes_p.pid and
+                    psutil.Process(note["pid"]).create_time() == note["born"])
+        except (KeyError, OSError, ValueError, psutil.Error):
+            return False
+
+    deadline = time.monotonic() + 10
+    while not watching() and time.monotonic() < deadline:
+        time.sleep(.05)
+    assert watching(), "No live crash watcher for this test instance"
+    pick(144)
+    assert until(opened) and shows(144, 60), (screen(), text("q-hz-note"))
     before = screen(); t0 = time.monotonic(); lanes_p.kill(); lanes_p.wait()
     while screen()["now"] != 60 and time.monotonic() - t0 < 10: time.sleep(0.02)
     took = time.monotonic() - t0

@@ -191,6 +191,53 @@ dump = str(phone._sql("SELECT * FROM phones"))
 check("Lanes keeps no key", A not in dump and B not in dump and A not in str(phone.state()) and "digest" not in str(phone.state()))
 check("both show as connected", all(p["here"] for p in phone.state()["phones"]))
 
+# A remote is a separate one-show desktop grant, even for a fully trusted phone.
+from contextlib import nullcontext
+fake = SimpleNamespace(name="SECRET.pptx", count=3, slide=1)
+fake.position = lambda: fake.slide
+fake.jump = lambda i, allowed: allowed() and setattr(fake, "slide", i)
+S.remote.source = lambda: nullcontext(fake)
+check("no presentation by default", req("/slides", {"action": "prepare"}, key=A)[0] == 403)
+consent = phone.slides("prepare", a)
+check("only the desktop sees a pending consent", "slides" not in req("/now", key=A)[1])
+check("desktop approves one phone", phone.slides("approve", a, consent["grant"], "pad").get("ok"))
+def wait_slide(index):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        current = req("/now", key=A)[1].get("slides", {})
+        if current.get("slide") == index:
+            return current
+        time.sleep(.02)
+    raise AssertionError("remote did not synchronize")
+current = wait_slide(1)
+check("no name or notes shared in pad", "SECRET" not in str(current))
+move = dict(grant=current["grant"], revision=current["revision"], target=2)
+check("another phone cannot use the grant", "slides" not in req("/now", key=B)[1] and req("/slides", move, key=B)[0] == 403)
+check("no arbitrary actions", req("/slides", dict(move, keys="Enter"), key=A)[0] == 403)
+check("authorized slide changes once", req("/slides", move, key=A)[0] == 200 and wait_slide(2) and req("/slides", move, key=A)[0] == 403)
+check("phone can revoke", req("/slides", {"grant":current["grant"], "stop":True}, key=A)[0] == 200 and "slides" not in req("/now", key=A)[1])
+
+S.remote.worker.join(2)
+consent = phone.slides("prepare", a)
+assert phone.slides("approve", a, consent["grant"], "pad").get("ok")
+wait_slide(2)
+def revoke_during_sound(api):
+    S.remote.stop(a)
+    return {}
+with patch.object(S.watch, "read", revoke_during_sound):
+    check("revocation during status collection wins", "slides" not in req("/now", key=A)[1])
+
+S.remote.worker.join(2)
+consent = phone.slides("prepare", a)
+assert phone.slides("approve", a, consent["grant"], "pad").get("ok")
+wait_slide(2)
+with patch.object(phone, "_sql", side_effect=RuntimeError("simulated database failure")):
+    try:
+        phone.remove(a)
+    except RuntimeError:
+        pass
+    check("remote revoked even when removal fails", S.remote.state(a) is None)
+
 # what each may see and do
 st, n, _ = req("/now", key=A)
 check("the first phone sees everything it may", st == 200 and n["mode"] == "Music" and n["sound"]["title"] == "Clair de lune" and n["sound"]["volume"] == 42 and n["kpi"]["cpu"] == 7 and [j["title"] for j in n["jobs"]] == ["Download"], n)

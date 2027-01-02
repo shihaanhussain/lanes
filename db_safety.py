@@ -1,11 +1,12 @@
 """Verify a self-contained snapshot before any upgrade touches an existing database."""
 import errno
+import hashlib
 import os
 import sqlite3
 import shutil
 import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 SCHEMA_VERSION = 1
@@ -16,6 +17,14 @@ def check_version(con):
     if not 0 <= version <= SCHEMA_VERSION:
         raise ValueError("This database needs a newer version of Lanes.")
     return version
+
+
+def snapshot_digest(stream, check):
+    digest = hashlib.sha256()
+    while block := stream.read(1024 * 1024):
+        check()
+        digest.update(block)
+    return digest.digest()
 
 
 def before_upgrade(db=None, *, cancelled=None, publish=None, restore_size=None):
@@ -31,7 +40,11 @@ def before_upgrade(db=None, *, cancelled=None, publish=None, restore_size=None):
     with tempfile.NamedTemporaryFile(prefix=time.strftime(prefix + "%Y%m%d-%H%M%S-"),
                                      suffix=".tmp", dir=directory, delete=False) as tmp:
         part = Path(tmp.name)
+        if publish:
+            created = os.fstat(tmp.fileno())
+            identity = (created.st_dev, created.st_ino)
     dest = part.with_suffix(".db")
+    published = False
     try:
         deadline = time.monotonic() + 45
         def check_deadline():
@@ -65,22 +78,49 @@ def before_upgrade(db=None, *, cancelled=None, publish=None, restore_size=None):
                 progress.last = None
             src.backup(out, pages=256, progress=progress)
             out.execute("PRAGMA journal_mode=DELETE")
-            if cancelled:
-                def stop_verification():
-                    return int(cancelled() or time.monotonic() > deadline)
-                out.set_progress_handler(stop_verification, 1000)
-            if out.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-                raise ValueError("Backup verification failed. The update was stopped.")
-            out.execute("SELECT key,value,updated FROM settings LIMIT 0")
-            out.execute("SELECT start,end,profile,game,data FROM sessions LIMIT 0")
+            if publish:
+                # Bind the bytes undergoing quick_check to the final handle.
+                with part.open("rb") as stream:
+                    fingerprint = snapshot_digest(stream, check_deadline)
+            # The backup writer can return cached pages even if the disk file
+            # was damaged. Validate scheduled snapshots using a new reader.
+            reader = (closing(sqlite3.connect(part.as_uri() + "?mode=ro&immutable=1", uri=True))
+                      if publish else nullcontext(out))
+            with reader as snapshot:
+                if cancelled:
+                    def stop_verification():
+                        return int(cancelled() or time.monotonic() > deadline)
+                    snapshot.set_progress_handler(stop_verification, 1000)
+                if snapshot.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                    raise ValueError("Backup verification failed. The update was stopped.")
+                snapshot.execute("SELECT key,value,updated FROM settings LIMIT 0")
+                snapshot.execute("SELECT start,end,profile,game,data FROM sessions LIMIT 0")
+            if publish:
+                verified = part.lstat()
+                if (verified.st_dev, verified.st_ino) != identity:
+                    raise OSError("The snapshot file changed during verification.")
         if cancelled:
             check_deadline()
         if publish:
-            publish(part, dest)
+            publish(part, dest, (identity, fingerprint, check_deadline))
         else:
             part.rename(dest)
+        published = True
         return dest
     except sqlite3.Error as exc:
         raise ValueError("The Lanes database could not be backed up. The update was stopped.") from exc
     finally:
-        part.unlink(missing_ok=True)
+        if publish and not published:
+            # Only discard the file we made. A replacement at the same path
+            # belongs to someone else even if publication failed.
+            import file_power as fp
+            import msvcrt
+            try:
+                with fp._file_stream(part, fp._READ | fp._DELETE, 0, fp._OPEN_EXISTING, "rb") as stream:
+                    info = os.fstat(stream.fileno())
+                    if (info.st_dev, info.st_ino) == identity and not fp._discard(msvcrt.get_osfhandle(stream.fileno())):
+                        raise OSError("Could not remove the incomplete backup.")
+            except FileNotFoundError:
+                pass
+        elif not publish:
+            part.unlink(missing_ok=True)

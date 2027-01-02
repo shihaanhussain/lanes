@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Lanes Ad Filter</title>
+<link rel="stylesheet" href="filter.css">
+<header><span class="dots">Lanes</span>
+<label>Layout
+<select id="layout">
+<option value="a">A · Toolbar popup</option>
+<option value="b" selected>B · Site panel</option>
+<option value="c">C · Dashboard</option>
+</select></label></header>
+<main>
+<div class="row"><h1>Ad filter</h1>
+<button role="switch" aria-label="Filter ads in this browser" aria-checked="false" id="toggle" disabled>Off</button></div>
+<section id="site">
+<strong id="host"></strong>
+<div class="row"><span id="state">Checking rules…</span><button id="except" disabled>Allow ads here</button></div>
+<small id="scope"></small>
+</section>
+<section id="report">
+<span id="number" class="dots">–</span>
+<span id="label">Blocked requests in this tab</span>
+<div id="breakdown"></div>
+</section>
+<section id="exceptions" hidden>
+<h2>Site exceptions</h2>
+<small>These sites and their subdomains can show ads.</small>
+<div id="list"></div>
+</section>
+<p id="status" role="status"></p>
+<button id="reset" type="button" hidden>Discard unreadable exceptions and start empty</button>
+<details><summary>What gets filtered?</summary>
+<p>When on, this add-on blocks third-party scripts, images, frames, media, data requests, pings and embedded objects from these domains and their subdomains. Fonts, stylesheets and direct visits stay available. Ads from other sources can still appear.</p>
+<p>Counts come from browser rule matches for the current tab and may include earlier pages. They count requests, not individual ads. No browsing history is saved by Lanes.</p>
+<p>Use Dashboard to remove exceptions. Saved choices stay on this device even when filtering is off.</p>
+<div id="domains"></div>
+</details>
+</main>
+<script src="filter.js"></script>
+</html>

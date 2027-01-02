@@ -6,7 +6,7 @@ const phTo = () => PH.s.phones.find(p => p.id === PH.to) || PH.s.phones[0], phNa
 const phIcon = n => icon(/\.(jpe?g|png|gif|webp|heic|avif)$/i.test(n) ? "image" : /\.(mp4|mov|mkv|webm|avi)$/i.test(n) ? "film" : /\.(mp3|m4a|flac|wav|ogg)$/i.test(n) ? "music" : "file");
 const phBtn = (d, name, kind = "ghost", id = "") => `<button class="btn ${kind}" data-do="${d}"${id ? ` data-id="${esc(id)}"` : ""}>${name}</button>`;
 const phSwitches = on => `<div class="ph-rights">${PH_RIGHTS.map(([k, name]) => `<label><span>${name}</span><span class="switch"><input type="checkbox" data-right="${k}" ${on.includes(k) ? "checked" : ""}><span></span></span></label>`).join("")}</div>`;
-const phCan = p => { const has = PH_RIGHTS.filter(r => p.rights.includes(r[0])).length; return (has === 5 ? "Can do everything here" : !has ? "Can only send files, after asking" : `${has} of 5 things allowed`) + (p.rights.includes("files") || !has ? "." : ". Asks before it sends a file."); };
+const phCan = p => { const has = PH_RIGHTS.filter(r => p.rights.includes(r[0])).length; return (has === 5 ? "All five standing permissions" : !has ? "Can only send files, after asking" : `${has} of 5 things allowed`) + (p.rights.includes("files") || !has ? "." : ". Asks before it sends a file."); };
 function phFile(f, out) {
   const pct = f.size ? Math.min(100, (f.done || 0) / f.size * 100) : 0, many = PH.s.phones.length > 1, who = many ? phName(f.phone) + ", " : "";
   const note = { waiting: `Press Save on ${esc(phName(f.phone))}`, done: esc(`${who}${ago(f.at)}, ${fmtB(f.size)}`), stopped: "Stopped", failed: "Didn't arrive. Send it again from the phone.", gone: "That file isn't there any more" }[f.state];
@@ -24,7 +24,9 @@ function phMain() {
     : `<h2>To this PC</h2><p>${s.ready ? "Send from the phone, and it lands in " + esc(s.folder) : esc(phWhy()[0])}</p>${!s.ready && s.why === "public" ? phBtn("network", "Open network settings", "ph-yes") : ""}`);
   $("#ph-in").classList.toggle("asks", !!q);
   put($("#ph-outs"), rows(s.out, true, "Nothing sent yet.")); put($("#ph-ins"), rows(s.in, false, "Nothing has arrived yet."));
-  put($("#ph-list"), s.phones.map(p => `<div class="ph-r"><span class="ap-ic">${icon("phone")}</span><div class="n"><b>${esc(p.name)}</b><small>${p.here ? "Connected" : "Away"}. ${phCan(p)}</small></div>${phBtn("edit", "Change", "sm ghost", p.id)}</div>`).join(""));
+  const live = s.slides;
+  const remote = live ? `<div class="ph-r"><div class="n"><b>Presentation remote · ${esc(phName(live.owner))}</b><small>${esc(live.name)} · Stops after two minutes without a slide change</small></div>${phBtn("endSlides", "Stop remote", "sm ghost", live.grant)}</div>` : s.ready ? `<p class="tr-note">To present, open one saved PowerPoint deck as read-only, start the full show, then choose Present on a connected phone’s row.</p>` : "";
+  put($("#ph-list"), remote + s.phones.map(p => `<div class="ph-r"><span class="ap-ic">${icon("phone")}</span><div class="n"><b>${esc(p.name)}</b><small>${p.here ? "Connected" : "Away"}. ${phCan(p)}</small></div>${!live && s.ready ? phBtn("slides", "Present…", "sm ghost", p.id) : ""}${phBtn("edit", "Change", "sm ghost", p.id)}</div>`).join(""));
 }
 const phWhy = () => ({ public: ["Windows calls this network public, so phones can't connect.", "If this is your home network, open network settings, choose your connection, and pick Private network. Lanes carries on by itself."],
   none: ["This PC isn't on a home network right now.", "Join your home Wi-Fi or plug in its cable. Lanes carries on by itself."], taken: ["Another program is using the phone page's place.", "Restart the PC, then open Lanes first."],
@@ -88,6 +90,21 @@ const phDo = {
   yes: async () => { const ask = PH.s?.ask; if (!ask) return; if (!await call("phone_answer", ask.id, true)) toast("The phone stopped waiting."); }, no: () => { const ask = PH.s?.ask; if (ask) return call("phone_answer", ask.id, false); },
   halt: b => call("phone_halt", b.dataset.id), edit: b => { PH.edit = b.dataset.id; },
   show: async b => { const why = await call("phone_show", b.dataset.id); if (why) toast(why); }, clear: () => call("phone_clear"),
+  async slides(b) {
+    const owner = b.dataset.id, name = phName(owner);
+    const r = await call("phone_slides", "prepare", owner, "", "");
+    if (!r?.grant) return toast(r?.why || "Couldn't find PowerPoint.", 6000);
+    const options = ["A · Thumb pad (numbers only)", "B · Speaker cues (notes and titles)", "C · Slide grid (all titles and jump)"];
+    const answer = await modal({ title: `Allow ${name} to change slides?`, body: `Only “${r.name}” (${r.count} slides). Stop on either device. Access ends after two minutes without a slide change. Only share notes with a phone you trust.`,
+      fields: [{ type: "select", label: "What the phone can see", options }], ok: "Allow once" });
+    const layout = answer && ["pad", "cues", "grid"][options.indexOf(answer[0])];
+    const result = await call("phone_slides", layout ? "approve" : "stop", owner, r.grant, layout || "");
+    if (layout) toast(result?.ok ? "Remote enabled. Refresh the phone page if the controls are missing." : result?.why || "Remote unavailable.");
+  },
+  async endSlides(b) {
+    const live = PH.s.slides;
+    if (live && live.grant === b.dataset.id) await call("phone_slides", "stop", live.owner, live.grant, "");
+  },
   async rename() { const p = PH.s?.phones.find(x => x.id === PH.edit); if (!p) return; const r = await modal({ title: "Rename this phone", fields: [{ label: "Name", value: p.name }], ok: "Rename" }); if (r && !await call("phone_rename", p.id, r[0])) toast("Use up to 40 letters, numbers and spaces."); },
   async remove() { const p = PH.s?.phones.find(x => x.id === PH.edit); if (!p) return; if (!await modal({ title: `Remove ${p.name}?`, body: "It can't connect any more, and its list here is cleared. Files that already arrived stay.", ok: "Remove", danger: true })) return; await call("phone_remove", p.id); PH.edit = ""; },
 };

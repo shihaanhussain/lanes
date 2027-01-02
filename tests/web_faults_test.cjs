@@ -576,22 +576,36 @@ async function runAll() {
     const slice = appJs.slice(appJs.indexOf("const $ ="), appJs.indexOf("// ---------- small UI"))
       + "\nconst setVal = (el, v) => { if (el.dataset.v !== v) { el.dataset.v = v; el.innerHTML = v; } };"
       + "\nconst rate = b => b + ' B/s'; const fmtB = b => b + ' B';"
-      + "\nlet NOW = null, NET_RATE = [100, 50]; const Top = { numbers() {} };"
+      + "\nlet NOW = null, NET_RATE = [100, 50]; const Top = { numbers() { document.rates = NET_RATE; } };"
       + "\n" + appJs.slice(appJs.indexOf("function nextLine"), appJs.indexOf("async function loadNow"))
       + "\nfunction setState(s, n, r){ S = s; NOW = n; NET_RATE = r; }";
     const ctx = { document: doc, window: null };
     ctx.window = ctx;
     vm.runInNewContext(slice, ctx);
-    ctx.setState({ armed: "Gaming", live: true, modes: [] }, { vib: { on: false }, up: 3600 }, [100, 50]);
+    ctx.setState({ armed: "Gaming", live: true, modes: [] }, { vib: { on: false }, up: 3600, loose: 3 }, [100, 50]);
+    ctx.renderNow();
+    assert.equal(doc.querySelector("#now").childElementCount, 0, "closed All tools does not build hidden chips");
+    assert.match(doc.querySelector("#h-note").textContent, /3 loose files/);
+    assert.deepEqual(doc.rates, [100, 50], "Home rates remain current");
+    doc.querySelector(".app").classList.add("tools-on");
     ctx.renderNow();
     const chip = doc.querySelector('[data-now="mode"]');
     chip.focus();
     ctx.setState({ armed: "Gaming", live: true, modes: [] }, { vib: { on: false }, up: 3600 }, [250, 90]);
     ctx.renderNow();
     assert.equal(doc.activeElement.dataset.now, "mode", "focus must stay on Mode chip when network rate redraws #now");
+    assert.match(doc.querySelector("#now").textContent, /250 B/);
+    doc.querySelector(".app").classList.remove("tools-on");
+    const before = doc.querySelector('[data-now="mode"]');
+    ctx.setState({ armed: null }, { vib: { on: false }, up: 3600 }, [300, 90]);
+    ctx.renderNow();
+    assert.equal(doc.querySelector('[data-now="mode"]'), before);
+    doc.querySelector(".app").classList.add("tools-on");
+    ctx.renderNow();
+    assert.match(doc.querySelector("#now").textContent, /No mode.*300 B/);
   });
 
-  await test("F07", "Downloads countdown and recovery buttons support focus across redraws", async () => {
+  function downloadFixture() {
     const doc = new FakeDoc();
     doc.body.innerHTML = `<div id="v-search"><input id="fd-q"><div id="fd-list"></div><button id="fd-add"></button><div id="fd-roots"></div><input id="fd-pics"><button id="fd-update"></button><button id="fd-clear"></button><div id="fd-sub"></div><div id="fd-now"></div><div id="fd-size"></div></div>
       <div id="v-downloads"><input id="dl-url"><button id="dl-look"></button><button id="dl-page"></button><div id="dl-got"></div><span id="dl-folder"></span><button id="dl-pick"></button><div id="dl-tools"></div><span id="dl-ver"></span><button id="dl-update"></button><button id="dl-all"></button><select id="dl-limit"></select><select id="dl-game"></select><select id="dl-after"></select><div id="dl-power"></div><div id="dl-list"></div></div>`;
@@ -607,6 +621,121 @@ async function runAll() {
     ctx.window = ctx;
     runExpose(readWeb("find.js"), ctx, ["DL"], "find.js");
     ctx.DL.s = { folder: "C:\\DL", helper: {}, ffmpeg: true, js: true, version: "1", limits: [0], limit: 0, game: "slow", after: "off", sleep: true, power: { what: "off", left: 50 }, jobs: [] };
+    return { doc, ctx };
+  }
+
+  await test("F07a", "Instagram opens only on request and queues only the chosen video", async () => {
+    const { doc, ctx } = downloadFixture();
+    ctx.DL.s.formats = { video: ["mp4"] };
+    const $ = selector => doc.querySelector(selector), url = "https://www.instagram.com/p/example/";
+    const calls = [], failure = { instagram: true, error: "Play the video first.", canWatch: true };
+    const videos = { instagram: true, watched: true, list: true, title: "Post", ref: url,
+      items: [{ title: "One", url: "https://example.org/a" }, { title: "Two", url: "https://example.org/b" }] };
+    ctx.call = async (...args) => {
+      calls.push(args);
+      return args[0] === "dl_probe" ? failure : args[0] === "dl_watch" ? videos : "";
+    };
+    $("#dl-url").value = url;
+    await ctx.dlLook();
+    assert.deepEqual(calls, [["dl_probe", url]]);
+    assert.equal($("#dl-watch").textContent, "Open Instagram");
+    $("#dl-watch").click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls[1], ["dl_watch", url]);
+    assert.match($("#dl-got").textContent, /Instagram post.*2 videos/);
+    assert.doesNotMatch($("#dl-got").textContent, /Playlist|Play the video first/);
+    const choices = doc.querySelectorAll("[data-dl-i]");
+    assert.equal(choices.length, 2);
+    choices[0].checked = false;
+    choices[0].dispatchEvent({ type: "change" });
+    assert.equal($("#dl-add").disabled, true);
+    choices[1].checked = true;
+    choices[1].dispatchEvent({ type: "change" });
+    assert.equal(calls.length, 2);
+    $("#dl-kind").value = "best";
+    $("#dl-fmt").value = "mp4";
+    $("#dl-add").click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.slice(2), [["dl_add", videos.items[1].url, "best", "Two", "mp4", "", true, 0, false, url]]);
+  });
+
+  await test("F07b", "Blocked links and superseded Instagram replies cannot reopen the previous post", async () => {
+    const { doc, ctx } = downloadFixture();
+    const input = doc.querySelector("#dl-url"), button = () => doc.querySelector("#dl-watch");
+    input.value = "https://www.instagram.com/p/example/";
+    for (const flags of [{ instagram: true, canWatch: false }, { instagram: true }, { canWatch: false }]) {
+      ctx.call = async () => ({ error: "Unavailable", ...flags });
+      await ctx.dlLook();
+      assert.equal(button(), null);
+    }
+    ctx.call = async () => ({ error: "Unavailable", instagram: true, canWatch: true });
+    await ctx.dlLook();
+    let finish;
+    ctx.call = () => new Promise(resolve => { finish = resolve; });
+    button().click();
+    input.value = "https://example.org/new";
+    input.dispatchEvent({ type: "input" });
+    assert.equal(doc.querySelector("#dl-got").textContent, "");
+    ctx.call = async () => ({ error: "New lookup" });
+    await ctx.dlLook();
+    finish({ error: "Old lookup", instagram: true, canWatch: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(button().textContent, "Open the site");
+    assert.equal(ctx.DL.got.error, "New lookup");
+  });
+
+  await test("F07c", "An expired Instagram job opens a fresh lookup without resuming the old address", async () => {
+    for(const state of ["failed","cancelled"]){
+      const {doc,ctx}=downloadFixture();
+      const url="https://www.instagram.com/p/example/";
+      const job={id:"a1",url,title:"Instagram video",kind:"best",fmt:"original",state,lookup_post:true};
+      ctx.DL.s.jobs=[job];
+      const calls=[];
+      ctx.call=async (...args)=>{calls.push(args);return {error:"Unavailable",instagram:true,canWatch:true};};
+      ctx.renderDl();
+      const control=doc.querySelector("[data-dl-go]");
+      assert.equal(control.textContent,"Look up post again");
+      control.click();
+      assert.deepEqual(calls,[["dl_probe",url]]);
+      assert.equal(doc.getElementById("dl-url").value,url);
+    }
+  });
+
+  await test("F07d", "Instagram offers a fresh post lookup even while an old video address is cached", async () => {
+    const {doc,ctx}=downloadFixture();
+    const url="https://www.instagram.com/p/example/";
+    ctx.DL.s.jobs=[{id:"a2",url,title:"Instagram video",kind:"best",fmt:"original",state:"failed",refresh_post:true}];
+    const calls=[];
+    ctx.call=async (...args)=>{calls.push(args);return {error:"Unavailable",instagram:true,canWatch:true};};
+    ctx.renderDl();
+    assert.equal(doc.querySelector("[data-dl-go]").textContent,"Try again");
+    doc.querySelector("[data-dl-post]").click();
+    assert.deepEqual(calls,[["dl_probe",url]]);
+    assert.equal(doc.getElementById("dl-url").value,url);
+  });
+
+  await test("F07e", "Public Instagram carousel sends the permalink for direct media only", async () => {
+    const {doc,ctx}=downloadFixture();
+    ctx.DL.s.formats={video:["mp4"]};
+    const url="https://www.instagram.com/p/example/",clip="https://media.cdninstagram.com/item.mp4?token=synthetic";
+    const child="https://www.instagram.com/p/child/",calls=[];
+    ctx.call=async (...args)=>{
+      calls.push(args);
+      return args[0]==="dl_probe" ? {instagram:true,list:true,title:"Instagram post",url,
+        items:[{title:"First",url:clip,ref:url},{title:"Second",url:child}]} : "";
+    };
+    doc.querySelector("#dl-url").value=url;
+    await ctx.dlLook();
+    assert.doesNotMatch(doc.querySelector("#dl-got").textContent,/token=synthetic/);
+    doc.querySelector("#dl-kind").value="best";
+    doc.querySelector("#dl-fmt").value="mp4";
+    doc.querySelector("#dl-add").click();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(calls.filter(c=>c[0]==="dl_add").map(c=>[c[1],c.at(-1)]),[[clip,url],[child,""]]);
+  });
+
+  await test("F07", "Downloads countdown and recovery buttons support focus across redraws", async () => {
+    const { doc, ctx } = downloadFixture();
     ctx.renderDl();
     const cancel = doc.getElementById("dl-stay");
     cancel.focus();
@@ -673,6 +802,7 @@ async function runAll() {
     let answer = null, reads = 0, refreshes = 0;
     const messages = [];
     const ctx = { document: doc, report: msg => messages.push(msg), refresh: () => refreshes++ };
+    ctx.window = ctx.top = ctx;
     runExpose(slice, ctx, []);
     const button = doc.getElementById("kl-add-file");
     assert.equal(button.tagName, "BUTTON");
@@ -1309,7 +1439,7 @@ async function runAll() {
     assert.equal(apiCalls.length, beforeCalls, "look.js must not call api.weather() while hidden");
   });
 
-  await test("F35", "home.js stops 10s readControls interval and Top.read does not reschedule when hidden mid-flight", async () => {
+  function playbackHome() {
     const doc = new FakeDoc();
     doc.body.innerHTML = `<div class="app" data-view="overview"><div id="top-l"><div id="np" hidden><img hidden><span class="np-b"></span><b></b><small></small></div></div><div id="top-r"><button class="t-down"><b></b></button><button class="t-up"><b></b></button><button class="t-disk"><span></span><b></b></button></div><div id="v-overview"><div id="h"><div id="h-stage"></div><button id="h-done"></button><div id="h-alt"></div><div id="h-ctl"></div></div><div id="h-note"></div></div></div>`;
     const timers = makeTimers();
@@ -1329,6 +1459,60 @@ async function runAll() {
     };
     ctx.window = ctx;
     runExpose(readWeb("home.js"), ctx, ["Top", "Home"], "home.js");
+    return { doc, timers, pb, ctx };
+  }
+
+  await test("F35b", "Home preserves playback controls and focus until actions change", async () => {
+    const { doc, ctx } = playbackHome();
+    const np = doc.querySelector("#np"), keys = np.querySelector(".np-b");
+    let session = { available: true, title: "Song", artist: "Artist", playing: true, actions: ["pause", "next"], source: "one" };
+    let layouts = 0, covers = 0, click;
+    ctx.Home.layout = () => ++layouts;
+    ctx.api.playback = async () => session;
+    ctx.api.playback_art = async () => "cover" + ++covers;
+    ctx.call = async (...args) => { click = args; };
+    await ctx.Top.read();
+    const pause = keys.querySelector('[data-play="pause"]');
+    pause.focus();
+    assert.equal(doc.activeElement, pause);
+    let writes = 0, focuses = 0, icons = 0;
+    for (const [element, key] of [[np, "hidden"], [np, "title"], [keys._attrs, "data-source"]]) {
+      let value = element[key];
+      Object.defineProperty(element, key, { get: () => value, set: v => { value = v; ++writes; } });
+    }
+    pause.focus = () => ++focuses;
+    ctx.icon = () => { ++icons; return ""; };
+    session = { ...session, actions: ["next", "pause"] };
+    await ctx.Top.read();
+    assert.deepEqual([writes, focuses, icons, layouts, covers], [0, 0, 0, 1, 1]);
+    session = { ...session, source: "two", title: "New" };
+    await ctx.Top.read();
+    assert.equal(np.title, "New · Artist");
+    assert.equal(np.querySelector("b").textContent, "New");
+    assert.equal(doc.activeElement, pause);
+    assert.deepEqual([focuses, icons, covers], [0, 0, 2]);
+    keys.dispatchEvent({ type: "click", target: pause });
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(click, ["playback", "pause", "two"]);
+    session = { ...session, playing: false, actions: ["play"] };
+    await ctx.Top.read();
+    assert.equal(doc.activeElement, keys.querySelector('[data-play="play"]'));
+    assert.equal(keys.querySelector('[data-play="next"]').disabled, true);
+    session.actions.push("next");
+    await ctx.Top.read();
+    assert.equal(keys.querySelector('[data-play="next"]').disabled, false);
+    session.available = false;
+    await ctx.Top.read();
+    assert.equal(np.hidden, true);
+    session.available = true;
+    await ctx.Top.read();
+    assert.equal(np.hidden, false);
+    assert.equal(np.querySelector("img").src, "cover3");
+    assert.equal(layouts, 3);
+  });
+
+  await test("F35", "home.js stops 10s readControls interval and Top.read does not reschedule when hidden mid-flight", async () => {
+    const { doc, timers, pb, ctx } = playbackHome();
     ctx.Home.syncControls();
     assert.equal(timers.count("interval"), 1, "visible Home must read the controls");
     ctx.tab = "settings";

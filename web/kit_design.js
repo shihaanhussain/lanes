@@ -67,6 +67,58 @@
       ", transparent "+px(radius)+");\nbackground-size: "+px(size)+" "+px(size)+";";
   });
 
+  // Fixed stacks keep the CSS copyable and the specimen offline. A missing
+  // family falls back in the same order in the snippet and the canvas.
+  const ui='"Segoe UI", Arial, sans-serif', book='Georgia, "Times New Roman", serif';
+  const pairs=new Map([
+    ["editorial", [book,ui,"Use a serif headline to introduce a clean, compact article summary."]],
+    ["interface", [ui,'Verdana, Arial, sans-serif',"Use wide body letters for settings, instructions and small labels."]],
+    ["technical", ['Consolas, "Courier New", monospace',ui,"Distinguish technical labels from the explanations that follow."]],
+    ["presentation", ['"Trebuchet MS", Arial, sans-serif',ui,"Pair a bold slide title with a short supporting statement."]],
+    ["classic", [ui,book,"Keep long passages in a serif face under simple section headings."]],
+    ["typewriter", ['"Courier New", Courier, monospace',book,"Pair a typed heading with a softer face for personal notes."]]
+  ]);
+  async function previewPairs(){
+    const canvas=new OffscreenCanvas(1440,1000);
+    try {
+      const c=canvas.getContext("2d");
+      requireInput(c,"This browser cannot render a preview. Enter a style name for CSS.");
+      c.fillStyle="#faf9f6";
+      c.fillRect(0,0,canvas.width,canvas.height);
+      let i=0;
+      for(const [style,[heading,body]] of pairs){
+        const x=60+(i%2)*700,y=40+Math.floor(i/2)*315;
+        c.fillStyle="#bec1c4";
+        c.fillRect(x,y,615,2);
+        c.fillStyle="#355272";
+        c.font='bold 20px '+ui;
+        c.fillText(style.toUpperCase(),x,y+43);
+        c.fillStyle="#151719";
+        c.font='bold 48px '+heading;
+        c.fillText("A quiet morning",x,y+116);
+        c.font="24px "+body;
+        c.fillText("Before the city wakes, a cyclist crosses",x,y+174);
+        c.fillText("the empty bridge at 6:15.",x,y+210);
+        c.fillStyle="#525960";
+        c.font="19px "+ui;
+        const first=stack=>stack.split(",")[0].replaceAll('"',"");
+        c.fillText(first(heading)+"   /   "+first(body),x,y+265);
+        i++;
+      }
+      return {blob:await canvas.convertToBlob({type:"image/png"}),name:"font-pairings.png"};
+    } finally {canvas.width=canvas.height=1;}
+  }
+  register("Design","Font pairing",source=>{
+    requireInput(typeof source==="string" && source.length<=64,"Enter one style name or preview.");
+    const style=source.trim().toLowerCase();
+    if(style==="preview")return previewPairs();
+    requireInput(pairs.has(style),"Choose "+[...pairs.keys()].join(", ")+" or preview.");
+    const [heading,body,note]=pairs.get(style);
+    return "/* "+note+" */\n"+
+      ".pair-"+style+" {\n  font: 400 1rem/1.5 "+body+";\n}\n"+
+      ".pair-"+style+" :is(h1, h2, h3) {\n  font: 700 2rem/1.2 "+heading+";\n}";
+  },"Enter preview to save a PNG of six pairings. Fonts use local fallbacks. For CSS, enter editorial, interface, technical, presentation, classic or typewriter and apply the generated class to a container.\neditorial");
+
   // Interpolate between two widths. Rem clamps follow the user's root size.
   function ramp(small,large,narrow,wide) {
     const a=number(small),b=number(large),lo=number(narrow,1),hi=number(wide,1);

@@ -40,6 +40,7 @@ for (const [operation,name,help] of [
   ["rotate","Rotate PDF pages","Enter 90, 180 or 270 degrees clockwise."],
   ["compress","Compress PDF","Compress page streams without resampling images. A smaller copy may not be possible."],
   ["numbers","Add PDF page numbers","Add page numbers at the bottom centre. Check for overlap."],
+  ["booklet","Print a PDF booklet","Enter A4 (default) or Letter. Print landscape, double-sided, flip on short edge, then fold the stack. Pads with blank pages. Flatten links and annotations first."],
   ["watermark","Watermark PDF","Enter up to 60 printable ASCII characters. This overlays text in the centre and does not redact content."]
 ]) catalog.push({group:"nativePdf",category:"PDF",name,operation,accept:".pdf",
    hint:help+" Up to 8 MiB and 400 pages."+ (operation==="inspect"?"":" Plain documents only. Page copies may lose bookmarks and other interactive features.")});

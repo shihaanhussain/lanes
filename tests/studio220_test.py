@@ -132,6 +132,155 @@ class StudioTests(unittest.TestCase):
         self.assertIsNone(self.tick(now=tomorrow))
         self.assertIsNone(self.tick(now=tomorrow.replace(minute=1)))
 
+    def test_start_minute_transient_ledger_error_and_uncertain_commit(self):
+        before = MONDAY.replace(hour=8, minute=59)
+        for failure in ("read", "write", "uncertain", "manual", "expired", "persistent", "slow_retry"):
+            with self.subTest(failure=failure):
+                store.delete(studio220.CLOCK_KEY)
+                store.delete(studio220.KEY)
+                self.studio = studio220.Studio()
+                self.add(triggers=[schedule()])
+                self.assertIsNone(self.tick(now=before))
+                read, write = rules210.saved_setting, store.put
+                clock = Mock(return_value=10.)
+                attempts = []
+
+                def get(key):
+                    if failure == "read" and not attempts:
+                        attempts.append(key)
+                        raise studio220.DatabaseError("busy")
+                    return read(key)
+
+                def put(key, value):
+                    attempts.append(key)
+                    if len(attempts) == 1 or failure == "persistent":
+                        if failure == "uncertain":
+                            write(key, value)
+                        if failure == "expired":
+                            clock.return_value += .2
+                        raise OSError("transient")
+                    if failure == "slow_retry":
+                        clock.return_value += 2
+                    write(key, value)
+
+                start = MONDAY.replace(second=59, microsecond=950000) if failure == "expired" else MONDAY
+                with patch.object(rules210, "saved_setting", side_effect=get), patch.object(store, "put", side_effect=put), \
+                        patch.object(studio220, "monotonic", clock):
+                    expected = "Code" if failure in ("read", "write") else None
+                    self.assertEqual(self.tick(now=start, manual=failure == "manual"), expected)
+                    self.assertEqual(len(attempts), 1 if failure in ("expired", "uncertain") else 2)
+                if failure not in ("expired", "persistent"):
+                    stamp = MONDAY.toordinal() * 1440 + 540
+                    self.assertEqual(read(studio220.CLOCK_KEY), [stamp])
+                self.assertIsNone(self.tick(now=start, manual=True))
+                self.assertIsNone(self.tick(now=before))
+                self.assertIsNone(self.tick(now=MONDAY))
+
+    def test_stalled_ledger_rebaselines_inputs_and_cannot_poison_legacy_cache(self):
+        from functools import cache
+        before = MONDAY.replace(hour=8, minute=59)
+        provider = SimpleNamespace(choices=lambda: [dict(id=DEVICE_ID, label="Synthetic dock")])
+        with patch.dict(sys.modules, device_events220=provider):
+            self.add(triggers=[schedule(), event("app", "code.exe"), event("device", DEVICE_ID)])
+        self.assertIsNone(self.tick(now=before))
+        clock = Mock(return_value=100.)
+        write = store.put
+        self.devices.return_value = {DEVICE_ID}
+
+        def stall(key, value):
+            write(key, value)
+            clock.return_value += 14.9
+
+        @cache
+        def snapshot():
+            return processes("code.exe", "legacy.exe") if clock.return_value == 100 else processes("code.exe")
+
+        with patch.object(store, "put", side_effect=stall), patch.object(studio220, "monotonic", clock):
+            self.assertIsNone(self.studio.match(self.profiles, snapshot, now=MONDAY)[0])
+            self.assertNotIn("legacy.exe", rules210.process_names(snapshot()))
+            self.assertIsNone(self.tick("code.exe"))
+            self.assertIsNone(self.tick())
+            self.assertEqual(self.tick("code.exe"), "Code")
+
+    def test_stalled_clock_read_never_starts_second_io(self):
+        self.add(triggers=[schedule()])
+        self.tick(now=MONDAY.replace(hour=8, minute=59))
+        clock = Mock(return_value=100.)
+        def stall(key):
+            clock.return_value += 14.9
+            return []
+        with patch.object(rules210, "saved_setting", side_effect=stall), patch.object(store, "put") as write, \
+                patch.object(studio220, "monotonic", clock):
+            self.assertIsNone(self.tick())
+            write.assert_not_called()
+
+    def test_failed_read_after_ambiguous_commit_does_not_duplicate_minutes(self):
+        self.add(triggers=[schedule(), schedule(541)])
+        self.tick(now=MONDAY.replace(hour=8, minute=59))
+        write = store.put
+        def uncertain(key, value):
+            write(key, value)
+            raise OSError
+        with patch.object(store, "put", side_effect=uncertain), \
+                patch.object(rules210, "saved_setting", side_effect=[[], OSError()]):
+            self.assertIsNone(self.tick())
+        self.assertEqual(self.tick(now=MONDAY.replace(minute=1)), "Code")
+        stamp = MONDAY.toordinal() * 1440 + 540
+        self.assertEqual(rules210.saved_setting(studio220.CLOCK_KEY), [stamp, stamp + 1])
+
+    def test_sqlite_ledger_busy_wait_bounded_and_restored(self):
+        self.add(triggers=[schedule()])
+        self.tick(now=MONDAY.replace(hour=8, minute=59))
+        waits = []
+        write = store.put
+        def observed(key, value):
+            with store._db() as db:
+                waits.append(db.execute("PRAGMA busy_timeout").fetchone()[0])
+            write(key, value)
+        with store.one(), patch.object(store, "put", side_effect=observed):
+            with store._db() as db:
+                db.execute("PRAGMA busy_timeout=5025")
+            self.assertEqual(self.tick(), "Code")
+            with store._db() as db:
+                self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], 5025)
+        self.assertEqual(len(waits), 1)
+        self.assertLessEqual(waits[0], 100)
+
+    def test_concurrent_write_in_temporary_profile_does_not_block_activation(self):
+        import sqlite3
+        import time
+        from contextlib import closing
+        self.add(triggers=[schedule()])
+        self.tick(now=MONDAY.replace(hour=8, minute=59))
+        with closing(sqlite3.connect(store.DB)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            start = time.monotonic()
+            self.assertIsNone(self.tick())
+            elapsed = time.monotonic() - start
+            writer.rollback()
+        self.assertLess(elapsed, 1.5)
+        self.assertIsNone(self.tick())
+        self.assertIsNone(self.tick(now=MONDAY.replace(hour=8, minute=59)))
+        self.assertIsNone(self.tick())
+
+    def test_schedule_restart_baseline_cannot_repeat_in_clock_fold(self):
+        self.add(triggers=[schedule()])
+        self.assertIsNone(self.tick())
+        self.studio = studio220.Studio()
+        self.assertIsNone(self.tick(now=MONDAY.replace(hour=8, minute=59)))
+        self.assertIsNone(self.tick())
+
+    def test_slow_commit_across_minute_boundary_never_launches_late(self):
+        self.add(triggers=[schedule()])
+        self.assertIsNone(self.tick(now=MONDAY.replace(hour=8, minute=59)))
+        write = store.put
+        clock = Mock(return_value=10.)
+        def delayed(key, value):
+            write(key, value)
+            clock.return_value += .25
+        with patch.object(store, "put", side_effect=delayed), patch.object(studio220, "monotonic", clock):
+            self.assertIsNone(self.tick(now=MONDAY.replace(second=59, microsecond=900000)))
+
     def test_device_failure_baseline_and_restore_settle(self):
         provider = SimpleNamespace(choices=lambda: [dict(id=DEVICE_ID, label="Synthetic dock")])
         with patch.dict(sys.modules, device_events220=provider):

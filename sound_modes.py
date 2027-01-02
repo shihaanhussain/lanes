@@ -153,23 +153,91 @@ def write(A, key, value):
         raise RuntimeError("Windows could not confirm the audio change.")
 
 
+def _restore_routes(A, rows, protected=()):
+    # Windows can link roles. Snapshot eligibility before the first write,
+    # including already restored siblings that a retry could move again.
+    eligible = []
+    manual = []
+    for key, before, target in rows:
+        try:
+            current = read(A, key)
+        except Exception:
+            return rows
+        if current in protected and current not in (before, target):
+            # A linked restore changed the retry guard, then Windows fell
+            # back to the muted microphone. Wait for the route to recover.
+            return rows
+        if current not in (before, target) or before == target:
+            # A linked write on another role can erase this manual choice.
+            # Repair only a value written by this pass, after ordinary roles.
+            manual.append([key, current, current])
+        else:
+            eligible.append([key, before, target])
+
+    written = set()
+    for key, before, target in [*reversed(eligible), *manual]:
+        try:
+            current = read(A, key)
+            if current != before and (current == target or current in written):
+                written.add(before)
+                write(A, key, before)
+        except Exception:
+            # A lost reply can still mean a successful change. Verify below.
+            pass
+
+    retry = []
+    failed = False
+    for key, before, target in eligible + manual:
+        try:
+            current = read(A, key)
+            if current != before:
+                failed = True
+            # Only adopt a value we wrote as a new retry guard. Never claim
+            # an independent user adjustment as a change made by Lanes.
+            if current != before and current in written:
+                target = current
+        except Exception:
+            failed = True
+        retry.append([key, before, target])
+    return retry if failed else []
+
+
 def restore(A, slot="sound_restore"):
     changes = store.get(slot,[])
     pending = []
+    unmutes = []
+    routes = {"0:": [], "1:": []}
     for key, before, target in reversed(changes):
+        if key[:2] in routes:
+            routes[key[:2]].insert(0, [key, before, target])
+        elif key.startswith("mute:") and before is False and target is True:
+            # Old manual journals sometimes put mute after the input defaults.
+            unmutes.append([key, before, target])
+        else:
+            try:
+                if read(A,key) == target:
+                    write(A,key,before)
+            except Exception:
+                pending.insert(0,[key,before,target])
+
+    pending.extend(_restore_routes(A, routes["0:"]))
+    inputs = _restore_routes(A, routes["1:"], {key[5:] for key, _, _ in unmutes})
+    for key, before, target in unmutes:
         try:
-            # A manual adjustment made during a mode takes precedence.
             if read(A,key) == target:
-                # Keep the mode microphone muted when Windows still needs it as
-                # the fallback for an unavailable previous recording device.
-                if (key.startswith("mute:") and before is False and target is True
-                        and any(role.startswith("1:") and device == key[5:]
-                                for role, _, device in pending)):
+                # The retry guard may now be a linked role's old endpoint.
+                # Keep the microphone muted until all inputs are verified.
+                if inputs or any(old != key[5:] and read(A, role) == key[5:]
+                                 for role, old, _ in routes["1:"]):
+                    inputs = inputs or routes["1:"]
                     pending.insert(0,[key,before,target])
                     continue
                 write(A,key,before)
         except Exception:
+            # Keep the route evidence while the microphone is disconnected.
+            inputs = inputs or routes["1:"]
             pending.insert(0,[key,before,target])
+    pending.extend(inputs)
     store.put(slot,pending)
     if pending:
         raise RuntimeError("Reconnect the previous audio device and retry restoring audio.")
@@ -241,26 +309,64 @@ def apply(A,cfg,slot):
         targets.append(("volume:"+(cfg["output"] or default(A,0,1)),cfg["volume"]))
     if cfg.get("gain") is not None:
         targets.insert(0,("volume:"+(cfg.get("input") or default(A,1,1)),cfg["gain"]))
+    mic_target = None
     for field,kind in (("mute",0),("mic_mute",1)):
         if type(cfg.get(field)) is bool:
             if slot == "sound_restore" and field == "mic_mute" and not cfg["input"]:
                 raise ValueError("Choose a specific microphone and a mute setting.")
             device=cfg.get("input" if kind else "output") or default(A,kind,1)
             target = ("mute:"+device,cfg[field])
-            if slot == "sound_restore" and field == "mic_mute" and cfg[field]:
+            if field == "mic_mute":
+                mic_target = target
+            if field == "mic_mute" and cfg[field]:
                 # Mute before making the microphone the default for any role.
                 targets.insert(0,target)
             else:
                 targets.append(target)
     # Read every role before changing any. Windows may link console and multimedia.
     original = [(key,read(A,key),value) for key,value in targets]
+    groups = {}
+    routes = {}
+    for key, before, value in original:
+        if key.startswith(("0:", "1:")):
+            routes[key] = value
+            group = key[:2]
+        else:
+            group = key
+        groups.setdefault(group, []).append([key, before, value])
+
+    def check_routes():
+        if any(read(A,key) != target for key, target in routes.items()):
+            raise RuntimeError("Audio device changed. Refresh audio and try again.")
+
     log = []
     try:
-        for key,before,value in original:
-            if before != value:
-                log.append([key,before,value])
-                store.put(slot,log)
+        for changes in groups.values():
+            # Keep already selected siblings as guards when another default
+            # changes. Undo can link them even if apply left them untouched.
+            if all(before == value for _, before, value in changes):
+                continue
+            # A single Windows call can change multiple defaults and then
+            # lose its reply. Journal each direction before its first call.
+            if any(read(A,key) != before for key, before, _ in changes):
+                raise RuntimeError("Audio settings changed. Refresh audio and try again.")
+            staged = log + changes
+            store.put(slot, staged)
+            log = staged
+            for key, before, value in changes:
+                current = read(A,key)
+                if current == value:
+                    continue  # Windows already linked this role.
+                if current != before:
+                    raise RuntimeError("Audio settings changed. Refresh audio and try again.")
+                if key.startswith("mute:") and value is False:
+                    check_routes()
+                if key.startswith("1:") and cfg.get("mic_mute") is True and not read(A,"mute:"+value):
+                    raise RuntimeError("Microphone mute changed. Refresh audio and try again.")
                 write(A,key,value)
+        check_routes()
+        if mic_target and read(A, mic_target[0]) != mic_target[1]:
+            raise RuntimeError("Microphone mute changed. Refresh audio and try again.")
     except Exception:
         if log:
             restore(A,slot)

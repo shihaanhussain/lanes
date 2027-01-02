@@ -26,7 +26,7 @@ Lanes is a Windows 11 app that keeps games, streaming, music and code work smoot
 - `startup.py`: startup apps, the same on/off switch Task Manager uses (StartupApproved registry).
 - `updater.py`: checks GitHub releases, downloads, checks the SHA-256, swaps the exe.
 - `web\`: the page (index.html, app.js, style.css).
-- `build\Lanes.spec`: PyInstaller build. `build\release.py`: publishes `build\dist\Lanes.exe` as a GitHub release. `build\notes-<version>.md`: release notes.
+- `build/make_bundle.py` packages Setup and the Windows update ZIP. `build/release.py` checks release files and publishes only with `--publish`. `build/Lanes.spec` is for the optional standalone build.
 - `tests\`: e2e.py (engine), shell_test2.py (tray and page), fps_test.py (frame times), clean_test.py (the Clean tab on stand-in folders, 39), apps_test.py and hogs_test.py (the Free CPU & GPU panel on stand-in programs, 36 and 24), recover_test.py (crash recovery, 36), panel_test.py (panel safety rules, 44), pc_test.py (other PCs, 35), results_test.py (honest results, 20), security_test.py (15). `Lanes.exe --selftest report.json` runs 39 checks inside the built exe (the cleanup check only scans). Run the self-test with `LANES_HOME` set to a scratch folder, and expect "hotkeys free" to fail while another copy of Lanes runs.
 
 ## Rules that never bend
@@ -46,9 +46,10 @@ Lanes is a Windows 11 app that keeps games, streaming, music and code work smoot
 - The page is served on a local port (42001 when free). If another program holds it, Lanes picks a free port, and the saved light or dark theme falls back to Auto for that run.
 
 ## How to build and release
-1. `cd source\build` then `py -m PyInstaller --noconfirm --distpath dist Lanes.spec`
-2. `dist\Lanes.exe --selftest report.json` must pass every check.
-3. Bump `VERSION` in lanes_app.pyw for a new release, then `py release.py "notes"` (needs the user's OK).
+1. Set `VERSION` in `lanes_app.pyw` before packaging. From the root of the clean release checkout, run `python -B build/make_bundle.py` with a fresh `build/dist` directory. A leftover standalone `Lanes.exe` would trigger additional release checks and uploads.
+2. Verify Windows publisher signing on the final Setup and obtain the detached Lanes update signature for the ZIP on the release machine. Keep both files, their matching SHA-256 files and the ZIP signature together. Run `python -B build/release.py --dist build/dist` to check the bundle locally.
+3. Follow [native integration QA](docs/native-integration-qa.md#evidence-for-a-future-approved-release) in a disposable Windows environment. Run the previous-updater trial below that procedure and retain both private reports separately. Complete the remaining acceptance checks and verify that the remote version tag names the exact release commit.
+4. Only after explicit publication approval, substitute both private report paths and approved release notes in `python -B build/release.py --dist build/dist --window-report "<private-report.json>" --upgrade-report "<private-upgrade.json>" --publish "release notes"`.
 
 ## History
 - 1.3.x: new window, logo, updater, admin tweaks, Focus tab with world clocks.

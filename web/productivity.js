@@ -36,6 +36,8 @@ const Productivity = (() => {
     const rule = read(scheduleKey, {});
     light.value = validTime(rule.light) ? rule.light : "07:00";
     dark.value = validTime(rule.dark) ? rule.dark : "19:00";
+    light.defaultValue = light.value;
+    dark.defaultValue = dark.value;
     enabled.checked = !!period(read(scheduleKey, null));
     let timer = 0;
     const sync = () => {
@@ -59,6 +61,8 @@ const Productivity = (() => {
         return;
       }
       if (!write(scheduleKey, proposed)) { enabled.checked = !!period(read(scheduleKey, null)); return; }
+      light.defaultValue = proposed.light;
+      dark.defaultValue = proposed.dark;
       overrideUntil = 0;
       Look.apply(); sync();
     };
